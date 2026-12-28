@@ -265,8 +265,8 @@ def explain_refusal(error):
         name = None
     if name == "invalid_client":
         return (
-            "Google did not accept the client in this JSON file; download it again from "
-            "Google's page."
+            "Google did not accept the client in this JSON file. Its secret can be downloaded "
+            "only once, so create a new Desktop app client and download its JSON."
         )
     if name == "invalid_grant":
         return "Google did not accept the login code; run the script again."
