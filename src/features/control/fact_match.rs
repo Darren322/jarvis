@@ -29,7 +29,7 @@ pub(super) fn detail_matches_fact(detail: &str, fact: &str) -> bool {
 
 /// Lowercase words with punctuation removed; a possessive "'s" is dropped so
 /// "sister's" and "sister" agree.
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace('\u{2019}', "'")
         .split(|character: char| !(character.is_alphanumeric() || character == '\''))

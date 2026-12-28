@@ -4,10 +4,10 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-28 no spec is active. Every ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
+- As of 2026-12-28 only current-time is active: ticket 02 (the invented time) is in review, not deployed. Every ticket in fast-memory, jarvis-ui, timers, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
 - Next: Google Calendar, as its own spec, starting with a grilling (it needs an OAuth login and a cloud opt-in). The later roadmap steps (7 to 12) each start with a grilling too.
 - The 2026-12-28 review's fixes are on `dev` and on the 8 GB Pi (`32795c3`): rodio 0.23.0 / cpal 0.18.2, speech that survives a missing speaker (real-time speech S4 changed), and a cache warm-up that gets its full 60 s. Waiting for Darren's check by ear, with the speaker unplugged and plugged back in.
-- Found on the Pi that day, and to settle before any Calendar code: with any saved fact, Gemma answers "What time is it?" with an invented time and never calls `current_time` (with no facts it calls it). The build before that day's changes does the same. Memory quality (roadmap step 4) goes before Calendar.
+- The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. Memory quality (roadmap step 4) goes before Calendar and should look at it.
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
 - At the end of every session, update the ticket `Status:` lines, the spec's `Resume here:` line and this section (and the roadmap if a step finished) so the next session starts from current facts.
