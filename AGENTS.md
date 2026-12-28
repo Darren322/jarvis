@@ -4,9 +4,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. Deployed to the 8 GB Pi at `3a2341d` on 2026-12-29. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
-- `calendar` (step 5): 01 to 05 are built and on `dev`, and passed the last check on the Pi with a made-up calendar on 2026-12-29. Darren logged in that day (the login file is on the Mac). Nothing of it is on the real Jarvis yet: the login file and the new build need his OK. 06 (adding events) is not written.
-- `self-knowledge` (step 9): 01 to 04 are done and checked on the Pi; they go live with the same deploy.
+- As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. The 8 GB Pi runs `eb741d7` since 2026-12-29. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
+- `calendar` (step 5): 01 to 05 are built and live on the 8 GB Pi since 2026-12-29 (`eb741d7`, read only). Left: Darren's own questions (03) and seeing the Panel (04). 06 (adding events) is not written.
+- `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
 - Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
 - The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `panel-touch`, `code-questions`, `self-change` and `work-board` have draft specs (`parked`), and each starts with a grilling before any ticket file. For `self-change` Darren has agreed to plan it around Claude Code on the Mac. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.

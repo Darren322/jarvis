@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: 01, 02 and 05 are done, and 03 and 04 are built and checked on the Pi with a made-up calendar (2026-12-29, `b27cb5f`). Left: Darren's OK for the login file and the new build on the real Jarvis, then his own questions. For later: dates ("on January 5th") and adding events (06).
+Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Left: Darren asks C1 to C6 about the real calendar (03) and sees the Panel (04). For later: dates ("on January 5th") and adding events (06).
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
