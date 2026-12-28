@@ -1,9 +1,9 @@
 # Google Calendar
 
-Status: parked
-Resume here: grill the questions below. The research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`; recheck its sources for the login choice first, since the agent's report was not verified.
+Status: active
+Resume here: round 1 of the grilling is settled (Darren, 2026-12-29: "yes to all"). 01 (login helper) waits for Darren to log in. 02 (client) is done. Next: 03, starting with a measurement of its arguments on the Pi.
 
-Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
+Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
 ## Problem Statement
 
@@ -15,29 +15,59 @@ Roadmap step 5. Jarvis cannot say what is on Darren's calendar (8A) or add to it
 2. As Darren, I want to see the day's events on the screen.
 3. As Darren, I want to add an event by voice, and have it created only after I say yes.
 
-## Proposed decisions
+## Decisions
 
-| ID | Recommendation |
+Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P4 are Claude's choices that follow from them.
+
+| ID | Decision |
 | --- | --- |
-| Q1 | **Login:** Google's Calendar API with a one-time browser login on the Mac; the token is copied to the 8 GB Pi as an owner-only file, outside the repo and the database. |
-| Q2 | **Opt-in, in these words:** "Jarvis may send Google my login token, calendar ID and the dates asked about. No speech, history or memory." Off unless configured. |
+| Q1 | **Login with OAuth, no API key.** A one-time browser login on the Mac, for the main calendar of a personal account Darren owns. |
+| Q2 | **The opt-in Darren agreed to, in these words:** "Jarvis may send Google my login token, calendar ID and the dates asked about. No speech, history or memory." Off unless configured. |
 | Q3 | **What is read:** his own primary calendar; title, start and end, and the place only when asked. At most 8 events. No descriptions or attendees. The token itself could read every calendar he owns. |
 | Q4 | **Not remembered:** answers stay in the archive but never become memories, or an old appointment could be recalled as current. |
 | Q5 | **Titles are untrusted:** an invitation's title can come from a stranger. It is shown and read out, and never treated as an instruction. |
 | Q6 | **When it fails:** "I can't reach your calendar", or "Calendar needs signing in again". No cache at first. |
 | Q7 | **Adding events is a second stage,** with its own wider permission from Google and the same proposal and "yes" as timers. Nothing is retried blindly. |
+| P1 | **The login is one JSON file** (`client_id`, `client_secret`, `refresh_token`), readable by its owner only, outside the repo and the database. `JARVIS_CALENDAR_TOKEN_FILE` names it. Unset means no Calendar: no request, and no `calendar` tool. |
+| P2 | **A search by title is done on the Pi.** Asked where the dentist appointment is (C6), Jarvis asks Google for a range of dates and looks for "dentist" itself, because Q2 allows only dates. |
+| P3 | **Google is asked only for the fields Q3 names,** so descriptions and guests never reach the Pi. |
+| P4 | **An answer that used `calendar` is archived but is no memory** and is not examined for facts (Q4), as a timer's reminder is (memory-quality D2). |
 
-## Proposed tickets
+## The login
+
+Read on Google's own pages on 2026-12-29. Nothing has been tried yet.
+
+- **Once, about 5 clicks:** on the [Personal mode page](https://console.cloud.google.com/auth/overview/personal) choose "Desktop app", accept the terms, press Continue and download the JSON file. That makes the project and the OAuth client in one step. The Calendar API may also have to be switched on for the project. This cannot be skipped: every app that uses Google login needs its own client.
+- **Then one click:** the helper opens the browser and Darren presses Allow. Google sends the code back to `127.0.0.1` on the Mac.
+- **Personal mode** shows no "unverified app" warning, needs no review by Google, and its login does not end after 7 days. Only the account that made the project can use it, and the choice cannot be changed later ([source](https://support.google.com/cloud/answer/15549945), [setup](https://support.google.com/cloud/answer/15544987)).
+- **The login ends** when Darren revokes it, or after six months without use ([source](https://developers.google.com/identity/protocols/oauth2)).
+- **Permissions:** `calendar.events.owned.readonly` reads events on calendars he owns. Adding events needs `calendar.events.owned`, so a second Allow click later ([source](https://developers.google.com/workspace/calendar/api/auth)).
+- A login by code on another screen is not possible: Google does not allow Calendar for it ([source](https://developers.google.com/identity/protocols/oauth2/limited-input-device)).
+
+## Example sentences
+
+Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked against this table.
+
+| # | Darren says | Expected |
+| --- | --- | --- |
+| C1 | "What's on my calendar today?" | The events left today, with times |
+| C2 | "Do I have anything tomorrow morning?" | Only tomorrow before noon, or that it is free |
+| C3 | "When is my next meeting?" | One event, with its day and time |
+| C4 | "What does my week look like?" | A short spoken summary, with the list on the screen |
+| C5 | "Am I free on Friday afternoon?" | Yes, or what is in the way |
+| C6 | "Where is my dentist appointment?" | The place, or that the event has none |
+
+## Tickets
 
 | | Ticket | Needs |
 | --- | --- | --- |
-| A | Login helper for the Mac, and the token's file and config | Q1, Q2 |
-| B | HTTPS client with fixed Google hosts, no redirects, and timeouts (`local_endpoint.rs` allows only the LAN) | A |
-| C | `calendar` tool, its rule in `must_call_tool`, and the model check | B |
-| D | Calendar Panel (Opus agent) | C |
-| E | Create an event with approval (8B) | C, in daily use |
+| 01 | [Login helper for the Mac](issues/01-login-helper.md) | Nothing |
+| 02 | [Google Calendar client](issues/02-calendar-client.md) | Nothing (the file format is P1) |
+| 03 | [The `calendar` tool](issues/03-calendar-tool.md) | 02, and 01 done by Darren for its Pi check |
+| 04 | The Calendar Panel (Opus agent); written when 03 works | 03 |
+| 05 | Adding events with approval (Q7); written after 03 is in daily use | 03 |
 
 ## Needs from Darren
 
-- Is the calendar in a personal account that he owns?
-- Five sentences he would ask about it.
+- About five clicks on Google's page, then Allow (01), once the helper is ready.
+- His OK before the login file and a new build go to the Pi.
