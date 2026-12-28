@@ -1,6 +1,8 @@
 use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind};
 
-use super::{BGE_MIN_COSINE, Candidates, keyword_query, select_context, wants_memory_search};
+use super::{
+    BGE_MIN_COSINE, Candidates, keyword_query, select_context, topic, wants_memory_search,
+};
 
 fn memory(id: i64, source: i64, text: &str) -> RecalledMemory {
     RecalledMemory {
@@ -170,4 +172,63 @@ fn a_prompt_asks_for_a_search_only_by_a_whole_word_trigger_phrase() {
     for (prompt, expected) in cases {
         assert_eq!(wants_memory_search(prompt), *expected, "{prompt:?}");
     }
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_search_looks_for_the_topic_of_a_prompt() {
+    let cases: &[(&str, &str)] = &[
+        // M1, M2, M3 and M5 of the spec's example sentences.
+        ("Do you remember what I said about my sister?", "my sister"),
+        ("Where did I say I parked, do you remember?", "Where I parked"),
+        ("Did I tell you when my dentist appointment is?", "when my dentist appointment is"),
+        ("Do you remember where I parked?", "where I parked"),
+        // "/recall my sister" hands the search the words after the command.
+        ("my sister", "my sister"),
+        // Nothing with content is left, so the prompt is searched as it is.
+        ("Do you remember?", "Do you remember?"),
+        ("What did I tell you?", "What did I tell you?"),
+        ("What did I say about her?", "What did I say about her?"),
+        ("", ""),
+        // A question word or "about" left bare at an edge goes.
+        ("What did I tell you about the car?", "the car"),
+        ("Remember when I told you about the car?", "the car"),
+        ("What's the thing I told you about?", "What's the thing"),
+        ("My sister, what did I say?", "My sister"),
+        // A verb whose subject is not "I", or said to someone else, stays.
+        ("Do you remember what my teacher said about the exam?", "what my teacher said about the exam"),
+        ("Do you remember what I told my sister?", "what I told my sister"),
+        ("what did I tell my sister", "what did I tell my sister"),
+        ("what did I say to my sister", "what did I say to my sister"),
+        ("Did I say anything to my boss?", "Did I say anything to my boss"),
+        ("Have I mentioned to Sam the trip?", "Have I mentioned to Sam the trip"),
+        // Said to Jarvis, or "to" that belongs to what was told.
+        ("What did I say to you about the budget?", "the budget"),
+        ("I told you to buy milk, remember?", "to buy milk"),
+        // Close forms, contractions and "anything".
+        ("I've told you about my knee, do you remember?", "my knee"),
+        ("Didn't I tell you about the leak?", "the leak"),
+        ("Did I say anything about the budget?", "the budget"),
+        ("Have I ever mentioned my allergy?", "my allergy"),
+        ("Did I ever mention my allergy?", "my allergy"),
+        ("I can't remember where I put the keys", "where I put the keys"),
+        ("What did we decide last time?", "What did we decide"),
+        ("Do you remember anything about my sister?", "my sister"),
+        ("Do you remember anything I said about my sister?", "my sister"),
+        ("Don't you remember my sister?", "my sister"),
+        ("Didn't I mention the leak?", "the leak"),
+        ("I don't recall where I put the keys", "where I put the keys"),
+        ("Do you remember me telling you about my sister?", "my sister"),
+        // Only a leading address goes, and words inside the topic are left alone.
+        ("Hey Jarvis, do you remember my cat?", "my cat"),
+        ("jarvis recall the film about Jarvis", "the film about Jarvis"),
+        // What was between neighbouring words is kept as written.
+        ("Do you remember my sister's dog, Max-Two?", "my sister's dog, Max-Two"),
+        ("do you remember the café’s name", "the café’s name"),
+    ];
+    for (prompt, expected) in cases {
+        assert_eq!(topic(prompt), *expected, "{prompt:?}");
+    }
+    let car = topic("What did I tell you about the car?");
+    assert_eq!(keyword_query(&car).as_deref(), Some("\"car\""));
 }

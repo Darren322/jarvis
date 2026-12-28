@@ -57,11 +57,12 @@ impl MemoryService {
     }
 
     pub(crate) async fn recall(&self, query: &str, excluded: &[SourceId]) -> RecallSnapshot {
-        let keyword_query = recall::keyword_query(query);
+        let topic = recall::topic(query);
+        let keyword_query = recall::keyword_query(&topic);
         let mut warning = None;
         let vector = match self
             .embedder
-            .embed(query, EmbedKind::Query, RECALL_QUEUE_WAIT)
+            .embed(&topic, EmbedKind::Query, RECALL_QUEUE_WAIT)
             .await
         {
             Ok(vector) => Some(vector),

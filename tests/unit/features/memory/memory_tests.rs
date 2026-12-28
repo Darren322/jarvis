@@ -52,20 +52,29 @@ async fn open_with_one_memory(
     label: &str,
     server_uri: &str,
 ) -> (PathBuf, ConversationArchive, MemoryService, SourceId) {
+    open_with_statement(label, server_uri, "My cat is called Miso.").await
+}
+
+/// [`open_with_one_memory`] with the words Darren said.
+async fn open_with_statement(
+    label: &str,
+    server_uri: &str,
+    statement: &str,
+) -> (PathBuf, ConversationArchive, MemoryService, SourceId) {
     let path = database_path(label);
     let archive = ConversationArchive::open(&path)
         .await
         .expect("archive opens");
     let receipt = archive
         .append_turn(
-            "My cat is called Miso.",
+            statement,
             ArchiveOutcome::Completed("Noted, master.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
         )
         .await
         .expect("turn is archived");
-    let cat = receipt.source_id.expect("eligible turn has a source");
+    let source = receipt.source_id.expect("eligible turn has a source");
     let embeddings = RemoteEmbeddings::new(&EmbeddingConfig {
         base_url: format!("{server_uri}/v1"),
         model: "bge-test".to_owned(),
@@ -73,7 +82,7 @@ async fn open_with_one_memory(
     .expect("a localhost URL is allowed");
     let memory = MemoryService::open(archive.memory_repository(), embeddings);
     memory.wait_until_embedder_idle().await;
-    (path, archive, memory, cat)
+    (path, archive, memory, source)
 }
 
 #[tokio::test]
@@ -158,6 +167,60 @@ async fn a_recall_search_never_returns_a_fact() {
     // The same search still finds a conversation memory.
     let cat_recall = memory.recall("What is my cat called?", &[]).await;
     assert_eq!(cat_recall.source_ids, vec![cat]);
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_question_about_something_darren_said_finds_the_statement_by_keyword() {
+    let server = embedding_server(503).await;
+    let cases = [
+        (
+            "sister",
+            "My sister is moving to Perth in March",
+            "Do you remember what I said about my sister?",
+        ),
+        (
+            "parked",
+            "I parked on level 4",
+            "Where did I say I parked, do you remember?",
+        ),
+    ];
+    for (label, statement, question) in cases {
+        let (path, archive, memory, source) =
+            open_with_statement(label, &server.uri(), statement).await;
+
+        let recall = memory.recall(question, &[]).await;
+        assert_eq!(recall.source_ids, vec![source], "{question:?}");
+
+        drop(memory);
+        drop(archive);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[tokio::test]
+async fn the_query_embedding_is_made_from_the_topic() {
+    let server = embedding_server(200).await;
+    let (path, archive, memory, _) = open_with_one_memory("topic-embedded", &server.uri()).await;
+
+    memory
+        .recall("Do you remember what I said about my cat?", &[])
+        .await;
+
+    let inputs = server
+        .received_requests()
+        .await
+        .expect("requests are recorded")
+        .iter()
+        .filter(|request| request.url.path() == "/v1/embeddings")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs[0].contains("my cat"), "{}", inputs[0]);
+    assert!(!inputs[0].contains("remember"), "{}", inputs[0]);
 
     drop(memory);
     drop(archive);
