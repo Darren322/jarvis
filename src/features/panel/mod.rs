@@ -1,17 +1,17 @@
 //! The panel on the orb screen: which one shows, and when it goes away.
 //!
-//! One panel shows at a time. Whatever asks for one (the `show_panel` and
-//! `build_panel` tools) or closes it (the "close it" phrase) uses a
-//! [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
-//! `ShowBuiltPanel` and `HidePanel` through the orb handle, hears `PanelClosed`
-//! from the orb and hides a panel whose time is up.
+//! One panel shows at a time. Whatever asks for one (the `show_panel`,
+//! `build_panel` and `calendar` tools) or closes it (the "close it" phrase)
+//! uses a [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
+//! `ShowBuiltPanel`, `ShowCalendar` and `HidePanel` through the orb handle,
+//! hears `PanelClosed` from the orb and hides a panel whose time is up.
 //!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
 
 use std::{convert::Infallible, future, time::Duration};
 
-use orb_protocol::{BuiltPanel, FromOrb, PanelName, ToOrb};
+use orb_protocol::{BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
 use thiserror::Error;
 use tokio::{
     sync::{mpsc, watch},
@@ -20,20 +20,20 @@ use tokio::{
 
 use crate::interfaces::orb::OrbHandle;
 
-/// How long the stats panel, or a built one, stays up when nobody closes it
-/// (spec proposal P2, jarvis-ui 12 G6).
+/// How long the stats panel, a built one or the calendar stays up when nobody
+/// closes it (spec proposal P2, jarvis-ui 12 G6, calendar 04).
 /// The default of the configurable value.
 pub(crate) const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Requests waiting for the panel state. Showing or closing waits when it is full.
 const REQUEST_QUEUE: usize = 4;
 
-/// How long `panel` stays up, if it times out at all. A built Panel times out
-/// like the stats one (G6); the camera returns `None`: it stays until closed
-/// (jarvis-ui D8).
+/// How long `panel` stays up, if it times out at all. A built Panel
+/// (G6) and the calendar time out like the stats one; the camera returns `None`:
+/// it stays until closed (jarvis-ui D8).
 pub(crate) fn timeout_for(panel: PanelName, dashboard_timeout: Duration) -> Option<Duration> {
     match panel {
-        PanelName::Stats | PanelName::Built => Some(dashboard_timeout),
+        PanelName::Stats | PanelName::Built | PanelName::Calendar => Some(dashboard_timeout),
         PanelName::Camera => None,
     }
 }
@@ -45,6 +45,9 @@ pub(crate) enum PanelError {
     /// A built Panel opens with its parts (`show_built`), never by name.
     #[error("a built panel is shown with its parts, not by name")]
     BuiltByName,
+    /// The calendar opens with its events (`show_calendar`), never by name.
+    #[error("the calendar panel is shown with its events, not by name")]
+    CalendarByName,
 }
 
 #[derive(Debug)]
@@ -65,8 +68,9 @@ pub(crate) struct PanelHandle {
 }
 
 impl PanelHandle {
-    /// Shows `panel`, replacing the one already shown. The built Panel has no
-    /// content to show by name, so asking for it is [`PanelError::BuiltByName`].
+    /// Shows `panel`, replacing the one already shown. The built Panel and the
+    /// calendar have no content to show by name, so asking for one is
+    /// [`PanelError::BuiltByName`] or [`PanelError::CalendarByName`].
     pub(crate) async fn show(&self, panel: PanelName) -> Result<(), PanelError> {
         match panel {
             PanelName::Stats | PanelName::Camera => {
@@ -77,6 +81,7 @@ impl PanelHandle {
                 .await
             }
             PanelName::Built => Err(PanelError::BuiltByName),
+            PanelName::Calendar => Err(PanelError::CalendarByName),
         }
     }
 
@@ -85,6 +90,15 @@ impl PanelHandle {
         self.send(Request::Show {
             panel: PanelName::Built,
             message: ToOrb::ShowBuiltPanel(built),
+        })
+        .await
+    }
+
+    /// Shows `calendar`, replacing the panel already shown, with the stats timeout.
+    pub(crate) async fn show_calendar(&self, calendar: CalendarPanel) -> Result<(), PanelError> {
+        self.send(Request::Show {
+            panel: PanelName::Calendar,
+            message: ToOrb::ShowCalendar(calendar),
         })
         .await
     }

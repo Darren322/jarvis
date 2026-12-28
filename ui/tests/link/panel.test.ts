@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/panel';
-import type { BuiltPanel, Stats } from '../../src/link/protocol';
+import type { BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
   cpuPercent: 12.5,
@@ -76,6 +76,29 @@ test.each([
   ['the Dashboard replaces a built Panel', { ...BUILT_WAITING, reading: FIRST }, SHOW, WAITING],
   ['the camera replaces a built Panel', BUILT_WAITING, SHOW_CAMERA, CAMERA],
   ['HidePanel closes a built Panel', { ...BUILT_WAITING, reading: FIRST }, HIDE, NO_PANEL],
+] as const)('%s', (_, before, message, after) => {
+  expect(applyPanelMessage(before, message)).toEqual(after);
+});
+
+const calendar = (title: string): CalendarPanel => ({
+  title,
+  days: [{ label: 'Today', events: [{ time: 'All day', title: 'Busy', place: null, next: false }] }],
+  hasMore: false,
+});
+const showCalendar = (title: string) => ({ type: 'show_calendar', panel: calendar(title) }) as const;
+const TODAY: PanelView = { kind: 'calendar', panel: calendar('Today') };
+
+test.each([
+  ['ShowCalendar opens the calendar', NO_PANEL, showCalendar('Today'), TODAY],
+  ['the calendar replaces the Dashboard', { kind: 'stats', reading: FIRST }, showCalendar('Today'), TODAY],
+  ['the calendar replaces the camera', CAMERA, showCalendar('Today'), TODAY],
+  ['the calendar replaces a built Panel', BUILT_WAITING, showCalendar('Today'), TODAY],
+  ['a new calendar replaces the old one', TODAY, showCalendar('Friday'), { kind: 'calendar', panel: calendar('Friday') }],
+  ['a reading while the calendar shows is dropped', TODAY, reading(FIRST), TODAY],
+  ['the Dashboard replaces the calendar', TODAY, SHOW, WAITING],
+  ['the camera replaces the calendar', TODAY, SHOW_CAMERA, CAMERA],
+  ['a built Panel replaces the calendar', TODAY, build(GAUGES), BUILT_WAITING],
+  ['HidePanel closes the calendar', TODAY, HIDE, NO_PANEL],
 ] as const)('%s', (_, before, message, after) => {
   expect(applyPanelMessage(before, message)).toEqual(after);
 });

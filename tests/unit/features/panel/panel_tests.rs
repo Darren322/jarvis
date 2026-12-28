@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use orb_protocol::{BuiltPanel, FromOrb, GaugeSource, PanelName, PanelPart, ToOrb};
+use orb_protocol::{
+    BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel, FromOrb, GaugeSource, PanelName,
+    PanelPart, ToOrb,
+};
 use tokio::{
     sync::mpsc::{self, error::TryRecvError},
     task::{JoinHandle, yield_now},
@@ -74,6 +77,17 @@ impl Rig {
         );
     }
 
+    async fn show_calendar(&mut self) {
+        self.panels
+            .show_calendar(today())
+            .await
+            .expect("the panel task is running");
+        assert_eq!(
+            self.shown_to_orb.recv().await,
+            Some(ToOrb::ShowCalendar(today()))
+        );
+    }
+
     fn nothing_sent(&mut self) {
         assert!(matches!(
             self.shown_to_orb.try_recv(),
@@ -97,6 +111,21 @@ fn facts() -> BuiltPanel {
         ],
     )
     .expect("within the limits")
+}
+
+/// A calendar with one event.
+fn today() -> CalendarPanel {
+    let event = CalendarEvent {
+        time: "2:00 PM to 3:00 PM".to_owned(),
+        title: "Dentist".to_owned(),
+        place: None,
+        next: true,
+    };
+    let day = CalendarDay {
+        label: "Today".to_owned(),
+        events: vec![event],
+    };
+    CalendarPanel::new("Today".to_owned(), vec![day], false).expect("within the limits")
 }
 
 #[test]
@@ -387,6 +416,88 @@ async fn the_built_panel_cannot_be_shown_by_name() {
     assert!(matches!(
         rig.panels.show(PanelName::Built).await,
         Err(PanelError::BuiltByName)
+    ));
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+#[test]
+fn the_calendar_times_out_with_the_stats_timeout() {
+    let timeout = Duration::from_secs(7);
+    assert_eq!(timeout_for(PanelName::Calendar, timeout), Some(timeout));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_calendar_is_shown_with_its_events_until_the_stats_timeout() {
+    let mut rig = start();
+    rig.show_calendar().await;
+
+    tokio::time::advance(PANEL_TIMEOUT - ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Calendar));
+    rig.nothing_sent();
+
+    tokio::time::advance(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_calendar_closes_by_voice_and_by_a_tap_outside() {
+    let mut rig = start();
+    rig.show_calendar().await;
+    rig.panels.close().await.expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+
+    rig.show_calendar().await;
+    rig.from_orb
+        .send(FromOrb::PanelClosed {})
+        .await
+        .expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_calendar_opens_over_every_other_panel_and_each_opens_over_it() {
+    let mut rig = start();
+    rig.show_stats().await;
+    rig.show_calendar().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Calendar));
+    rig.show_stats().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Stats));
+
+    rig.show_built().await;
+    rig.show_calendar().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Calendar));
+    rig.show_built().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Built));
+
+    // The camera drops the calendar's deadline, and the calendar brings one back.
+    rig.show_calendar().await;
+    rig.show(PanelName::Camera).await;
+    tokio::time::advance(PANEL_TIMEOUT * 2).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Camera));
+    rig.nothing_sent();
+    rig.show_calendar().await;
+    tokio::time::advance(PANEL_TIMEOUT).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_calendar_cannot_be_shown_by_name() {
+    let mut rig = start();
+    assert!(matches!(
+        rig.panels.show(PanelName::Calendar).await,
+        Err(PanelError::CalendarByName)
     ));
     settle().await;
     assert_eq!(rig.panels.shown(), None);

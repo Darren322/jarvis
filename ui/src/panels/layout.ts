@@ -83,6 +83,17 @@ export function panelInsets(hasTimers: boolean): PanelInsets {
   return hasTimers ? { ...PANEL_INSETS, right: PANEL_RIGHT_BESIDE_TIMERS } : PANEL_INSETS;
 }
 
+/**
+ * The calendar Panel's row counts, one per size in `calendar.css`. The last is
+ * `MAX_CALENDAR_EVENTS`, so every calendar has a size.
+ */
+const CALENDAR_ROWS = [1, 2, 3, 4, 6, 8] as const;
+
+/** The row count whose size `events` events are written at: the fewest rows that hold them. */
+export function calendarRows(events: number): (typeof CALENDAR_ROWS)[number] {
+  return CALENDAR_ROWS.find((rows) => events <= rows) ?? 8;
+}
+
 /** The Orb's size and top-left corner for a window of `windowSize` with `panel` shown (`null` for none). */
 export function orbPlacement(windowSize: OrbSize, panel: PanelName | null): OrbPlacement {
   if (panel === null) {

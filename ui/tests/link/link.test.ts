@@ -193,6 +193,24 @@ describe('the Panel', () => {
     expect([link.shownPanel, link.builtPanel, link.stats]).toEqual(['stats', null, null]);
   });
 
+  test('the calendar reaches the Panel with its events, until another Panel opens', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(
+      '{"type":"show_calendar","title":"Today","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":true}]}],"has_more":false}',
+    );
+    expect([link.shownPanel, link.calendarPanel]).toEqual([
+      'calendar',
+      {
+        title: 'Today',
+        days: [{ label: 'Today', events: [{ time: 'All day', title: 'Busy', place: null, next: true }] }],
+        hasMore: false,
+      },
+    ]);
+    socket.receive(SHOW_STATS);
+    expect([link.shownPanel, link.calendarPanel]).toEqual(['stats', null]);
+  });
+
   test('a dropped connection hides the Panel and drops the reading', () => {
     const { link, sockets } = connectedLink();
     latest(sockets).receive(SHOW_STATS);

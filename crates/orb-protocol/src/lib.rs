@@ -81,6 +81,41 @@ const WIDEST_TIMERS_BYTES: usize = r#"{"type":"timers","timers":["#.len()
     + (MAX_TIMERS - 1)
     + "]}".len();
 
+/// The most characters in a calendar Panel's title (calendar 04).
+pub const MAX_CALENDAR_TITLE_CHARS: usize = 40;
+/// The fewest days a calendar Panel has.
+pub const MIN_CALENDAR_DAYS: usize = 1;
+/// The most days a calendar Panel has.
+pub const MAX_CALENDAR_DAYS: usize = 8;
+/// The most events a calendar Panel has, over all its days.
+pub const MAX_CALENDAR_EVENTS: usize = 8;
+/// The most characters in a day's label or in an event's time.
+pub const MAX_CALENDAR_LABEL_CHARS: usize = 40;
+/// The most characters in an event's title or in its place.
+pub const MAX_CALENDAR_TEXT_CHARS: usize = 120;
+
+/// The widest event of a calendar Panel: every text at its limit.
+const WIDEST_CALENDAR_EVENT_BYTES: usize = r#"{"time":"#.len()
+    + widest_string(MAX_CALENDAR_LABEL_CHARS)
+    + r#","title":"#.len()
+    + widest_string(MAX_CALENDAR_TEXT_CHARS)
+    + r#","place":"#.len()
+    + widest_string(MAX_CALENDAR_TEXT_CHARS)
+    + r#","next":false}"#.len();
+
+/// The bytes of the widest [`ToOrb::ShowCalendar`]: the most days and the most
+/// events, one on each day.
+const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","title":"#.len()
+    + widest_string(MAX_CALENDAR_TITLE_CHARS)
+    + r#","days":["#.len()
+    + MAX_CALENDAR_DAYS
+        * (r#"{"label":"#.len()
+            + widest_string(MAX_CALENDAR_LABEL_CHARS)
+            + r#","events":[]}"#.len())
+    + (MAX_CALENDAR_DAYS - 1)
+    + MAX_CALENDAR_EVENTS * WIDEST_CALENDAR_EVENT_BYTES
+    + r#"],"has_more":false}"#.len();
+
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
 const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","title":"#.len()
@@ -91,14 +126,18 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
     + "]}".len();
 
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
-/// the newline: the wider of the widest [`ToOrb::ShowBuiltPanel`] and the widest
-/// [`ToOrb::Timers`] the limits allow. A bound by construction; tests build both
-/// lines and check the larger equals this.
-pub const MAX_TO_ORB_LINE_BYTES: usize = if WIDEST_BUILT_PANEL_LINE_BYTES > WIDEST_TIMERS_BYTES {
-    WIDEST_BUILT_PANEL_LINE_BYTES
-} else {
-    WIDEST_TIMERS_BYTES
-};
+/// the newline: the widest of the widest [`ToOrb::ShowBuiltPanel`],
+/// [`ToOrb::ShowCalendar`] and [`ToOrb::Timers`] the limits allow. A bound by
+/// construction; tests build each line and check the largest equals this.
+pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
+    WIDEST_BUILT_PANEL_LINE_BYTES,
+    wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+);
+
+/// `usize::max`, which is not a `const fn`.
+const fn wider(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
 
 /// What Jarvis is doing, as the orb shows it. On the wire: `"idle"`,
 /// `"listening"`, `"transcribing"`, `"thinking"`, `"speaking"`.
@@ -227,7 +266,8 @@ impl From<CpuPercent> for f32 {
     }
 }
 
-/// A panel the orb can show. On the wire: `"stats"`, `"camera"` or `"built"`.
+/// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"` or
+/// `"calendar"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -240,6 +280,10 @@ pub enum PanelName {
     /// message or tool argument reads `"built"` as a panel to show.
     #[serde(skip_deserializing)]
     Built,
+    /// Calendar events ([`CalendarPanel`]). It opens with
+    /// [`ToOrb::ShowCalendar`], which carries them, and like `Built` never by name.
+    #[serde(skip_deserializing)]
+    Calendar,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -403,6 +447,188 @@ impl TryFrom<UncheckedBuiltPanel> for BuiltPanel {
     }
 }
 
+/// One event of a calendar Panel. Jarvis words the time. The title and the place
+/// come from the calendar, so a stranger may have written them: they are shown
+/// as text, never as markup. On the wire, with `place` omitted when there is none:
+///
+/// ```text
+/// {"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}
+/// ```
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarEvent {
+    pub time: String,
+    pub title: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_text"
+    )]
+    pub place: Option<String>,
+    /// Whether this is the event that comes next.
+    pub next: bool,
+}
+
+/// One day of a calendar Panel and its events, in the order they are shown.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarDay {
+    pub label: String,
+    pub events: Vec<CalendarEvent>,
+}
+
+/// Calendar events by day, within every limit by construction. Decoding checks
+/// the limits too, so a line over them is invalid.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedCalendarPanel")]
+pub struct CalendarPanel {
+    title: String,
+    days: Vec<CalendarDay>,
+    /// Whether some events are not shown.
+    has_more: bool,
+}
+
+/// A calendar Panel as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedCalendarPanel {
+    title: String,
+    days: Vec<CalendarDay>,
+    has_more: bool,
+}
+
+/// The first limit a calendar Panel breaks. Day and event numbers count from 1,
+/// events within their day.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum CalendarPanelError {
+    #[error("a calendar title has at most {MAX_CALENDAR_TITLE_CHARS} characters, not {chars}")]
+    TitleTooLong { chars: usize },
+    #[error("a calendar has at least {MIN_CALENDAR_DAYS} day")]
+    NoDays,
+    #[error("a calendar has at most {MAX_CALENDAR_DAYS} days, not {days}")]
+    TooManyDays { days: usize },
+    #[error("a calendar has at most {MAX_CALENDAR_EVENTS} events, not {events}")]
+    TooManyEvents { events: usize },
+    #[error("at most one event comes next, not {events}")]
+    SeveralNext { events: usize },
+    #[error("day {day}: a day has at least one event")]
+    EmptyDay { day: usize },
+    #[error("day {day}: a label has at most {MAX_CALENDAR_LABEL_CHARS} characters, not {chars}")]
+    DayLabelTooLong { day: usize, chars: usize },
+    #[error(
+        "day {day}, event {event}: a time has at most {MAX_CALENDAR_LABEL_CHARS} characters, not {chars}"
+    )]
+    TimeTooLong {
+        day: usize,
+        event: usize,
+        chars: usize,
+    },
+    #[error(
+        "day {day}, event {event}: a title has at most {MAX_CALENDAR_TEXT_CHARS} characters, not {chars}"
+    )]
+    EventTitleTooLong {
+        day: usize,
+        event: usize,
+        chars: usize,
+    },
+    #[error(
+        "day {day}, event {event}: a place has at most {MAX_CALENDAR_TEXT_CHARS} characters, not {chars}"
+    )]
+    PlaceTooLong {
+        day: usize,
+        event: usize,
+        chars: usize,
+    },
+}
+
+/// Checks one day, numbered `day` from 1, and the texts of its events.
+fn check_day(day: usize, content: &CalendarDay) -> Result<(), CalendarPanelError> {
+    if let Some(chars) = over_limit(&content.label, MAX_CALENDAR_LABEL_CHARS) {
+        return Err(CalendarPanelError::DayLabelTooLong { day, chars });
+    }
+    if content.events.is_empty() {
+        return Err(CalendarPanelError::EmptyDay { day });
+    }
+    for (index, content) in content.events.iter().enumerate() {
+        let event = index + 1;
+        if let Some(chars) = over_limit(&content.time, MAX_CALENDAR_LABEL_CHARS) {
+            return Err(CalendarPanelError::TimeTooLong { day, event, chars });
+        }
+        if let Some(chars) = over_limit(&content.title, MAX_CALENDAR_TEXT_CHARS) {
+            return Err(CalendarPanelError::EventTitleTooLong { day, event, chars });
+        }
+        if let Some(chars) = content
+            .place
+            .as_deref()
+            .and_then(|place| over_limit(place, MAX_CALENDAR_TEXT_CHARS))
+        {
+            return Err(CalendarPanelError::PlaceTooLong { day, event, chars });
+        }
+    }
+    Ok(())
+}
+
+impl CalendarPanel {
+    /// Checks every limit, the whole Panel's first and then each day in order,
+    /// and returns the first one broken.
+    pub fn new(
+        title: String,
+        days: Vec<CalendarDay>,
+        has_more: bool,
+    ) -> Result<Self, CalendarPanelError> {
+        if let Some(chars) = over_limit(&title, MAX_CALENDAR_TITLE_CHARS) {
+            return Err(CalendarPanelError::TitleTooLong { chars });
+        }
+        if days.len() < MIN_CALENDAR_DAYS {
+            return Err(CalendarPanelError::NoDays);
+        }
+        if days.len() > MAX_CALENDAR_DAYS {
+            return Err(CalendarPanelError::TooManyDays { days: days.len() });
+        }
+        let events = days.iter().map(|day| day.events.len()).sum();
+        if events > MAX_CALENDAR_EVENTS {
+            return Err(CalendarPanelError::TooManyEvents { events });
+        }
+        let next = days
+            .iter()
+            .flat_map(|day| &day.events)
+            .filter(|event| event.next)
+            .count();
+        if next > 1 {
+            return Err(CalendarPanelError::SeveralNext { events: next });
+        }
+        for (index, day) in days.iter().enumerate() {
+            check_day(index + 1, day)?;
+        }
+        Ok(Self {
+            title,
+            days,
+            has_more,
+        })
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn days(&self) -> &[CalendarDay] {
+        &self.days
+    }
+
+    /// Whether some events are not shown.
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+}
+
+impl TryFrom<UncheckedCalendarPanel> for CalendarPanel {
+    type Error = CalendarPanelError;
+
+    fn try_from(unchecked: UncheckedCalendarPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.title, unchecked.days, unchecked.has_more)
+    }
+}
+
 /// Whether a service answered its last health check. On the wire: `"up"` or `"down"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -468,15 +694,15 @@ pub struct Timer {
 #[serde(deny_unknown_fields)]
 struct UncheckedTimer {
     id: u64,
-    #[serde(default, deserialize_with = "present_label")]
+    #[serde(default, deserialize_with = "present_text")]
     label: Option<String>,
     ends_at_ms: u64,
     state: TimerState,
 }
 
-/// Reads a `label` that is present: a JSON `null` is invalid. No label is the
-/// key being absent.
-fn present_label<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+/// Reads an optional text that is present: a JSON `null` is invalid. No text is
+/// the key being absent.
+fn present_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -550,6 +776,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_panel","panel":"stats"}
 /// {"type":"show_panel","panel":"camera"}
 /// {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},{"kind":"gauge","source":"cpu"}]}
+/// {"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,"storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
@@ -561,12 +788,16 @@ pub enum ToOrb {
     State { state: OrbState },
     /// Sent about 30 times a second while there is something to hear.
     Level { level: Level, source: LevelSource },
-    /// Opens a panel over the orb. Never `PanelName::Built`: that one opens
-    /// with [`ToOrb::ShowBuiltPanel`].
+    /// Opens a panel over the orb. Never `PanelName::Built` or
+    /// `PanelName::Calendar`: those open with the message that carries their
+    /// content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
     ShowBuiltPanel(BuiltPanel),
+    /// Opens a calendar Panel over the orb, replacing any panel, with its events
+    /// in the same message. `HidePanel` closes it.
+    ShowCalendar(CalendarPanel),
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An

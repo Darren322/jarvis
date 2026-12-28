@@ -6,8 +6,8 @@
  * what a tap means (jarvis-ui D2). The store has two parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
- * - the Panel (which one shows, its latest reading and a built Panel's parts), which React reads with
- *   `useSyncExternalStore`. Only Panel messages notify its subscribers;
+ * - the Panel (which one shows, its latest reading, a built Panel's parts and
+ *   the calendar's events), which React reads with `useSyncExternalStore`. Only Panel messages notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers.
  *
@@ -19,6 +19,7 @@ import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
   type BuiltPanel,
+  type CalendarPanel,
   encodeFromOrb,
   type FromOrb,
   type PanelName,
@@ -103,6 +104,8 @@ export interface PanelSource {
   readonly stats: Stats | null;
   /** The built Panel's title and parts while it shows; otherwise `null` (or absent, for a source that never builds one). */
   readonly builtPanel?: BuiltPanel | null;
+  /** The calendar's events while it shows; otherwise `null` (or absent, for a source that never shows one). */
+  readonly calendarPanel?: CalendarPanel | null;
   /** Darren tapped outside the Panel: tell Jarvis once and hide it here. */
   readonly closePanel: () => void;
   /** Where the camera Panel's picture comes from; default `CAMERA_URL`. */
@@ -177,6 +180,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
 
   get builtPanel(): BuiltPanel | null {
     return this.#panel.kind === 'built' ? this.#panel.panel : null;
+  }
+
+  get calendarPanel(): CalendarPanel | null {
+    return this.#panel.kind === 'calendar' ? this.#panel.panel : null;
   }
 
   get shownTimers(): ShownTimers {
@@ -310,6 +317,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
           return;
         case 'show_panel':
         case 'show_built_panel':
+        case 'show_calendar':
         case 'hide_panel':
         case 'stats':
           this.#setPanel(applyPanelMessage(this.#panel, message));

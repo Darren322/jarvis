@@ -7,6 +7,7 @@ import {
   formatRamGb,
   formatStorage,
   formatStorageGb,
+  keepNumbersWhole,
   meterFraction,
   RAM_BYTES_PER_GB,
   type Readout,
@@ -171,4 +172,12 @@ test.each([
   [5, Number.NaN, 0],
 ])('a meter for %d of %d is %d full', (value, full, fraction) => {
   expect(meterFraction(value, full)).toBe(fraction);
+});
+
+test.each([
+  ['Friday 1 January', 'Friday 1\u00a0January'],
+  ['10:00 AM to 11:30 AM', '10:00\u00a0AM to 11:30\u00a0AM'],
+  ['All day', 'All day'],
+])('%s keeps each number with the word after it', (text, kept) => {
+  expect(keepNumbersWhole(text)).toBe(kept);
 });

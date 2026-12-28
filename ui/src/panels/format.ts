@@ -96,6 +96,14 @@ export function formatHealth(health: ServiceHealth): string {
   return health === 'up' ? 'Up' : 'Down';
 }
 
+/**
+ * Jarvis's words with every number kept on the same line as the word after it,
+ * so "Friday 1 January" breaks before the 1 and "10:00 AM to 11:30 AM" never before an AM.
+ */
+export function keepNumbersWhole(text: string): string {
+  return text.replace(/(?<=\d) /g, '\u00a0');
+}
+
 /** How full a meter is, 0 to 1: `value / full`, clamped. A `full` of 0 or less gives 0. */
 export function meterFraction(value: number, full: number): number {
   if (!(full > 0)) {

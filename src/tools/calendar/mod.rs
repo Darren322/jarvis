@@ -3,25 +3,24 @@
 
 mod answer;
 mod dates;
+mod screen;
 
 use std::{future::Future, time::Duration};
 
 use jiff::Zoned;
-use orb_protocol::{BuiltPanel, PanelPart};
+use orb_protocol::CalendarPanel;
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
 use crate::clients::google_calendar::{CalendarError, GoogleCalendar};
 use crate::features::panel::PanelHandle;
-use answer::{About, Answer, Found, MAX_ABOUT_CHARS, Scope};
+use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
 
 /// The longest one call waits in all, over every read it makes. The client's own
 /// limits are per request, and add up to far more than a spoken answer can wait.
 const CALL_DEADLINE: Duration = Duration::from_secs(12);
-/// The heading of the list on the screen; what was asked names the list.
-const PANEL_TITLE: &str = "Calendar";
-/// Added to the answer once the panel service has taken the list.
+/// Added to the answer once the panel service has taken the events.
 const SCREEN_NOTE: &str = "The list is on the screen.";
 
 #[derive(Debug, serde::Deserialize)]
@@ -58,6 +57,23 @@ impl From<&CalendarError> for CalendarFailure {
             Self::SignIn
         } else {
             Self::Unreachable
+        }
+    }
+}
+
+/// What one call found.
+struct Answer {
+    /// What the model reads.
+    text: String,
+    /// `None` when there is too little to show.
+    screen: Option<CalendarPanel>,
+}
+
+impl Answer {
+    fn new(asked: &Asked, found: &Found<'_>, now: &Zoned) -> Self {
+        Self {
+            text: answer::answer(asked, found, now.time_zone()),
+            screen: screen::panel(asked, found, now),
         }
     }
 }
@@ -106,24 +122,17 @@ impl CalendarTool {
         within_call_deadline(async {
             let asked = dates::asked(args.when, args.part, now);
             let answer = read_answer(client, &args, &asked, now).await?;
-            Ok(self.with_screen(answer, asked.words).await)
+            Ok(self.with_screen(answer).await)
         })
         .await
     }
 
-    /// Shows the list, and says so only when the panel service took it. A panel
-    /// that cannot be shown does not fail the call.
-    async fn with_screen(&self, answer: Answer, asked: String) -> String {
+    /// Shows the events, and says so only when the panel service took them. A
+    /// panel that cannot be shown does not fail the call.
+    async fn with_screen(&self, answer: Answer) -> String {
         let Answer { mut text, screen } = answer;
-        if screen.is_empty() {
-            return text;
-        }
-        let list = PanelPart::List {
-            title: asked,
-            items: screen,
-        };
-        if let Ok(panel) = BuiltPanel::new(PANEL_TITLE.to_owned(), vec![list])
-            && self.panels.show_built(panel).await.is_ok()
+        if let Some(calendar) = screen
+            && self.panels.show_calendar(calendar).await.is_ok()
         {
             text.push('\n');
             text.push_str(SCREEN_NOTE);
@@ -142,7 +151,6 @@ async fn read_answer(
 ) -> Result<Answer, CalendarError> {
     let about = args.about.as_deref().and_then(About::new);
     let about = about.as_ref();
-    let zone = now.time_zone();
     let range = asked.range;
 
     if args.when == When::NextEvent {
@@ -155,7 +163,7 @@ async fn read_answer(
                 .collect(),
             has_more: read.has_more,
         };
-        return Ok(answer::answer(asked, &found, zone));
+        return Ok(Answer::new(asked, &found, now));
     }
 
     let Some(named) = about else {
@@ -166,7 +174,7 @@ async fn read_answer(
             events: read.events.iter().collect(),
             has_more: read.has_more,
         };
-        return Ok(answer::answer(asked, &found, zone));
+        return Ok(Answer::new(asked, &found, now));
     };
 
     let read = client.events_to_search(range.from, range.to).await?;
@@ -178,7 +186,7 @@ async fn read_answer(
             events,
             has_more: read.has_more,
         };
-        return Ok(answer::answer(asked, &found, zone));
+        return Ok(Answer::new(asked, &found, now));
     }
 
     let ahead = dates::ahead(now);
@@ -189,7 +197,7 @@ async fn read_answer(
         events: answer::named(&read.events, named),
         has_more: read.has_more,
     };
-    Ok(answer::answer(asked, &found, zone))
+    Ok(Answer::new(asked, &found, now))
 }
 
 async fn within_call_deadline<T>(

@@ -14,6 +14,8 @@ const SHOW_CAMERA = '{"type":"show_panel","panel":"camera"}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const SHOW_BUILT =
   '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"},{"kind":"card","title":"Note","text":"<b>bold</b>"}]}';
+const SHOW_CALENDAR =
+  '{"type":"show_calendar","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"<b>Dentist</b>","next":true}]}],"has_more":false}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 
@@ -84,6 +86,10 @@ function panel(): HTMLElement | null {
 
 function builtPanel(): HTMLElement | null {
   return container.querySelector<HTMLElement>('section[aria-label="Built panel"]');
+}
+
+function calendarPanel(): HTMLElement | null {
+  return container.querySelector<HTMLElement>('section[aria-label="Calendar"]');
 }
 
 function cameraPanel(): HTMLElement | null {
@@ -391,6 +397,52 @@ describe('the built Panel', () => {
     await receive('{"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]}]}');
     expect(builtPanel()?.querySelector('h2')?.textContent).toBe('Shopping');
     expect([...container.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['milk', 'eggs']);
+  });
+});
+
+describe('the calendar Panel', () => {
+  test('ShowCalendar shows its events with the Orb in its corner, drawn on top', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_CALENDAR);
+    expect(orbBox()).toEqual(CORNER);
+    expect(calendarPanel()?.textContent).toContain('<b>Dentist</b>');
+    const order = [...container.children].map((element) => element.getAttribute('aria-label') ?? element.className);
+    expect(order).toEqual(['panel-outside', 'Calendar', 'Jarvis orb: tap to talk']);
+  });
+
+  test.each([
+    ['the stats', SHOW_STATS, panel],
+    ['the camera', SHOW_CAMERA, cameraPanel],
+    ['a built Panel', SHOW_BUILT, builtPanel],
+  ])('it opens over %s, and each opens over it', async (_, showOther, other) => {
+    const { receive } = await mountScreen();
+    await receive(showOther);
+    await receive(SHOW_CALENDAR);
+    expect([other(), calendarPanel() !== null]).toEqual([null, true]);
+    await receive(showOther);
+    expect([other() !== null, calendarPanel()]).toEqual([true, null]);
+  });
+
+  test('a tap outside it sends one PanelClosed and hides it, and a tap inside does nothing', async () => {
+    const { socket, receive } = await mountScreen();
+    await receive(SHOW_CALENDAR);
+    const event = calendarPanel()?.querySelector('li');
+    const outside = container.querySelector('.panel-outside');
+    if (event === null || event === undefined || outside === null) {
+      throw new Error('the calendar did not render');
+    }
+    await pointerDown(event);
+    expect(socket.sent).toEqual([]);
+    await pointerDown(outside);
+    expect(socket.sent).toEqual([PANEL_CLOSED]);
+    expect(calendarPanel()).toBeNull();
+  });
+
+  test('HidePanel closes it', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_CALENDAR, HIDE_PANEL);
+    expect(calendarPanel()).toBeNull();
+    expect(orbBox()).toEqual(FULL());
   });
 });
 

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  calendarRows,
   CORNER_ORB_INSET,
   CORNER_ORB_SIDE,
   orbPlacement,
@@ -88,4 +89,18 @@ test('on the 800x480 kiosk the Panel is 596 by 440 px and leaves a margin to tap
   const height = KIOSK.height - PANEL_INSETS.top - PANEL_INSETS.bottom;
   expect([width, height]).toEqual([596, 440]);
   expect(Math.min(PANEL_INSETS.top, PANEL_INSETS.right, PANEL_INSETS.bottom)).toBeGreaterThan(0);
+});
+
+// Eight is the most events a calendar has.
+test.each([
+  [1, 1],
+  [2, 2],
+  [3, 3],
+  [4, 4],
+  [5, 6],
+  [6, 6],
+  [7, 8],
+  [8, 8],
+])('%i calendar events are written at the size of %i rows', (events, rows) => {
+  expect(calendarRows(events)).toBe(rows);
 });

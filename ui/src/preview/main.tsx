@@ -10,9 +10,9 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`) or `camera` (its
- *   picture fails without Jarvis) shows the whole screen as Jarvis would, with
- *   that Panel and the Orb in its corner.
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar` or
+ *   `camera` (its picture fails without Jarvis) shows the whole screen as
+ *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
  *   `none`, `one`, `pending`, `running`, `ended`, `five`, `longest`,
  *   `five-pending`. Shows the whole screen, with or without `panel`. Its
@@ -20,6 +20,9 @@
  * - `reading`: the Dashboard's reading, one of `READINGS` in `fixtures.ts`:
  *   `typical` (default), `no-temperature`, `no-storage`, `waiting`, `service-down`,
  *   `widest`, `widest-unavailable`.
+ * - `calendar`: the calendar's events, one of `CALENDARS` in `fixtures.ts`:
+ *   `today` (default), `one`, `eight-today`, `week`, `eight-days`, `all-day`,
+ *   `untitled`, `places`, or `longest-1`, `-2`, `-3`, `-4`, `-6` and `-8`.
  * - `font`: a CSS font-family for the Panel, to try a wider font than this
  *   machine's system font (the Pi's differs), e.g. `font=Verdana`.
  * - `t`: if set, step the animation to `t` seconds at 60 fps, draw that frame
@@ -35,7 +38,7 @@ import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
 import { type FrameScheduler, Orb } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
-import { BUILT_PANEL, READINGS, TIMER_FIXTURES } from './fixtures';
+import { BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
 const DEFAULT_LEVEL = 0.08;
@@ -83,14 +86,14 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
 }
 
-/** A Panel source that shows `panel` (or none) with one fixed reading and never changes. */
-function fixedPanel(panel: PanelName | null, readingName: string | null): PanelSource {
+/** A Panel source that shows `panel` (or none) with one fixed reading and calendar and never changes. */
+function fixedPanel(panel: PanelName | null, readingName: string | null, calendarName: string | null): PanelSource {
   const name = readingName ?? 'typical';
   const stats = Object.hasOwn(READINGS, name) ? (READINGS[name] ?? null) : null;
   return {
@@ -98,6 +101,7 @@ function fixedPanel(panel: PanelName | null, readingName: string | null): PanelS
     shownPanel: panel,
     stats,
     builtPanel: panel === 'built' ? BUILT_PANEL : null,
+    calendarPanel: panel === 'calendar' ? (CALENDARS[calendarName ?? 'today'] ?? null) : null,
     closePanel: () => undefined,
   };
 }
@@ -146,7 +150,7 @@ const timersParam = params.get('timers');
 const screen =
   panel !== null || timersParam !== null ? (
     <Screen
-      source={{ ...source, ...fixedPanel(panel, params.get('reading')), ...fixedTimers(timersParam) }}
+      source={{ ...source, ...fixedPanel(panel, params.get('reading'), params.get('calendar')), ...fixedTimers(timersParam) }}
       onTap={() => undefined}
       createRenderer={createOrbRenderer}
       frames={frames}

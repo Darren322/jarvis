@@ -343,3 +343,21 @@ fn every_value_the_model_may_write_is_read() {
         assert_eq!(read, when);
     }
 }
+
+#[test]
+fn what_was_asked_has_a_short_heading() {
+    let now: Zoned = NOW.parse().expect("a time");
+    for (when, part, title) in [
+        (When::Today, None, "Today"),
+        (When::Today, Some(DayPart::Afternoon), "Today, afternoon"),
+        (When::Tonight, None, "Tonight"),
+        (When::Tomorrow, Some(DayPart::Morning), "Tomorrow, morning"),
+        (When::Friday, None, "Friday 1 January"),
+        (When::ThisWeekend, None, "This weekend"),
+        (When::ThisWeek, None, "This week"),
+        (When::NextWeek, None, "Next week"),
+        (When::NextEvent, None, "Next event"),
+    ] {
+        assert_eq!(asked(when, part, &now).title, title);
+    }
+}

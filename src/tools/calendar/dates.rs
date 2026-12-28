@@ -68,7 +68,9 @@ impl Range {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Asked {
     pub(super) range: Range,
-    /// What was asked, in words: `Friday 1 January, afternoon`.
+    /// What was asked, as a short heading: `Today, afternoon`.
+    pub(super) title: String,
+    /// What was asked, in words: `today, Tuesday 29 December, afternoon`.
     pub(super) words: String,
 }
 
@@ -81,15 +83,16 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
         one_day(None, later(today, days.into()), part, now)
     };
     match when {
-        When::Today => one_day(Some("today"), today, part, now),
+        When::Today => one_day(Some(("today", "Today")), today, part, now),
         When::Tonight => Asked {
             range: Range {
                 from: at(today, EVENING_HOUR, zone),
                 to: at(later(today, 1), 0, zone),
             },
+            title: "Tonight".to_owned(),
             words: format!("tonight, {}", day(today)),
         },
-        When::Tomorrow => one_day(Some("tomorrow"), later(today, 1), part, now),
+        When::Tomorrow => one_day(Some(("tomorrow", "Tomorrow")), later(today, 1), part, now),
         When::Monday => weekday(Weekday::Monday),
         When::Tuesday => weekday(Weekday::Tuesday),
         When::Wednesday => weekday(Weekday::Wednesday),
@@ -105,6 +108,7 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
                     from: now.timestamp(),
                     to: at(later(sunday, 1), 0, zone),
                 },
+                title: "This week".to_owned(),
                 words: format!("this week, up to {}", day(sunday)),
             }
         }
@@ -120,11 +124,13 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
                     from: at(monday, 0, zone),
                     to: at(later(monday, 7), 0, zone),
                 },
+                title: "Next week".to_owned(),
                 words: format!("next week, {} to {}", day(monday), day(later(monday, 6))),
             }
         }
         When::NextEvent => Asked {
             range: ahead(now),
+            title: "Next event".to_owned(),
             words: "the next event".to_owned(),
         },
     }
@@ -138,8 +144,9 @@ pub(super) fn ahead(now: &Zoned) -> Range {
     }
 }
 
-/// One day or one part of it. Only today without a part starts at `now`.
-fn one_day(name: Option<&str>, date: Date, part: Option<DayPart>, now: &Zoned) -> Asked {
+/// One day or one part of it. `name` is how it is said and how it is headed.
+/// Only today without a part starts at `now`.
+fn one_day(name: Option<(&str, &str)>, date: Date, part: Option<DayPart>, now: &Zoned) -> Asked {
     let zone = now.time_zone();
     let hour = |hour| at(date, hour, zone);
     let midnight_after = at(later(date, 1), 0, zone);
@@ -150,12 +157,19 @@ fn one_day(name: Option<&str>, date: Date, part: Option<DayPart>, now: &Zoned) -
         Some(DayPart::Afternoon) => (hour(NOON_HOUR), hour(EVENING_HOUR), ", afternoon"),
         Some(DayPart::Evening) => (hour(EVENING_HOUR), midnight_after, ", evening"),
     };
-    let words = match name {
-        Some(name) => format!("{name}, {}{part}", day(date)),
-        None => format!("{}{part}", day(date)),
+    let (title, words) = match name {
+        Some((said, headed)) => (
+            format!("{headed}{part}"),
+            format!("{said}, {}{part}", day(date)),
+        ),
+        None => {
+            let words = format!("{}{part}", day(date));
+            (words.clone(), words)
+        }
     };
     Asked {
         range: Range { from, to },
+        title,
         words,
     }
 }
@@ -179,6 +193,7 @@ fn this_weekend(now: &Zoned) -> Asked {
             from: at(saturday, 0, zone).max(now.timestamp()),
             to: at(later(sunday, 1), 0, zone),
         },
+        title: "This weekend".to_owned(),
         words,
     }
 }

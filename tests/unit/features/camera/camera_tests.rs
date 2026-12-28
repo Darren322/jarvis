@@ -507,5 +507,6 @@ fn only_the_camera_panel_films() {
     assert!(is_camera(Some(PanelName::Camera)));
     assert!(!is_camera(Some(PanelName::Stats)));
     assert!(!is_camera(Some(PanelName::Built)));
+    assert!(!is_camera(Some(PanelName::Calendar)));
     assert!(!is_camera(None));
 }

@@ -9,6 +9,8 @@
  *   {"type":"show_panel","panel":"camera"}
  *   {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},
  *    {"kind":"gauge","source":"cpu"}]}
+ *   {"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM",
+ *    "title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
  *   {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,
@@ -19,7 +21,7 @@
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's limits): anything else parses to `null` and is ignored.
+ * the built Panel's and the calendar's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -31,13 +33,13 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel opens with `show_built_panel`, which
- * carries its parts, never by name.
+ * Jarvis's `/camera` route. A built Panel and the calendar open with
+ * `show_built_panel` and `show_calendar`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar';
 
-/** A Panel a `show_panel` message may name: every Panel but the built one. */
-export type NamedPanel = Exclude<PanelName, 'built'>;
+/** A Panel a `show_panel` message may name: every Panel that needs no content. */
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar'>;
 
 /** A live figure a gauge shows, filled from the latest Stats. Mirrors `orb_protocol::GaugeSource`. */
 export type GaugeSource = 'cpu' | 'temperature' | 'ram' | 'storage' | 'llama' | 'bge';
@@ -64,6 +66,46 @@ export const MIN_LIST_ITEMS = 1;
 export const MAX_LIST_ITEMS = 8;
 /** The most characters in a card's title or text, a list's title, or one item. Mirrors `MAX_PART_TEXT_CHARS`. */
 export const MAX_PART_TEXT_CHARS = 120;
+
+/**
+ * One event of the calendar Panel. Mirrors `orb_protocol::CalendarEvent`. The
+ * title and the place may be a stranger's words: shown as text, never as markup.
+ */
+export interface CalendarEvent {
+  /** In Jarvis's words, e.g. "2:00 PM to 3:00 PM" or "All day". */
+  readonly time: string;
+  readonly title: string;
+  /** `null` when Jarvis sent no place (the wire omits the key). */
+  readonly place: string | null;
+  /** Whether this is the event that comes next. */
+  readonly next: boolean;
+}
+
+/** One day of the calendar Panel, with at least one event. Mirrors `orb_protocol::CalendarDay`. */
+export interface CalendarDay {
+  readonly label: string;
+  readonly events: readonly CalendarEvent[];
+}
+
+/** Calendar events by day, within the limits below. Mirrors `orb_protocol::CalendarPanel`. */
+export interface CalendarPanel {
+  readonly title: string;
+  readonly days: readonly CalendarDay[];
+  /** Whether some events are not shown. */
+  readonly hasMore: boolean;
+}
+
+/** The most characters in a calendar's title. Mirrors `MAX_CALENDAR_TITLE_CHARS`. */
+export const MAX_CALENDAR_TITLE_CHARS = 40;
+/** The fewest and most days of a calendar. Mirror `MIN_CALENDAR_DAYS` and `MAX_CALENDAR_DAYS`. */
+export const MIN_CALENDAR_DAYS = 1;
+export const MAX_CALENDAR_DAYS = 8;
+/** The most events of a calendar, over all its days. Mirrors `MAX_CALENDAR_EVENTS`. */
+export const MAX_CALENDAR_EVENTS = 8;
+/** The most characters in a day's label or an event's time. Mirrors `MAX_CALENDAR_LABEL_CHARS`. */
+export const MAX_CALENDAR_LABEL_CHARS = 40;
+/** The most characters in an event's title or place. Mirrors `MAX_CALENDAR_TEXT_CHARS`. */
+export const MAX_CALENDAR_TEXT_CHARS = 120;
 
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
@@ -120,6 +162,7 @@ export type OrbMessage =
 export type PanelMessage =
   | { readonly type: 'show_panel'; readonly panel: NamedPanel }
   | { readonly type: 'show_built_panel'; readonly panel: BuiltPanel }
+  | { readonly type: 'show_calendar'; readonly panel: CalendarPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
@@ -287,6 +330,68 @@ function parseBuiltPanel(record: Record<string, unknown>): PanelMessage | null {
   return { type: 'show_built_panel', panel: { title: record.title, parts: parsed as PanelPart[] } };
 }
 
+/** One calendar event, exactly as `orb_protocol::CalendarEvent` decodes it, or `null`. */
+function parseCalendarEvent(value: unknown): CalendarEvent | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const hasPlace = Object.hasOwn(value, 'place');
+  if (
+    !hasExactKeys(value, ['time', 'title', 'next', ...(hasPlace ? ['place'] : [])]) ||
+    !isText(value.time, MAX_CALENDAR_LABEL_CHARS) ||
+    !isText(value.title, MAX_CALENDAR_TEXT_CHARS) ||
+    (hasPlace && !isText(value.place, MAX_CALENDAR_TEXT_CHARS)) ||
+    typeof value.next !== 'boolean'
+  ) {
+    return null;
+  }
+  return {
+    time: value.time,
+    title: value.title,
+    place: hasPlace ? (value.place as string) : null,
+    next: value.next,
+  };
+}
+
+/** One calendar day with at least one event, every one valid, or `null`. */
+function parseCalendarDay(value: unknown): CalendarDay | null {
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ['label', 'events']) ||
+    !isText(value.label, MAX_CALENDAR_LABEL_CHARS) ||
+    !Array.isArray(value.events) ||
+    value.events.length === 0
+  ) {
+    return null;
+  }
+  const events = value.events.map(parseCalendarEvent);
+  return events.some((event) => event === null) ? null : { label: value.label, events: events as CalendarEvent[] };
+}
+
+/** A ShowCalendar within every limit of `orb_protocol::CalendarPanel`; otherwise `null`. */
+function parseCalendar(record: Record<string, unknown>): PanelMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'title', 'days', 'has_more']) ||
+    !isText(record.title, MAX_CALENDAR_TITLE_CHARS) ||
+    !Array.isArray(record.days) ||
+    record.days.length < MIN_CALENDAR_DAYS ||
+    record.days.length > MAX_CALENDAR_DAYS ||
+    typeof record.has_more !== 'boolean'
+  ) {
+    return null;
+  }
+  const parsed = record.days.map(parseCalendarDay);
+  if (parsed.some((day) => day === null)) {
+    return null;
+  }
+  const days = parsed as CalendarDay[];
+  const events = days.flatMap((day) => day.events);
+  if (events.length > MAX_CALENDAR_EVENTS || events.filter((event) => event.next).length > 1) {
+    return null;
+  }
+  return { type: 'show_calendar', panel: { title: record.title, days, hasMore: record.has_more } };
+}
+
 /** One timer, exactly as `orb_protocol::Timer` decodes it, or `null`. */
 function parseTimer(value: unknown): Timer | null {
   if (!isRecord(value)) {
@@ -365,8 +470,9 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * well-formed ToOrb: not JSON, not an object, an unknown type or Panel name, a
  * missing or extra field (in a Stats `storage` object or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
- * a built Panel with a part not in the Catalog or over a limit. A finite level outside 0 to 1 is kept as sent; the
- * display clamps it.
+ * a built Panel with a part not in the Catalog, or a built Panel or calendar
+ * over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
   let value: unknown;
@@ -401,6 +507,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return null;
     case 'show_built_panel':
       return parseBuiltPanel(record);
+    case 'show_calendar':
+      return parseCalendar(record);
     case 'hide_panel':
       return hasExactKeys(record, ['type']) ? { type: 'hide_panel' } : null;
     case 'timers':

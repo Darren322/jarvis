@@ -4,12 +4,14 @@ import type { PanelName } from '../link/protocol';
 import { type FrameScheduler, Orb, type OrbSize } from '../orb/Orb';
 import type { CreateOrbRenderer } from '../orb/renderer';
 import { Built } from './Built';
+import { Calendar } from './Calendar';
 import { Camera } from './Camera';
 import { Dashboard } from './Dashboard';
 import { orbPlacement, panelInsets } from './layout';
 import { PANEL_COLOR_STYLE } from './palette';
 import { Timers } from './Timers';
 import './panels.css';
+import './calendar.css';
 
 function windowSize(): OrbSize {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -42,6 +44,12 @@ function LiveBuilt({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Built panel={panel} reading={reading} />;
 }
 
+/** The calendar, fed from the source. */
+function LiveCalendar({ source }: { readonly source: PanelSource }) {
+  const panel = useSyncExternalStore(source.subscribePanel, () => source.calendarPanel ?? null);
+  return panel === null ? null : <Calendar panel={panel} />;
+}
+
 /** What the Panel shows inside its frame. */
 function PanelContent({ panel, source }: { readonly panel: PanelName; readonly source: PanelSource }) {
   switch (panel) {
@@ -51,6 +59,8 @@ function PanelContent({ panel, source }: { readonly panel: PanelName; readonly s
       return <Camera url={source.cameraUrl ?? CAMERA_URL} />;
     case 'built':
       return <LiveBuilt source={source} />;
+    case 'calendar':
+      return <LiveCalendar source={source} />;
   }
 }
 
@@ -91,7 +101,12 @@ function LiveTimers({ source }: { readonly source: TimerSource }) {
   );
 }
 
-const PANEL_LABELS: Readonly<Record<PanelName, string>> = { stats: 'Stats', camera: 'Camera', built: 'Built panel' };
+const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
+  stats: 'Stats',
+  camera: 'Camera',
+  built: 'Built panel',
+  calendar: 'Calendar',
+};
 
 export interface ScreenProps {
   /** Where the Orb's state, the Panel and the timers come from: the link, or a fixture in the preview. */

@@ -343,6 +343,10 @@ fn the_dashboard_is_visible_exactly_while_the_stats_panel_is_shown() {
         StatsVisibility::of_panel(Some(PanelName::Camera)),
         StatsVisibility::Hidden
     );
+    assert_eq!(
+        StatsVisibility::of_panel(Some(PanelName::Calendar)),
+        StatsVisibility::Hidden
+    );
 }
 
 #[test]

@@ -1,0 +1,258 @@
+/*
+ * The calendar Panel: days as rows with a rule between them, the day on the
+ * left and its events on the right. `calendar-rows-N` sets the text as large as
+ * N events, each on its own day with a place, still fit the frame. Up to four
+ * events have the time above the title; more have the time in its own column.
+ */
+.panel-calendar {
+  justify-content: flex-start;
+  gap: 12px;
+  padding-bottom: 16px;
+}
+
+.panel-calendar .panel-heading-note {
+  font-size: 16px;
+  color: var(--panel-ink);
+}
+
+.calendar-days,
+.calendar-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-days {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.calendar-day {
+  display: grid;
+  grid-template-columns: var(--day-width) minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+}
+
+.calendar-day-unlabelled {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.calendar-day + .calendar-day {
+  border-top: 1px solid var(--panel-line);
+}
+
+/*
+ * Each text is cut with an ellipsis after the lines its row has room for. A
+ * single line is cut at any letter, so a long word does not leave it half empty.
+ */
+.calendar-day-label > span,
+.calendar-time,
+.calendar-title,
+.calendar-place {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.calendar-day-label {
+  margin: 0;
+  font-size: var(--label-size);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--panel-label);
+}
+
+.calendar-day-label > span {
+  -webkit-line-clamp: 2;
+  word-break: normal;
+}
+
+.calendar-event {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--event-pad) 10px;
+}
+
+.calendar-time {
+  grid-column: 1 / -1;
+  font-size: var(--time-size);
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+.calendar-what {
+  min-width: 0;
+}
+
+.calendar-title {
+  font-size: var(--title-size);
+  line-height: 1.2;
+}
+
+.calendar-place {
+  font-size: var(--place-size);
+  line-height: 1.25;
+  color: var(--panel-ink-dim);
+}
+
+/* The next event: a bar, a tint and the word, so it never relies on colour alone. */
+.calendar-event-next {
+  background: var(--panel-track);
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.calendar-next {
+  align-self: center;
+  margin: 0 0 0 10px;
+  padding: 2px 7px;
+  background: var(--panel-reading);
+  color: #000;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.calendar-rows-1 {
+  --day-width: 160px;
+  --label-size: 22px;
+  --event-pad: 12px;
+  --time-size: 40px;
+  --title-size: 34px;
+  --place-size: 24px;
+}
+
+.calendar-rows-1 .calendar-day-label > span,
+.calendar-rows-1 .calendar-title {
+  -webkit-line-clamp: 3;
+  word-break: normal;
+}
+
+.calendar-rows-1 .calendar-place {
+  -webkit-line-clamp: 2;
+  word-break: normal;
+}
+
+.calendar-rows-2 {
+  --day-width: 160px;
+  --label-size: 22px;
+  --event-pad: 8px;
+  --time-size: 30px;
+  --title-size: 26px;
+  --place-size: 20px;
+}
+
+.calendar-rows-3 {
+  --day-width: 132px;
+  --label-size: 19px;
+  --event-pad: 8px;
+  --time-size: 28px;
+  --title-size: 26px;
+  --place-size: 20px;
+}
+
+.calendar-rows-4 {
+  --day-width: 132px;
+  --label-size: 19px;
+  --event-pad: 5px;
+  --time-size: 26px;
+  --title-size: 22px;
+  --place-size: 16px;
+}
+
+/* A second line where there is height for one: with three events or six, only without a place. */
+:is(.calendar-rows-1, .calendar-rows-2) .calendar-time,
+.calendar-rows-2 .calendar-title,
+:is(.calendar-rows-3, .calendar-rows-6) .calendar-title:only-child {
+  -webkit-line-clamp: 2;
+  word-break: normal;
+}
+
+:is(.calendar-rows-6, .calendar-rows-8) {
+  --day-width: 112px;
+  --label-size: 15px;
+  --event-pad: 0;
+  --time-width: 220px;
+  --time-size: 20px;
+  --title-size: 20px;
+  --place-size: 15px;
+}
+
+.calendar-rows-6 {
+  --row-height: 58px;
+}
+
+.calendar-rows-8 {
+  --row-height: 44px;
+}
+
+:is(.calendar-rows-6, .calendar-rows-8) .calendar-day-label {
+  display: grid;
+  align-content: center;
+  align-self: start;
+  height: var(--row-height);
+}
+
+:is(.calendar-rows-6, .calendar-rows-8) .calendar-event {
+  grid-template-columns: var(--time-width) minmax(0, 1fr) auto;
+  align-items: center;
+  height: var(--row-height);
+}
+
+:is(.calendar-rows-6, .calendar-rows-8) .calendar-time {
+  -webkit-line-clamp: 2;
+  grid-column: 1;
+  margin-right: 10px;
+  line-height: 1.05;
+  word-break: normal;
+}
+
+/* No day on the left, so the widest usual time fits one line in a wide font too. */
+:is(.calendar-rows-6, .calendar-rows-8) .calendar-day-unlabelled {
+  --time-width: 262px;
+}
+
+/* The word "Next" takes room from the title, so it gets a second line even in the smallest row. */
+.calendar-rows-8 .calendar-event-next .calendar-title:only-child {
+  -webkit-line-clamp: 2;
+  font-size: 18px;
+  line-height: 1.1;
+  word-break: normal;
+}
+
+/* Beside the timer strip the frame is 164 px narrower. */
+.panel-beside-timers :is(.calendar-rows-1, .calendar-rows-2) {
+  --day-width: 116px;
+  --label-size: 16px;
+  --time-size: 28px;
+  --title-size: 26px;
+  --place-size: 20px;
+}
+
+.panel-beside-timers :is(.calendar-rows-3, .calendar-rows-4) {
+  --day-width: 104px;
+  --label-size: 14px;
+  --time-size: 20px;
+  --title-size: 20px;
+  --place-size: 16px;
+}
+
+.panel-beside-timers :is(.calendar-rows-6, .calendar-rows-8) {
+  --day-width: 92px;
+  --label-size: 13px;
+  --time-width: 122px;
+  --time-size: 17px;
+  --title-size: 18px;
+}
+
+.panel-beside-timers :is(.calendar-rows-6, .calendar-rows-8) .calendar-day-unlabelled {
+  --time-width: 190px;
+}

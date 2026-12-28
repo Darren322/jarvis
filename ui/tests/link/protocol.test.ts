@@ -285,3 +285,96 @@ describe('the built Panel', () => {
     expect(parseToOrb(line) !== null).toBe(accepted);
   });
 });
+
+describe('the calendar', () => {
+  // The same line as A_WEEK in crates/orb-protocol/tests/calendar_panel_tests.rs.
+  const A_WEEK =
+    '{"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Mum\'s birthday","next":false},{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]},{"label":"Friday 1 January","events":[{"time":"All day","title":"Busy","next":false}]}],"has_more":true}';
+
+  test('the wire example parses, an absent place as null', () => {
+    expect(parseToOrb(A_WEEK)).toEqual({
+      type: 'show_calendar',
+      panel: {
+        title: 'This week',
+        days: [
+          {
+            label: 'Today',
+            events: [
+              { time: 'All day', title: "Mum's birthday", place: null, next: false },
+              { time: '2:00 PM to 3:00 PM', title: 'Dentist', place: 'Gurney Plaza', next: true },
+            ],
+          },
+          { label: 'Friday 1 January', events: [{ time: 'All day', title: 'Busy', place: null, next: false }] },
+        ],
+        hasMore: true,
+      },
+    });
+  });
+
+  // Each replaces the first match in the valid line.
+  test.each([
+    ['"title":"This week",', ''],
+    [',"has_more":true', ''],
+    ['"has_more":true', '"has_more":1'],
+    ['"has_more":true', '"has_more":null'],
+    ['"has_more":true', '"has_more":true,"extra":1'],
+    ['"label":"Today",', ''],
+    ['"label":"Today",', '"label":"Today","date":"x",'],
+    ['"time":"All day",', ''],
+    ['"title":"Mum\'s birthday",', ''],
+    ['"title":"Mum\'s birthday",', '"title":null,'],
+    [',"next":false', ''],
+    ['"next":false', '"next":"no"'],
+    ['"place":"Gurney Plaza"', '"place":null'],
+    ['"next":true', '"next":true,"guests":[]'],
+    ['[{"time":"All day","title":"Busy","next":false}]', '{}'],
+    ['{"label":"Friday 1 January"', 'null,{"label":"Friday 1 January"'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = A_WEEK.replace(from, to);
+    expect(line).not.toBe(A_WEEK);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  test('the calendar is never shown by name', () => {
+    expect(parseToOrb('{"type":"show_panel","panel":"calendar"}')).toBeNull();
+  });
+
+  const text = (count: number, unit = 'a') => unit.repeat(count);
+  const event = (changes: object = {}) => ({ time: 'All day', title: 'Busy', next: false, ...changes });
+  /** A calendar with these numbers of events on its days. */
+  const days = (...counts: number[]) =>
+    counts.map((count) => ({ label: 'Today', events: Array.from({ length: count }, () => event()) }));
+  const calendar = (changes: object = {}) =>
+    JSON.stringify({ type: 'show_calendar', title: 'T', days: days(1), has_more: false, ...changes });
+  const one = (changes: object) => calendar({ days: [{ label: 'Today', events: [event(changes)] }] });
+
+  // The limits of crates/orb-protocol at their edges, as literals (calendar 04).
+  test.each([
+    ['title of 40', calendar({ title: text(40) }), true],
+    ['title of 41', calendar({ title: text(41) }), false],
+    ['0 days', calendar({ days: [] }), false],
+    ['1 day', calendar({ days: days(1) }), true],
+    ['8 days', calendar({ days: days(1, 1, 1, 1, 1, 1, 1, 1) }), true],
+    ['9 days', calendar({ days: days(1, 1, 1, 1, 1, 1, 1, 1, 1) }), false],
+    ['a day with 0 events', calendar({ days: days(1, 0) }), false],
+    ['8 events on one day', calendar({ days: days(8) }), true],
+    ['9 events on one day', calendar({ days: days(9) }), false],
+    ['8 events over three days', calendar({ days: days(3, 3, 2) }), true],
+    ['9 events over three days', calendar({ days: days(3, 3, 3) }), false],
+    ['label of 40 🍎', calendar({ days: [{ label: text(40, '🍎'), events: [event()] }] }), true],
+    ['label of 41', calendar({ days: [{ label: text(41), events: [event()] }] }), false],
+    ['time of 40 🍎', one({ time: text(40, '🍎') }), true],
+    ['time of 41', one({ time: text(41) }), false],
+    ['event title of 120 🍎', one({ title: text(120, '🍎') }), true],
+    ['event title of 121', one({ title: text(121) }), false],
+    ['place of 120 🍎', one({ place: text(120, '🍎') }), true],
+    ['place of 121', one({ place: text(121) }), false],
+    [
+      '2 next events on different days',
+      calendar({ days: ['Today', 'Tomorrow'].map((label) => ({ label, events: [event({ next: true })] })) }),
+      false,
+    ],
+  ])('%s', (_, line, accepted) => {
+    expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});

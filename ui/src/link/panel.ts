@@ -3,18 +3,20 @@
  * D2, D8); this only follows its messages.
  */
 
-import type { BuiltPanel, NamedPanel, PanelMessage, Stats } from './protocol';
+import type { BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
 
 /**
  * No Panel, the stats Dashboard with its latest reading (`null` until the first
  * one arrives), the camera (its picture comes from `/camera`, not from here),
- * or a built Panel with its parts and the latest reading its gauges show.
+ * a built Panel with its parts and the latest reading its gauges show, or the
+ * calendar with its events.
  */
 export type PanelView =
   | { readonly kind: 'none' }
   | { readonly kind: 'stats'; readonly reading: Stats | null }
   | { readonly kind: 'camera' }
-  | { readonly kind: 'built'; readonly panel: BuiltPanel; readonly reading: Stats | null };
+  | { readonly kind: 'built'; readonly panel: BuiltPanel; readonly reading: Stats | null }
+  | { readonly kind: 'calendar'; readonly panel: CalendarPanel };
 
 export const NO_PANEL: PanelView = { kind: 'none' };
 
@@ -31,7 +33,8 @@ function opened(panel: NamedPanel): PanelView {
 /**
  * The Panel after one message. ShowPanel opens with no reading, so a reopened
  * Dashboard never shows an old one; showing the Panel already open changes
- * nothing. ShowBuiltPanel always opens its own parts, with no reading.
+ * nothing. ShowBuiltPanel always opens its own parts, with no reading, and
+ * ShowCalendar its own events.
  * HidePanel closes it. A reading counts only while the Dashboard or a built
  * Panel shows. Returns `view` itself when nothing changes.
  */
@@ -41,6 +44,8 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
       return view.kind === message.panel ? view : opened(message.panel);
     case 'show_built_panel':
       return { kind: 'built', panel: message.panel, reading: null };
+    case 'show_calendar':
+      return { kind: 'calendar', panel: message.panel };
     case 'hide_panel':
       return NO_PANEL;
     case 'stats':
@@ -51,6 +56,7 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
           return { ...view, reading: message.stats };
         case 'none':
         case 'camera':
+        case 'calendar':
           return view;
       }
   }
