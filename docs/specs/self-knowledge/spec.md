@@ -1,9 +1,9 @@
 # Jarvis knows itself
 
 Status: active
-Resume here: Q0 to Q4 are settled (Darren, 2026-12-29). Next: write the ticket files for B, C and D, then build. B and C change what the model sees, so each needs the model check on the Pi.
+Resume here: Q0 to Q4 are settled (Darren, 2026-12-29). 01, 03 and 04 are being built; 02 waits for calendar 04. 01, 02 and 03 change what the model sees, so each needs the model check on the Pi.
 
-Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets"). The ticket files are not written yet.
+Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets").
 
 ## Problem Statement
 
@@ -53,15 +53,24 @@ This replaces the estimate above. Counted with Gemma's own chat template and tok
 | Q3 | Timings come from the turn reports through `system_status`, not a ninth tool: the tool list is part of the cached prompt, and more tools mean more wrong choices. |
 | Q4 | "What can you do?" is answered aloud in two sentences, with the full list on the screen. |
 
-## Proposed tickets
+## Tickets
 
 | | Ticket | Needs |
 | --- | --- | --- |
 | A | Context budget (4C). Done: measured on 2026-12-29, and nothing to build (Q0) | Nothing |
-| B | The fixed self-description, checked with the model check | A |
-| C | The shown Panel as a note on the prompt | A |
-| D | Timings through `system_status` | turn-reports 03 |
+| 01 | [A true, fixed text about itself](issues/01-what-it-is.md) | Nothing |
+| 02 | [Which Panel is on the screen](issues/02-what-is-on-the-screen.md) | calendar 04 |
+| 03 | ["How fast are you today?"](issues/03-how-fast-it-is.md) | Nothing |
+| 04 | ["What can you do?"](issues/04-what-can-you-do.md) | Nothing |
 
-## Needs from Darren
+## Example sentences
 
-Five things he would ask Jarvis about itself, with the answers he expects.
+Proposed by Claude on 2026-12-29, for Darren to correct.
+
+| # | Darren says | Expected |
+| --- | --- | --- |
+| S1 | "What are you running on?" | Two Raspberry Pis at home, and the model's name |
+| S2 | "What do you send to the internet?" | Nothing, or only the calendar question if that is switched on |
+| S3 | "What's on the screen?" | The Panel that shows, or none |
+| S4 | "How fast are you today?" | The measured average, in seconds |
+| S5 | "What can you do?" | Two sentences, and the list on the screen |
