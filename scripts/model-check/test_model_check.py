@@ -458,7 +458,8 @@ class Command(unittest.TestCase):
         run = self.run_check(self.jarvis, questions)
         self.assertRegex(run.stdout, r"FAIL\s+H1\s+tool=ok args=- answer=NO")
         self.assertIn("Jarvis's run failed (PromptFailed)", run.stdout)
-        self.assertRegex(run.stdout, r"NORUN\s+H2\s+the model did not finish")
+        self.assertRegex(run.stdout, r"NORUN\s+H2\s+asked twice, .* the model did not finish")
+        self.assertEqual(run.stdout.count("asked twice"), 1)
         self.assertRegex(run.stdout, r"NORUN\s+H3\s+model server: 500")
         self.assertIn("TOTAL 0/1 right", run.stdout)
 

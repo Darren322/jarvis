@@ -74,6 +74,7 @@ RUN_OUTCOME = re.compile(r"^Run diagnostics: outcome=(\w+)", re.MULTILINE)
 # Jarvis gives up on a run at 30 s, by its run deadline or its HTTP client. A run
 # that failed that late was slow. An earlier failure is what the model sent.
 GAVE_UP_SECONDS = 29
+TOO_SLOW = "the model did not finish within Jarvis's 30 s"
 STATE_LINE = re.compile(r"^\[(idle|thinking|speaking|listening|transcribing)\]")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 PARTS = ("tool", "args", "answer")
@@ -881,7 +882,7 @@ def ask_one(question, run):
                 log = jarvis.errors.read_bytes()[errors_mark:].decode(errors="replace")
                 failed = [end for end in RUN_OUTCOME.findall(log) if end != "Success"]
                 if failed and ("TimedOut" in failed or time.monotonic() - sent >= GAVE_UP_SECONDS):
-                    raise DidNotRun("the model did not finish within Jarvis's 30 s")
+                    raise DidNotRun(TOO_SLOW)
                 values = placeholders(asked, answered, run.events)
                 result.update(score(question, relay.calls, said, values))
                 if failed:
@@ -900,6 +901,16 @@ def ask_one(question, run):
     return result
 
 
+def ask(question, run):
+    """Asks again, once, when the model was too slow: it may have been reading the
+    whole prompt afresh, and no verdict says nothing about the answer."""
+    result = ask_one(question, run)
+    if result["note"].startswith(TOO_SLOW):
+        result = ask_one(question, run)
+        result["note"] = f"asked twice, too slow at first. {result['note']}".strip()
+    return result
+
+
 def ask_all(questions, run, jobs):
     """Yields (question, result) in list order, `jobs` at a time. The first of
     each state group runs alone and fills the model server's prompt cache."""
@@ -908,8 +919,8 @@ def ask_all(questions, run, jobs):
         for state in STATES:
             group = [q for q in questions if q.get("state", "empty") == state]
             if group:
-                yield group[0], pool.submit(ask_one, group[0], run).result()
-                rest = [pool.submit(ask_one, q, run) for q in group[1:]]
+                yield group[0], pool.submit(ask, group[0], run).result()
+                rest = [pool.submit(ask, q, run) for q in group[1:]]
                 for question, future in zip(group[1:], rest):
                     yield question, future.result()
     finally:
