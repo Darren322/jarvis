@@ -127,7 +127,7 @@ async fn showing_the_camera_tells_the_model_it_stays_and_cannot_be_seen() {
     assert_eq!(
         output,
         "The camera panel is now shown on the screen. It stays until the user closes it. \
-         You cannot see its picture."
+         You cannot see its picture. Tell the user it is open."
     );
     assert_eq!(
         shown_to_orb.recv().await,

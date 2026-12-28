@@ -69,8 +69,11 @@ impl Tool for ShowPanelTool {
             PanelName::Stats => {
                 "The stats panel is now shown on the screen. It will close by itself.".to_owned()
             }
+            // Without the last sentence Gemma often ends its turn with no text, and the
+            // run fails (jarvis-ui 19, measured 2026-12-28).
             PanelName::Camera => "The camera panel is now shown on the screen. It stays until \
-                                  the user closes it. You cannot see its picture."
+                                  the user closes it. You cannot see its picture. Tell the \
+                                  user it is open."
                 .to_owned(),
             // Never reached: `"built"` never deserializes into the arguments,
             // and `show` refuses the built Panel by name.
