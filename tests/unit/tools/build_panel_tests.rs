@@ -402,7 +402,8 @@ async fn with_no_screen_the_model_is_told_that_no_panel_is_shown() {
 
     assert_eq!(
         output,
-        "No screen is connected, so no panel is shown. Tell the user no screen is connected."
+        "Failed: no screen is connected. Tell the user you cannot show it because no screen is \
+         connected."
     );
     task.abort();
 }

@@ -51,7 +51,9 @@ impl Tool for ClosePanelTool {
             return Ok("No panel was open on the screen.".to_owned());
         }
         self.panels.close().await?;
-        Ok("The panel is now closed.".to_owned())
+        // Without the second sentence Gemma sometimes answers with nothing, and the
+        // run fails although the panel closed.
+        Ok("The panel is now closed. Tell the user it is closed.".to_owned())
     }
 }
 

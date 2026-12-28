@@ -101,7 +101,10 @@ async fn calling_the_tool_closes_the_shown_panel_and_tells_the_model() {
     })
     .await;
 
-    assert_eq!(output, "The panel is now closed.");
+    assert_eq!(
+        output,
+        "The panel is now closed. Tell the user it is closed."
+    );
     assert_eq!(
         sent,
         [

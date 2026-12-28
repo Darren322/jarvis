@@ -4,9 +4,11 @@ use rig_core::serde_json::json;
 
 use crate::features::panel::{PanelError, PanelHandle, Showing};
 
-/// What the model is told when there is no screen to show a panel on.
-pub(super) const NO_SCREEN_RESULT: &str =
-    "No screen is connected, so no panel is shown. Tell the user no screen is connected.";
+/// What the model is told when there is no screen to show a panel on. It opens with
+/// the failure: from "No screen is connected, so no panel is shown", Gemma still
+/// said "I've made you a list of milk and eggs".
+pub(super) const NO_SCREEN_RESULT: &str = "Failed: no screen is connected. Tell the user you cannot show it because no screen is \
+     connected.";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
