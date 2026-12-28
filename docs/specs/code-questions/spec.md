@@ -55,6 +55,30 @@ It replaces Q2, Q3 and Q5: a strong model can search the files itself, so no ind
 | G4 | **What is sent:** the question, and files of the public repo that the model asks for through two read-only tools (search, read). Never conversations, facts, memories, the calendar, `.env` or `notes/`. The opt-in needs Darren's yes in exact words. |
 | G5 | **Limits:** a spending limit on the key, a cap on steps and time per question, and a spoken line when the cloud cannot be reached. |
 
+**What was checked (Claude, 2026-12-29, public pages and Rig's locked source; no account was made):**
+
+- Rig's `openrouter` client does streaming, tools, tool choice and token counts, and needs no new crate. It sends no app name or site unless told to. A second, plain OpenAI-format server uses the client that `src/clients/local_llm.rs` already uses.
+- `local_endpoint.rs` refuses cloud addresses on purpose. The cloud gets its own client, and that guard stays as it is. The assistant's limits (two turns, one tool call) stay too: a code question is its own kind of run.
+- OpenRouter is prepaid, with a 5.5% fee on a card (at least $0.80), and each key can have its own daily, weekly or monthly limit. It keeps token counts and times, not the text, unless that is switched on.
+- Every request can carry `"provider": {"data_collection": "deny", "zdr": true, "require_parameters": true}`: only hosts that neither keep the text nor train on it.
+- [SWE-agent](https://arxiv.org/html/2405.15793v3) found that 100 lines per read beat 30 lines and whole files, and that a search should stop at 50 hits. Runs that worked took about 12 steps.
+
+What one question would cost, reading in five steps with everything read so far sent again each time (90,000 tokens in, 500 out; estimates from the price list, before any caching):
+
+| Model | Per million in / out | One question |
+| --- | --- | --- |
+| claude-sonnet-5.6 | $2 / $10 | about $0.19 |
+| gemini-3.8-flash | $0.75 / $3.75 | about $0.07 |
+| glm-5.3 | $0.45 / $2.00 | about $0.04 |
+| claude-haiku-5.5 | $0.10 / $0.50 | about $0.01 |
+| deepseek-v4.1-flash | $0.05 / $0.24 | about $0.005 |
+
+Alternatives looked at: LiteLLM at home (needs a Postgres database for its keys, and its Python package was tampered with in March 2026), a key from each provider (no fee, but one account and one bill each), and Cloudflare AI Gateway (keeps prompts and replies unless that is switched off).
+
+Suggested: 10 steps and 60 seconds at most per question; reads of 100 lines; searches of 50 hits; only files that git tracks. The default model is chosen by asking several the 12 questions that Gemma was asked.
+
+**Only Darren can decide:** the exact words of the opt-in, the monthly limit, and whether hosts that keep the text are ever allowed.
+
 ## Proposed tickets
 
 | | Ticket | Needs |
