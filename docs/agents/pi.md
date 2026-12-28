@@ -49,21 +49,34 @@ Measured: Gemma reads about 58 prompt tokens a second, so every 58 uncached toke
 
 ## The model check
 
-Unit tests script the model, so they cannot show what Gemma does with a tool's description, its arguments, `preamble.txt`, the facts header or a run's prompt. After a change to any of these, build the release binary on the Pi and run:
+Unit tests script the model, so they cannot show what Gemma does with a tool's description, its arguments, `preamble.txt`, the facts header or a run's prompt. After a change to any of these, build the release binary on the Pi and run, from the checkout:
 
 ```sh
-printf '%s\n' "Jarvis, set a timer for 2 minutes" > /tmp/check.txt   # Darren's own sentences, one per line
-python3 scripts/pi/bench_first_text.py target/release/jarvis --tools /tmp/check.txt
-python3 scripts/pi/bench_first_text.py target/release/jarvis --tools --empty /tmp/check.txt
+python3 scripts/model-check/model_check.py target/release/jarvis --save before     # the old build
+python3 scripts/model-check/model_check.py target/release/jarvis --against before  # the new one
 ```
 
-- **The sentences:** take them from the spec's example table, as Darren says them, and never naming the tool.
-- **The databases:** run on a copy of Darren's database (the default) and on an empty one (`--empty`). His saved facts change the model's choices: on 2026-11-26 one fact stopped every tool call.
-- **What passes:** each sentence shows a `Tool stage` line for the right tool, with the expected outcome. An `ANSWER` alone means the model answered without the tool, even if the answer claims success.
-- **Running them:** a sentence's first run in a conversation is the hard case, so give each sentence its own file and run. A conversation the copied database still holds (less than 30 minutes since Darren's last turn) carries his last answers into the check.
-- **The first run after a prompt change** reads the whole prompt cold and may time out; run one throwaway prompt first.
+- **What it does:** asks the questions in `scripts/model-check/questions.json`, each in its own Jarvis on its own temporary database (empty, or with made-up facts), two at a time, with speech and microphone off and a pretend screen connected. It scores the tool, its arguments and the answer apart, prints what was called and said for each failure, and lists what got better and worse. `--only C1,T2` asks a few. Results are kept in `data/model-check/` (git-ignored). A run Jarvis gave up on because of what the model sent (refused arguments, a cut-off answer) is wrong. `NORUN` is a timeout, a crash or a server error, and is not compared. It uses both of the model server's slots, so a question to the live Jarvis meanwhile may be slow.
+- **It reads only the model and embedding settings from `.env`,** and never opens a real database or login. Setup turns ("said earlier") get the reply written in the question list, without the model.
+- **The sentences:** add them from the spec's example table, as Darren says them, and never naming the tool. The repo is public: made-up names, places and facts only. A question marked `known_wrong` (with the reason) is counted apart; remove the mark once it passes.
+- **The calendar questions** need a build that talks to the command's fake Google and cannot reach the real one. They are skipped for any other program. Both addresses change, and so does the client's HTTPS-only flag, or it refuses the fake:
 
-To see the raw tool call the model sent (Jarvis never logs arguments), put a logging relay between the bench copy and the model server for that one run. Point `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_HEALTH_URL` at it, and stop it when done. The 2026-11-26 relay is described in timers ticket 04.
+  ```sh
+  git worktree add --detach /tmp/jarvis-cal HEAD      # in ~/jarvis on the Pi
+  cd /tmp/jarvis-cal
+  sed -i -e 's#https://oauth2.googleapis.com/token#http://127.0.0.1:8790/token#' \
+         -e 's#https://www.googleapis.com/calendar/v3/calendars/primary/events#http://127.0.0.1:8790/events#' \
+         -e 's#constant(EVENTS_URL), true)#constant(EVENTS_URL), false)#' src/clients/google_calendar.rs
+  CARGO_TARGET_DIR=~/jarvis-cal-target cargo build --release --locked --offline -p jarvis
+  cd ~/jarvis && python3 scripts/model-check/model_check.py ~/jarvis-cal-target/release/jarvis
+  git worktree remove --force /tmp/jarvis-cal && rm -rf ~/jarvis-cal-target
+  ```
+
+  The target is not in `/tmp`, which is memory on the Pi.
+
+- **Darren's own facts change the model's choices:** on 2026-11-26 one fact stopped every tool call. The command uses made-up facts, so when his matter, also run `python3 scripts/pi/bench_first_text.py target/release/jarvis --tools sentences.txt`, which works on a copy of his database. There a sentence passes with a `Tool stage` line for the right tool; an `ANSWER` alone means no tool ran, even if the answer claims success. A sentence's first run in a conversation is the hard case, so give each its own file, and a conversation the copy still holds (less than 30 minutes since his last turn) carries his last answers in. The first run after a prompt change reads the whole prompt cold and may time out, so run a throwaway prompt first.
+
+To see the raw tool call outside the command (Jarvis never logs arguments), put a logging relay between a bench copy and the model server for that one run. Point `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_HEALTH_URL` at it, and stop it when done. The 2026-11-26 relay is described in timers ticket 04.
 
 ## Measuring without touching Darren's data
 
