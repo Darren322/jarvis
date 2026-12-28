@@ -13,7 +13,7 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
 
 | Argument | Values |
 | --- | --- |
-| `when` (required) | `today`, `tonight`, `tomorrow`, `monday` to `sunday`, `this_weekend`, `this_week`, `next_week`, `next_event` |
+| `when` (required) | `today`, `tonight`, `tomorrow`, `monday` to `sunday`, `this_weekend`, `next_weekend`, `this_week`, `next_week`, `next_event` |
 | `part` | `morning` (to 12:00), `afternoon` (12:00 to 18:00), `evening` (from 18:00) |
 | `about` | the main word of one named event, at most 40 characters |
 
@@ -75,10 +75,11 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
 - 2026-12-29: the six points are fixed (Sonnet agent, reviewed and moved to `dev` by Claude; point 6 by Claude). Not yet measured on the Pi.
   - Titles match in the singular and the plural. A name that is not found comes with what the range does hold ("The user is not free during these").
   - The first three events are still the only ones with a title. The times of up to five more follow as "Also busy: ...".
-  - A `when` outside the list, such as `last_week`, is answered with "I can only look at today, the coming days, this week and next week." and no longer fails the run. Dates, months by name and "next weekend" are not forced: Gemma could pick a listed day and speak about the wrong one.
+  - A `when` outside the list, such as `last_week`, is answered with "I can only look at today, the coming days, this week and next week." and no longer fails the run. Dates, months by name and last week are not forced: Gemma could pick a listed day and speak about the wrong one.
   - A failed read prints its reason, never a token, an address or an event.
   - Newly forced: "Am I free?", "What have I got on?", and "When is the dentist?" with its like.
   - "Where is my next meeting?" now gets the place, when there is one. This is wider than the first text of Q3, which named only an event asked for by name.
+- 2026-12-29: on the Pi, "What's on next weekend?" was answered with the coming weekend, because `when` had no value for it. Added `next_weekend`: the weekend after the coming one, and the answer names its dates.
 - Left for later, from the same review:
   - Events marked "free" in Google Calendar count as busy.
   - All-day events could show on the wrong day if the Google calendar's time zone is not the Pi's.

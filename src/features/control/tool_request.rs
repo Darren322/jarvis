@@ -392,18 +392,16 @@ fn asks_about_the_past(words: &[String]) -> bool {
     has("did") || (has("was") || has("were")) && !has("yesterday")
 }
 
-/// A month, a date with a number, or a week or weekend one step from one that
-/// can be read: the model may pick a listed day and speak about the wrong one.
+/// A month, a date with a number, or last week or weekend: the model may pick a
+/// listed day and speak about the wrong one.
 fn names_another_date(words: &[String]) -> bool {
     words
         .iter()
         .any(|word| MONTHS.contains(&word.as_str()) || is_ordinal(word))
         || words.windows(2).any(|pair| {
             let (first, second) = (pair[0].as_str(), pair[1].as_str());
-            matches!(
-                (first, second),
-                ("last", "week" | "weekend") | ("next", "weekend")
-            ) || second == "may" && (BEFORE_MAY.contains(&first) || is_number(first))
+            first == "last" && matches!(second, "week" | "weekend")
+                || second == "may" && (BEFORE_MAY.contains(&first) || is_number(first))
                 || first == "may" && is_number(second)
         })
         // Only after "on the": "my first meeting" is no date.

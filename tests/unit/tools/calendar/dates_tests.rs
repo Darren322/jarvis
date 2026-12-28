@@ -215,6 +215,11 @@ fn on_a_sunday_the_week_and_the_weekend_end_tonight() {
             "01-04 00:00..01-11 00:00",
             "next week, Monday 4 January to Sunday 10 January",
         ),
+        (
+            When::NextWeekend,
+            "01-09 00:00..01-11 00:00",
+            "next weekend, Saturday 9 January to Sunday 10 January",
+        ),
         (When::Sunday, "01-03 10:00..01-04 00:00", "Sunday 3 January"),
         (When::Monday, "01-04 00:00..01-05 00:00", "Monday 4 January"),
         (
@@ -224,6 +229,19 @@ fn on_a_sunday_the_week_and_the_weekend_end_tonight() {
         ),
     ] {
         check(sunday, when, None, range, words);
+    }
+}
+
+#[test]
+fn next_weekend_is_not_the_coming_one() {
+    for today in ["2026-12-29", "2027-01-01", "2027-01-02"] {
+        check(
+            &format!("{today}T10:00[Asia/Singapore]"),
+            When::NextWeekend,
+            None,
+            "01-09 00:00..01-11 00:00",
+            "next weekend, Saturday 9 January to Sunday 10 January",
+        );
     }
 }
 
@@ -335,6 +353,7 @@ fn every_value_the_model_may_write_is_read() {
         ("monday", When::Monday),
         ("sunday", When::Sunday),
         ("this_weekend", When::ThisWeekend),
+        ("next_weekend", When::NextWeekend),
         ("this_week", When::ThisWeek),
         ("next_week", When::NextWeek),
         ("next_event", When::NextEvent),
@@ -354,6 +373,7 @@ fn what_was_asked_has_a_short_heading() {
         (When::Tomorrow, Some(DayPart::Morning), "Tomorrow, morning"),
         (When::Friday, None, "Friday 1 January"),
         (When::ThisWeekend, None, "This weekend"),
+        (When::NextWeekend, None, "Next weekend"),
         (When::ThisWeek, None, "This week"),
         (When::NextWeek, None, "Next week"),
         (When::NextEvent, None, "Next event"),

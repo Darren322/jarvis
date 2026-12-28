@@ -230,6 +230,8 @@ fn a_question_about_the_calendar_is_one() {
         "What time is my flight?",
         "Do I have a haircut this week?",
         "What's on this weekend?",
+        "What's on next weekend?",
+        "Am I free next weekend?",
         "What's on next week?",
         "Do I have a meeting at 3 pm?",
         // An ordinal that is no date.
@@ -317,8 +319,7 @@ fn a_question_about_the_past_or_another_date_is_left_to_the_model() {
         // One step from a day or week that the tool can read.
         "What's on my schedule last week?",
         "What's on my calendar last weekend?",
-        "What's on next weekend?",
-        "Am I free next weekend?",
+        "Am I free last weekend?",
         // A month, or a date with a number.
         "Do I have a meeting on the 5th of January?",
         "Do I have a meeting on 5 January?",

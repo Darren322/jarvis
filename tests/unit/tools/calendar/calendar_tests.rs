@@ -671,7 +671,7 @@ fn every_value_in_the_schema_is_one_the_tool_reads() {
         channel().0,
     );
     let schema = tool.parameters();
-    for (argument, count) in [("when", 14), ("part", 3)] {
+    for (argument, count) in [("when", 15), ("part", 3)] {
         let values = schema["properties"][argument]["enum"]
             .as_array()
             .expect("a list of values");

@@ -38,6 +38,8 @@ pub enum When {
     Saturday,
     Sunday,
     ThisWeekend,
+    /// The one after [`When::ThisWeekend`], not the coming one.
+    NextWeekend,
     ThisWeek,
     NextWeek,
     NextEvent,
@@ -128,6 +130,7 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
         When::Saturday => weekday(Weekday::Saturday),
         When::Sunday => weekday(Weekday::Sunday),
         When::ThisWeekend => this_weekend(now),
+        When::NextWeekend => next_weekend(now),
         When::ThisWeek => {
             let sunday = later(today, today.weekday().until(Weekday::Sunday).into());
             Asked {
@@ -201,14 +204,34 @@ fn one_day(name: Option<(&str, &str)>, date: Date, part: Option<DayPart>, now: &
     }
 }
 
+/// The Saturday of the weekend that is on or comes first.
+fn coming_saturday(today: Date) -> Date {
+    match today.weekday() {
+        Weekday::Sunday => today.saturating_sub(1.day()),
+        weekday => later(today, weekday.until(Weekday::Saturday).into()),
+    }
+}
+
+/// The Saturday and Sunday after this weekend's.
+fn next_weekend(now: &Zoned) -> Asked {
+    let zone = now.time_zone();
+    let saturday = later(coming_saturday(now.date()), 7);
+    let sunday = later(saturday, 1);
+    Asked {
+        range: Range {
+            from: at(saturday, 0, zone),
+            to: at(later(sunday, 1), 0, zone),
+        },
+        title: "Next weekend".to_owned(),
+        words: format!("next weekend, {} to {}", day(saturday), day(sunday)),
+    }
+}
+
 /// Saturday and Sunday, or what is left of them.
 fn this_weekend(now: &Zoned) -> Asked {
     let today = now.date();
     let zone = now.time_zone();
-    let saturday = match today.weekday() {
-        Weekday::Sunday => today.saturating_sub(1.day()),
-        weekday => later(today, weekday.until(Weekday::Saturday).into()),
-    };
+    let saturday = coming_saturday(today);
     let sunday = later(saturday, 1);
     let words = if today == sunday {
         format!("this weekend, {}", day(sunday))

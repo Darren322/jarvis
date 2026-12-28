@@ -263,7 +263,7 @@ impl Tool for CalendarTool {
                     "enum": [
                         "today", "tonight", "tomorrow", "monday", "tuesday", "wednesday",
                         "thursday", "friday", "saturday", "sunday", "this_weekend",
-                        "this_week", "next_week", "next_event"
+                        "next_weekend", "this_week", "next_week", "next_event"
                     ],
                     "description": "The day or week asked about, or next_event."
                 },
