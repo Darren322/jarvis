@@ -1,6 +1,6 @@
 # 18: "What's the CPU temperature?" must be answered, not shown
 
-Status: in-review (committed, not deployed; waiting for Darren's OK to deploy)
+Status: ready-for-human (deployed; waiting for Darren to ask it by voice)
 Stories: US6
 Blocked by: 16
 Assignee: Claude (2026-12-28)
@@ -51,3 +51,4 @@ Traces to: D2, D7, D8
   - **"In half an hour, time for bed"** was once proposed for 11:30 pm. The deployed build proposed 11:30 pm in 4 of 4 tries, the new one the right time in 4 of 4, but its earlier 11:30 pm shows that it is not fixed.
   - **"I'm afraid I'm not programmed for jokes"** came from both builds with Darren's facts.
 - The scratch build, the captures and the logs are deleted from the Pi. Probe: `notes/panel_probe_2026-12-28.py`.
+- 2026-12-29 (Claude): deployed since 2026-12-28 as part of `e4d8e1d` (this ticket is `ff7e778`). Left: Darren asks "What's the CPU temperature?" and hears the figure.
