@@ -1,20 +1,60 @@
 # 03: The `calendar` tool
 
-Status: needs-triage
-Stories: US1
-Blocked by: 02; its Pi check also by 01
-Assignee: unassigned
-Owns: `src/tools/calendar.rs` (new), `src/tools/mod.rs`, `src/features/control/tool_request.rs`, `src/features/conversation/session.rs`, `src/app.rs`, and the tests that mirror them
+Status: in-progress
+Stories: US1, US2
+Blocked by: 02; the last criterion also by 01
+Assignee: Sonnet agent (2026-12-29)
+Owns: `src/tools/calendar/` (new), `src/tools/mod.rs`, `src/clients/google_calendar.rs`, `src/features/control/{tool_request,mod}.rs`, `src/features/conversation/session.rs`, `src/interfaces/cli/repl/mod.rs`, `src/app.rs`, `src/config/mod.rs`, `.env.example`, and the tests that mirror them or call `tools::register`
 Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
 
-**What to build:** one tool that answers C1 to C6. The model names what was asked (a day or range, a part of the day, or words from a title) and the tool works out the dates, because Gemma cannot be trusted with them.
+**What to build:** one tool that answers C1 to C6. Gemma says what was asked for, and Rust works out the dates.
 
-The arguments are not settled. Measure two shapes on the Pi with the example sentences first, as timers 04 and jarvis-ui 18 did, on Jarvis's real request.
+## The arguments (measured, see Comments)
+
+| Argument | Values |
+| --- | --- |
+| `when` (required) | `today`, `tonight`, `tomorrow`, `monday` to `sunday`, `this_weekend`, `this_week`, `next_week`, `next_event` |
+| `part` | `morning` (to 12:00), `afternoon` (12:00 to 18:00), `evening` (from 18:00) |
+| `about` | the main word of one named event, at most 40 characters |
+
+## What it does
+
+1. **Dates,** in the Pi's time zone, by a pure function of the arguments and the time now. `today` without a part starts now. A weekday is the next one, today included. `this_week` runs from now to the end of Sunday, `next_week` from Monday to Sunday. `tonight` is today from 18:00, and `this_weekend` is Saturday and Sunday, or what is left of them. `next_event` looks 60 days ahead and gives the first timed event that has not started.
+2. **`about`** keeps the events whose title holds every word of it, whatever the case, without "'s" and without general words ("my", "the", "meeting", "appointment", "event", "plans"); if none is left, `about` counts as not given. If the range asked about has none, it looks 60 days ahead, and the answer says the day. The search is done on the Pi (P2): it may read up to 100 events, and at most 8 matches leave the tool (P5).
+3. **What Gemma reads** is short, because 58 tokens cost a second: what was asked in words ("Friday 2 January, afternoon"), at most 3 events as lines ("2:00 pm to 3:00 pm: Dentist", with the day when the range is longer than one), how many there are, and what to say. Whole-day events read "all day". An event without a title is "busy".
+4. **The screen:** two events or more are also shown as a list Panel, up to 8, with the Catalog parts that `build_panel` uses. Gemma is told that the list is on the screen only if it is.
+5. **The place** is given only with `about` (C6), and Gemma is told to say it only if asked where.
+6. **Titles are untrusted (Q5):** one line each, control characters removed, and marked as data.
+7. **Failures (Q6)** tell Gemma what to say: "I can't reach your calendar", or "Calendar needs signing in again". One call waits at most 12 seconds in all.
+8. **Without a login file** the tool is not registered, so the request stays as it is today. With a file that cannot be used, Jarvis starts, prints a warning, and the tool answers that it needs signing in again.
+9. **No memory (P4):** a turn whose run called `calendar` is archived as `ArchiveOnly`.
+10. **Forced calls:** Gemma answers "I do not have access to your personal calendar" to questions about a named event. `must_call_tool` also covers calendar questions, only when the tool is registered, and never for a prompt that asks for a memory search (M3, "Did I tell you when my dentist appointment is?").
 
 ## Acceptance criteria
-- [ ] C1 to C6 get the right events, with Darren's facts and with an empty database.
-- [ ] The full model check passes: a ninth tool must not change which tool other sentences get.
-- [ ] A place is given only when asked for. A title that reads like an order is only read out.
+- [ ] The dates: a table over every `when` and `part`, at midnight, on a Sunday, over a month's end and over a change of clock.
+- [ ] C1 to C6 through the tool with a fake Google server, plus no events, whole-day events, more than 8, and a title that reads like an order.
+- [ ] A table of the forced questions, with near misses that are not forced ("I have a meeting at three, wish me luck", "Set a timer for my meeting", M3).
 - [ ] An answer that used the tool is archived and makes no memory and no fact.
-- [ ] With no login file the tool is not offered, and Jarvis says it cannot see a calendar.
+- [ ] With no login file, the tools and the whole request are byte for byte what they are today.
 - [ ] `scripts/verify.sh` passes.
+- [ ] On the Pi, with a fake calendar: C1 to C6 with Darren's facts and with an empty database, and the full model check with the ninth tool.
+- [ ] Darren asks C1 to C6 about his real calendar.
+
+## Comments
+
+- 2026-12-29 (Claude), before any Rust: two shapes of the arguments, on Jarvis's real request with a ninth tool added, first model turn only, no forced calls (`notes/calendar_tool_probe_2026-12-29.py`).
+
+  | `when` is | Darren's facts, 19 sentences | Empty database, C1 to C6 |
+  | --- | --- | --- |
+  | One of a fixed list, with `part` apart | 14 | 5 |
+  | The user's own words | 8 | 4 |
+
+  With the fixed list C1 to C5 are right on both databases. C6 gets no call. "Set a timer for 10 minutes" also got none here, but Jarvis forces that one.
+- 2026-12-29 (Claude), the same with the call forced (`tool_choice: required`), 13 calendar sentences on Darren's facts and C1 to C6 on an empty database. A forced call is not held to the schema: for "Anything on tonight?" and "What's on this weekend?" Gemma wrote `tonight` and `this_weekend`, which were not on the list, so both are values now.
+
+  | Description | Darren's facts | Empty database |
+  | --- | --- | --- |
+  | The first one (used) | 10 of 13 | 6 of 6 |
+  | With more said about `next_event` and "tonight" | 9 of 13 | 6 of 6 |
+
+  C1 to C6 are right on both. C6 comes as `about: "dentist", when: "today"`, so the 60-day look ahead in point 2 is what answers it. Still wrong: "What time is my flight?", "Do I have a haircut this week?" and "When do I see the doctor?" leave out `about`, so Jarvis answers with the day or the next event in place of the one asked for.

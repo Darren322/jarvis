@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: round 1 of the grilling is settled (Darren, 2026-12-29: "yes to all"). 01 (login helper) waits for Darren to log in. 02 (client) is done. Next: 03, starting with a measurement of its arguments on the Pi.
+Resume here: the grilling is settled (Darren, 2026-12-29). 01 (login helper) passed a security check and waits for Darren to log in. 02 (client) is done. 03 (tool) and 04 (Panel) are being built.
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -17,7 +17,7 @@ Roadmap step 5. Jarvis cannot say what is on Darren's calendar (8A) or add to it
 
 ## Decisions
 
-Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P4 are Claude's choices that follow from them.
+Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P5 are Claude's choices that follow from them.
 
 | ID | Decision |
 | --- | --- |
@@ -32,6 +32,7 @@ Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P4 are Claude's ch
 | P2 | **A search by title is done on the Pi.** Asked where the dentist appointment is (C6), Jarvis asks Google for a range of dates and looks for "dentist" itself, because Q2 allows only dates. |
 | P3 | **Google is asked only for the fields Q3 names,** so descriptions and guests never reach the Pi. |
 | P4 | **An answer that used `calendar` is archived but is no memory** and is not examined for facts (Q4), as a timer's reminder is (memory-quality D2). |
+| P5 | **A search by name reads more than 8 events.** To find "dentist" in the next 60 days (C6), the Pi reads the titles, places and times of up to 100 events. At most 8 matches are used, and nothing is kept. Q3 says at most 8 are read, so this is wider than Q3. Darren agreed on 2026-12-29 ("yes to your qns to the tickets"). |
 
 ## The login
 
@@ -64,7 +65,7 @@ Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked 
 | 01 | [Login helper for the Mac](issues/01-login-helper.md) | Nothing |
 | 02 | [Google Calendar client](issues/02-calendar-client.md) | Nothing (the file format is P1) |
 | 03 | [The `calendar` tool](issues/03-calendar-tool.md) | 02, and 01 done by Darren for its Pi check |
-| 04 | The Calendar Panel (Opus agent); written when 03 works | 03 |
+| 04 | [The Calendar Panel](issues/04-calendar-panel.md) (Opus agent) | Nothing for the Panel; 03 to use it |
 | 05 | Adding events with approval (Q7); written after 03 is in daily use | 03 |
 
 ## Needs from Darren

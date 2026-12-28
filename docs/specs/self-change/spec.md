@@ -1,9 +1,9 @@
 # Jarvis changes itself
 
 Status: parked
-Resume here: last in line. Grill after code-questions and the cloud opt-in (roadmap phase 9).
+Resume here: last in line. Darren agreed to the direction on 2026-12-29 (Q1 to Q3, Q5). Still open before any ticket file: the exact text of the cloud opt-in, the monthly budget, how the Pi reaches the Mac, and three changes he would ask for.
 
-Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
+Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren agreed to planning it around Claude Code on the Mac (2026-12-29); the rest is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
 
 ## Problem Statement
 
@@ -18,7 +18,7 @@ Roadmap step 12. Darren (2026-11-21): "in the future, i will ask jarvis modify i
 
 | ID | Recommendation |
 | --- | --- |
-| Q1 | **Use an existing coding agent, not our own,** at first. Jarvis writes the request, starts it and reports. Our own Rust agents come only if that falls short. |
+| Q1 | **Use Claude Code on Darren's Mac, not our own agent,** at first (Darren, 2026-12-29). Jarvis writes the request, starts it and reports. Our own Rust agents come only if that falls short. |
 | Q2 | **It never runs on the Pi that runs Jarvis.** The work happens in a separate checkout, on a branch, with no access to the database, `.env` or the Pis. |
 | Q3 | **Darren approves twice:** what is sent, before it leaves the LAN, and the finished change, on a real screen and not by voice alone. |
 | Q4 | **`scripts/verify.sh` must pass** before he is asked, and the previous binary is kept so that a bad deploy can be undone. |

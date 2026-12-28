@@ -1,9 +1,9 @@
 # Jarvis knows itself
 
-Status: parked
-Resume here: the measuring half of ticket A is done (see "Measured on 2026-12-29"). Ticket A needs no code (Q0). Next: grill Q1 to Q4 with Darren.
+Status: active
+Resume here: Q0 to Q4 are settled (Darren, 2026-12-29). Next: write the ticket files for B, C and D, then build. B and C change what the model sees, so each needs the model check on the Pi.
 
-Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
+Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets"). The ticket files are not written yet.
 
 ## Problem Statement
 
@@ -43,12 +43,12 @@ This replaces the estimate above. Counted with Gemma's own chat template and tok
 2. As Darren, I want it to know which Panel is on the screen, so that "close that" and "what am I looking at?" make sense.
 3. As Darren, I want to ask "how fast are you today?" and hear its real timings.
 
-## Proposed decisions
+## Decisions
 
-| ID | Recommendation |
+| ID | Decision |
 | --- | --- |
 | Q0 | **Settled: the answer limit stays at 1,024 tokens** (Darren, 2026-12-29: "leave it"). No trimming code either, since no measured request overflows by itself. |
-| Q1 | What it can do and runs on goes in the cached system prompt, at most about 120 tokens, written by hand. Anything longer comes from a tool. |
+| Q1 | What it can do and runs on goes in the cached system prompt, at most about 120 tokens, written by hand. It also says what goes to the internet, because Jarvis got that wrong when asked. Anything longer comes from a tool. |
 | Q2 | The Panel on the screen goes in a short note after the newest prompt, as `REMARK_NOTE` does, and only while one shows. The cached prompt is untouched. |
 | Q3 | Timings come from the turn reports through `system_status`, not a ninth tool: the tool list is part of the cached prompt, and more tools mean more wrong choices. |
 | Q4 | "What can you do?" is answered aloud in two sentences, with the full list on the screen. |
