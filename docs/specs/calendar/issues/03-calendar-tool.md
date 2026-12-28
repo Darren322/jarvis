@@ -71,6 +71,7 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
   3. Questions about January, a date or next weekend were forced, though the tool cannot read them.
   4. No reason was printed when Google refused.
   5. Chat markers and direction characters in titles were kept.
+  6. Events that Darren declined counted as real. Darren agreed to leave them out (P6).
 - Left for later, from the same review:
-  - **Declined events and events marked "free" count as real.** Telling them apart means asking Google for one more field (P3), so it needs Darren's OK.
+  - Events marked "free" in Google Calendar count as busy.
   - All-day events could show on the wrong day if the Google calendar's time zone is not the Pi's.

@@ -48,9 +48,12 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_SEARCH_RESPONSE_BYTES: usize = 512 * 1024;
 /// A longer title or place is cut at the last character boundary that fits.
 const MAX_TEXT_BYTES: usize = 200;
-/// Descriptions and guests are never asked for (calendar P3). The page token
-/// is only checked for presence, to know that the list is not complete.
-const EVENT_FIELDS: &str = "items(summary,location,start,end),nextPageToken";
+/// Descriptions and guests are never asked for (calendar P3). Of an invitation,
+/// only Darren's own answer is (P6): no name or address, and `maxAttendees` leaves
+/// the other guests out. The page token is only checked for presence, to know
+/// that the list is not complete.
+const EVENT_FIELDS: &str =
+    "items(summary,location,start,end,attendees(self,responseStatus)),nextPageToken";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CalendarError {
@@ -248,6 +251,27 @@ struct WireEvent {
     start: WireTime,
     #[serde(default)]
     end: WireTime,
+    #[serde(default)]
+    attendees: Vec<WireAnswer>,
+}
+
+impl WireEvent {
+    /// Whether Darren answered No to this invitation. Google still lists it.
+    fn is_declined(&self) -> bool {
+        self.attendees
+            .iter()
+            .any(|answer| answer.is_own && answer.status.as_deref() == Some("declined"))
+    }
+}
+
+/// One answer to an invitation.
+#[derive(Deserialize)]
+struct WireAnswer {
+    /// Whether it is the calendar's owner's.
+    #[serde(default, rename = "self")]
+    is_own: bool,
+    #[serde(rename = "responseStatus")]
+    status: Option<String>,
 }
 
 /// A `date` for a whole day, a `dateTime` with an offset otherwise.
@@ -335,6 +359,7 @@ impl GoogleCalendar {
             .append_pair("singleEvents", "true")
             .append_pair("orderBy", "startTime")
             .append_pair("maxResults", &size.requested_events().to_string())
+            .append_pair("maxAttendees", "1")
             .append_pair("fields", EVENT_FIELDS);
 
         let token = match self.cached_token() {
@@ -432,7 +457,9 @@ fn parsed<T: DeserializeOwned>(body: &[u8]) -> Result<T, CalendarError> {
     })
 }
 
-fn listed(reply: EventsReply, max_events: usize) -> Result<CalendarEvents, CalendarError> {
+/// Declined events are left out before anything is counted.
+fn listed(mut reply: EventsReply, max_events: usize) -> Result<CalendarEvents, CalendarError> {
+    reply.items.retain(|event| !event.is_declined());
     let has_more = reply.items.len() > max_events || reply.next_page_token.is_some();
     let events = reply
         .items

@@ -215,7 +215,11 @@ async fn a_refresh_token_is_exchanged_then_one_read_sends_only_the_times_order_l
             ("singleEvents", "true"),
             ("orderBy", "startTime"),
             ("maxResults", "9"),
-            ("fields", "items(summary,location,start,end),nextPageToken"),
+            ("maxAttendees", "1"),
+            (
+                "fields",
+                "items(summary,location,start,end,attendees(self,responseStatus)),nextPageToken",
+            ),
         ])
     );
 }
@@ -318,6 +322,62 @@ async fn at_most_8_events_are_returned_and_an_incomplete_list_is_reported() {
         assert_eq!(titles, expected, "{case}");
         assert_eq!(listed.has_more, has_more, "{case}");
     }
+}
+
+/// Only Darren's own No hides an event, also from the count.
+#[tokio::test]
+async fn an_event_that_was_declined_is_not_listed() {
+    let answered = |title: &str, attendees: Value| {
+        let mut event = timed(title);
+        event["attendees"] = attendees;
+        event
+    };
+    let server = server_listing(&[
+        answered(
+            "declined",
+            json!([{"self": true, "responseStatus": "declined"}]),
+        ),
+        answered(
+            "accepted",
+            json!([{"self": true, "responseStatus": "accepted"}]),
+        ),
+        answered(
+            "maybe",
+            json!([{"self": true, "responseStatus": "tentative"}]),
+        ),
+        answered(
+            "not answered",
+            json!([{"self": true, "responseStatus": "needsAction"}]),
+        ),
+        answered("a guest declined", json!([{"responseStatus": "declined"}])),
+        answered("no status", json!([{"self": true}])),
+        timed("no invitation"),
+        timed("eighth"),
+        timed("ninth"),
+    ])
+    .await;
+
+    let listed = read(&calendar(&server)).await.expect("the read succeeds");
+
+    let titles: Vec<_> = listed
+        .events
+        .iter()
+        .filter_map(|event| event.title.as_deref())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "accepted",
+            "maybe",
+            "not answered",
+            "a guest declined",
+            "no status",
+            "no invitation",
+            "eighth",
+            "ninth",
+        ]
+    );
+    assert!(!listed.has_more, "the declined one is not counted");
 }
 
 #[tokio::test]

@@ -31,6 +31,7 @@ Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P5 are Claude's ch
 | P1 | **The login is one JSON file** (`client_id`, `client_secret`, `refresh_token`), readable by its owner only, outside the repo and the database. `JARVIS_CALENDAR_TOKEN_FILE` names it. Unset means no Calendar: no request, and no `calendar` tool. |
 | P2 | **A search by title is done on the Pi.** Asked where the dentist appointment is (C6), Jarvis asks Google for a range of dates and looks for "dentist" itself, because Q2 allows only dates. |
 | P3 | **Google is asked only for the fields Q3 names,** so descriptions and guests never reach the Pi. |
+| P6 | **Events that Darren answered No to are left out** (Darren, 2026-12-29: "sure"). For that, Google is also asked for his own answer to each invitation: `self` and `responseStatus` of at most one guest entry, never a name or an address. It narrows Q3's "no attendees" to "no other attendees". |
 | P4 | **An answer that used `calendar` is archived but is no memory** and is not examined for facts (Q4), as a timer's reminder is (memory-quality D2). |
 | P5 | **A search by name reads more than 8 events.** To find "dentist" in the next 60 days (C6), the Pi reads the titles, places and times of up to 100 events. At most 8 matches are used, and nothing is kept. Q3 says at most 8 are read, so this is wider than Q3. Darren agreed on 2026-12-29 ("yes to your qns to the tickets"). |
 
