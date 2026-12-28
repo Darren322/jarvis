@@ -175,7 +175,7 @@ impl ConversationSession {
         let (current_source, archive_error, lineage_suppressed, memory_state) =
             match self.archive.as_ref() {
                 Some(archive) => match archive
-                    .append_turn(prompt, outcome, eligibility, &dependencies)
+                    .append_turn(prompt, outcome, eligibility, &dependencies, None)
                     .await
                 {
                     Ok(receipt) => (
@@ -278,6 +278,7 @@ impl ConversationSession {
                     ArchiveOutcome::PromptFailed,
                     MemoryEligibility::ArchiveOnly,
                     &[],
+                    None,
                 )
                 .await?;
         }

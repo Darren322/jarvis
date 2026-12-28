@@ -1,9 +1,9 @@
 # 02: Record each run
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US1
 Blocked by: 01
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/features/conversation/session.rs`, `src/interfaces/cli/repl/{mod,turn}.rs`, and the tests that mirror them
 Traces to: D1 to D4, D6
 

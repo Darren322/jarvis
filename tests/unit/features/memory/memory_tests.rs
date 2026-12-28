@@ -71,6 +71,7 @@ async fn open_with_statement(
             ArchiveOutcome::Completed("Noted, master.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await
         .expect("turn is archived");

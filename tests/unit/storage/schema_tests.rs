@@ -3,6 +3,7 @@ use rusqlite::Connection;
 use super::{
     CREATE_SCHEMA_V1, MIGRATE_V1_TO_V2, MIGRATE_V2_TO_V3, MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6,
     MIGRATE_V6_TO_V7, OpenResult, SCHEMA_VERSION, initialize, is_reminder_before_v8,
+    migrate_v7_to_v8,
 };
 use crate::storage::sqlite_vec::vector_blob;
 
@@ -438,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 9);
+    assert_eq!(SCHEMA_VERSION + 1, 10);
 }
 
 #[test]
@@ -582,8 +583,7 @@ fn migrates_v7_to_v8_keeping_what_was_there_and_adding_darrens_words() {
         OpenResult::Ready(_)
     ));
 
-    assert_eq!(SCHEMA_VERSION, 8);
-    assert_eq!(count(&connection, "PRAGMA user_version"), 8);
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(untouched.map(|sql| rows(&connection, sql)), before);
 
     // Each active conversation memory is an exchange; imports and facts are neither.
@@ -656,6 +656,59 @@ fn migrates_v7_to_v8_keeping_what_was_there_and_adding_darrens_words() {
             )
             .is_err(),
         "the marker is constrained"
+    );
+}
+
+/// A v8 database as Jarvis has run it: the v7 fixture after memory-quality's
+/// migration, so it has exchanges, Darren's words, vectors, facts and turns that
+/// failed or were answered.
+fn v8_database() -> Connection {
+    let mut connection = v7_database();
+    let transaction = connection.transaction().expect("a transaction opens");
+    migrate_v7_to_v8(&transaction).expect("v8 schema builds");
+    transaction.commit().expect("v8 commits");
+    connection
+        .execute(
+            "INSERT INTO turns (id, session_id, created_at_unix_ms, user_text, outcome)
+             VALUES (10, 2, 704, 'A request that timed out.', 'timed_out')",
+            [],
+        )
+        .expect("a failed turn inserts");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 8);
+    connection
+}
+
+#[test]
+fn migrates_v8_to_v9_keeping_every_row_and_adding_empty_report_tables() {
+    let mut connection = v8_database();
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM sources ORDER BY id",
+        "SELECT * FROM source_links ORDER BY source_id, depends_on_source_id",
+        "SELECT * FROM memories ORDER BY id",
+        "SELECT rowid, embedding FROM memory_vectors ORDER BY rowid",
+        "SELECT * FROM facts ORDER BY id",
+        "SELECT * FROM timers ORDER BY id",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    let sessions = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+
+    assert!(matches!(
+        initialize(&mut connection, 900).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(SCHEMA_VERSION, 9);
+    assert_eq!(count(&connection, "PRAGMA user_version"), 9);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    // The migration's own session is the only new row, and no old turn gets a report.
+    let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    assert_eq!(after.len(), sessions.len() + 1);
+    assert_eq!(after[..sessions.len()], sessions[..]);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM turn_reports"), 0);
+    assert_eq!(
+        count(&connection, "SELECT COUNT(*) FROM turn_report_stages"),
+        0
     );
 }
 

@@ -1762,6 +1762,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         ArchiveOutcome::Completed("Noted, master.".to_owned()),
         MemoryEligibility::Eligible,
         &[],
+        None,
     )
     .await
     .expect("remembered turn archives");
@@ -1772,6 +1773,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         ArchiveOutcome::Completed("Noted, master.".to_owned()),
         MemoryEligibility::Eligible,
         &[],
+        None,
     )
     .await
     .expect("remembered turn archives");

@@ -142,6 +142,7 @@ async fn history_only_answer_keeps_recalled_source_lineage_for_forget_cascade() 
             ArchiveOutcome::Completed("It is on Tuesday.".to_owned()),
             MemoryEligibility::Eligible,
             &[recalled.source_id],
+            None,
         )
         .await
         .expect("answer B should archive");
@@ -157,6 +158,7 @@ async fn history_only_answer_keeps_recalled_source_lineage_for_forget_cascade() 
             ArchiveOutcome::Completed("Tuesday.".to_owned()),
             MemoryEligibility::Eligible,
             &dependencies,
+            None,
         )
         .await
         .expect("answer C should archive");
@@ -454,6 +456,7 @@ async fn session_with_cat_memory() -> (ConversationSession, PathBuf, MemoryServi
             ArchiveOutcome::Completed("Noted, master.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await
         .expect("remembered turn archives");

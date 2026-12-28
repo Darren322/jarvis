@@ -48,6 +48,7 @@ impl Fixture {
                 ArchiveOutcome::Completed(answer.to_owned()),
                 MemoryEligibility::Eligible,
                 recalled,
+                None,
             )
             .await
             .expect("turn is archived");
@@ -135,6 +136,7 @@ async fn completed_turns_become_keyword_searchable_and_failed_turns_do_not() {
             ArchiveOutcome::TimedOut,
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await
         .expect("failed turn is archived");
@@ -386,6 +388,7 @@ async fn an_answer_built_on_a_forgotten_source_keeps_only_darrens_words() {
                 ArchiveOutcome::Completed("Miso.".to_owned()),
                 MemoryEligibility::Eligible,
                 &[dependency],
+                None,
             )
             .await
             .expect("turn is archived");
@@ -510,6 +513,7 @@ async fn a_turn_may_depend_on_at_most_32_recalled_sources() {
             ArchiveOutcome::Completed("a".to_owned()),
             MemoryEligibility::Eligible,
             &sources[..32],
+            None,
         )
         .await
         .expect("turn is archived");
@@ -522,6 +526,7 @@ async fn a_turn_may_depend_on_at_most_32_recalled_sources() {
             ArchiveOutcome::Completed("a".to_owned()),
             MemoryEligibility::Eligible,
             &sources,
+            None,
         )
         .await
         .expect("turn is archived");

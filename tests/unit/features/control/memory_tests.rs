@@ -72,6 +72,7 @@ impl Fixture {
                 ArchiveOutcome::Completed("Noted.".to_owned()),
                 MemoryEligibility::Eligible,
                 &[],
+                None,
             )
             .await
             .expect("turn is archived")

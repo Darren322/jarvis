@@ -48,6 +48,7 @@ impl Fixture {
                 ArchiveOutcome::Completed(answer.to_owned()),
                 MemoryEligibility::Eligible,
                 &[],
+                None,
             )
             .await
             .expect("turn is archived");
@@ -344,6 +345,7 @@ async fn dropped_failed_and_examined_turns_are_never_sent() {
                 outcome,
                 MemoryEligibility::ArchiveOnly,
                 &[],
+                None,
             )
             .await
             .expect("turn is archived");

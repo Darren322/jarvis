@@ -119,6 +119,7 @@ impl Harness {
                 ArchiveOutcome::Completed("ANSWER-JARVIS-GAVE".to_owned()),
                 MemoryEligibility::Eligible,
                 &[],
+                None,
             )
             .await
             .expect("turn is archived");

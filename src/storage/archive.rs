@@ -6,8 +6,8 @@ use tokio_rusqlite::Connection;
 use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
-    FactsRepository, MemoryRepository, MemorySaveState, SourceId, TimersRepository,
-    memory_repository, schema, sqlite_vec,
+    FactsRepository, MemoryRepository, MemorySaveState, SourceId, TimersRepository, TurnId,
+    TurnReport, TurnReportsRepository, memory_repository, schema, sqlite_vec, turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -66,6 +66,17 @@ impl ConversationArchive {
         }
     }
 
+    /// How each turn went (turn-reports spec), on the same SQLite worker.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "turn-reports 02 writes first audio through it")
+    )]
+    pub(crate) fn turn_reports_repository(&self) -> TurnReportsRepository {
+        TurnReportsRepository {
+            connection: self.connection.clone(),
+        }
+    }
+
     /// Opens a fresh archived session on the same SQLite worker.
     pub(crate) async fn next_session(&self) -> Result<Self, StorageError> {
         let started_at_unix_ms = unix_time_ms()?;
@@ -86,13 +97,15 @@ impl ConversationArchive {
     }
 
     /// Archives a successful turn and links it to the bounded, SQLite-hydrated
-    /// sources selected for that run in the same transaction.
+    /// sources selected for that run in the same transaction, which also saves the
+    /// run's report when there is one.
     pub(crate) async fn append_turn(
         &self,
         user_text: &str,
         outcome: ArchiveOutcome,
         eligibility: MemoryEligibility,
         recalled_source_ids: &[SourceId],
+        report: Option<TurnReport>,
     ) -> Result<ArchiveReceipt, StorageError> {
         let created_at_unix_ms = unix_time_ms()?;
         let session_id = self.session_id;
@@ -148,9 +161,12 @@ impl ConversationArchive {
                     }
                     _ => (None, MemorySaveState::NotEligible),
                 };
+                if let Some(report) = &report {
+                    turn_reports::insert(&transaction, TurnId(turn_id), report)?;
+                }
                 transaction.commit()?;
                 Ok(ArchiveReceipt {
-                    turn_id,
+                    turn_id: TurnId(turn_id),
                     source_id,
                     memory,
                 })
@@ -170,7 +186,7 @@ pub(crate) enum MemoryEligibility {
 /// What `append_turn` saved.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ArchiveReceipt {
-    pub(crate) turn_id: i64,
+    pub(crate) turn_id: TurnId,
     pub(crate) source_id: Option<SourceId>,
     pub(crate) memory: MemorySaveState,
 }

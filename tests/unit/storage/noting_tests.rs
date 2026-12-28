@@ -33,15 +33,16 @@ impl Fixture {
                 ArchiveOutcome::Completed("An answer that must never be read.".to_owned()),
                 MemoryEligibility::Eligible,
                 &[],
+                None,
             )
             .await
             .expect("turn is archived");
-        TurnId(receipt.turn_id)
+        receipt.turn_id
     }
 
     async fn failed(&self, said: &str, outcome: ArchiveOutcome) {
         self.archive
-            .append_turn(said, outcome, MemoryEligibility::ArchiveOnly, &[])
+            .append_turn(said, outcome, MemoryEligibility::ArchiveOnly, &[], None)
             .await
             .expect("turn is archived");
     }
@@ -128,6 +129,7 @@ async fn a_turn_whose_memory_was_forgotten_is_never_examined() {
             ArchiveOutcome::Completed("Noted.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await
         .expect("turn is archived");
@@ -155,10 +157,11 @@ async fn forgetting_a_turn_while_it_is_being_examined_adds_nothing() {
             ArchiveOutcome::Completed("Noted.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await
         .expect("turn is archived");
-    let turn = TurnId(receipt.turn_id);
+    let turn = receipt.turn_id;
     fixture
         .archive
         .memory_repository()

@@ -422,6 +422,7 @@ async fn a_search_never_returns_a_fact() -> Result<(), Box<dyn Error>> {
             ArchiveOutcome::Completed("Noted, master.".to_owned()),
             MemoryEligibility::Eligible,
             &[],
+            None,
         )
         .await?;
     let hits = memories.search_keyword("miso".to_owned(), 10).await?;

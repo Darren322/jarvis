@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 8;
+pub(super) const SCHEMA_VERSION: i64 = 9;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -49,6 +49,12 @@ const MARK_V8_EXCHANGES: &str = include_str!("migrations/v8_mark_exchanges.sql")
 /// table is rebuilt around the vectors it holds.
 const REBUILD_V8_VECTORS: &str = include_str!("migrations/v8_rebuild_vectors.sql");
 
+/// v9 adds how each turn went (turn-reports): `turn_reports`, one row per turn, and
+/// `turn_report_stages`, one per model call. Times are whole milliseconds and NULL
+/// means not observed. The only CHECKs are ones the Rust types cannot break, so a
+/// report never fails on its own and costs Darren the turn. Older turns get none.
+const MIGRATE_V8_TO_V9: &str = include_str!("migrations/v9.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -92,6 +98,9 @@ pub(super) fn initialize(
     }
     if version < 8 {
         migrate_v7_to_v8(&transaction)?;
+    }
+    if version < 9 {
+        transaction.execute_batch(MIGRATE_V8_TO_V9)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 
