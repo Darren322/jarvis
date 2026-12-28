@@ -27,6 +27,7 @@ async fn registered_tools_match_the_allowed_list() {
         AgentBuilder::new(model),
         panel::channel().0,
         timers::channel().0,
+        Default::default(),
     );
     let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
     let agent = register_calendar(builder, access, panel::channel().0).build();

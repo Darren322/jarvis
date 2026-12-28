@@ -38,7 +38,7 @@ use crate::interfaces::cli::{
 use crate::interfaces::orb::{
     OrbFeeds, OrbHandle, OrbServer, TAP_QUEUE, TimerTaps, publish_timers,
 };
-use crate::tools::{self, calendar::CalendarAccess};
+use crate::tools::{self, calendar::CalendarAccess, system_status_tool::AnswerReports};
 
 /// The ALSA recording program; tests substitute a fake script.
 const CAPTURE_PROGRAM: &str = "arecord";
@@ -73,6 +73,8 @@ pub struct App {
     timers: TimersHandle,
     /// Taken once by `run`: the service, and its events for the REPL.
     timers_service: Mutex<Option<(TimersInbox, mpsc::Receiver<TimerEvent>)>>,
+    /// Filled by `run` once the archive is open; `system_status` holds a clone.
+    answer_reports: AnswerReports,
     /// The Dashboard's health checks of the two servers on the 16 GB Pi.
     llama_health: HealthCheck,
     bge_health: HealthCheck,
@@ -93,10 +95,12 @@ impl App {
         // implementation for Rig dispatch.
         let (panels, panel_inbox) = panel::channel();
         let (timers, timers_inbox, timer_events) = timers::channel();
+        let answer_reports = AnswerReports::default();
         let builder = tools::register(
             AgentBuilder::new(local_llm.model()).preamble(SYSTEM_PREAMBLE),
             panels.clone(),
             timers.clone(),
+            answer_reports.clone(),
         );
         let assistant = match &config.calendar {
             Some(calendar) => {
@@ -130,6 +134,7 @@ impl App {
             panel_inbox: Mutex::new(Some(panel_inbox)),
             timers,
             timers_service: Mutex::new(Some((timers_inbox, timer_events))),
+            answer_reports,
             llama_health: HealthCheck::new(&config.local_llm.base_url)?,
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
         })
@@ -154,6 +159,10 @@ impl App {
             eprintln!(
                 "Warning: local archiving is unavailable; this session will use process-only context: {error}"
             );
+        }
+        if let Some(reports) = session.turn_reports_repository() {
+            // `run` is called once, so the cell is still empty.
+            let _ = self.answer_reports.set(reports);
         }
         let repository = session.memory_repository();
         let memory = match repository {

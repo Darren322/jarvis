@@ -7,6 +7,7 @@
 //! only need to change when the command controls the interface itself, such
 //! as `/stop` or `/exit`.
 
+mod abilities;
 mod command;
 mod fact_match;
 mod memory;
@@ -16,6 +17,7 @@ mod tap;
 mod timer;
 mod tool_request;
 
+pub(crate) use abilities::{SwitchedOn, show_abilities};
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;

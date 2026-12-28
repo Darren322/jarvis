@@ -221,6 +221,7 @@ async fn history_reaches_next_request_once_and_failed_prompt_is_not_retained() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -316,6 +317,7 @@ async fn reset_starts_fresh_context_and_preserves_archive_rows() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -365,6 +367,7 @@ async fn archive_write_failure_keeps_model_result_and_allows_the_next_run() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -499,6 +502,7 @@ async fn recalled_memory_is_sent_with_the_run_but_never_stored_in_history() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -570,6 +574,7 @@ async fn a_run_without_a_search_sends_no_memory_and_no_warning_but_is_still_stor
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -619,6 +624,7 @@ async fn only_a_search_that_cannot_run_warns_that_memory_is_unavailable() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -665,6 +671,7 @@ async fn requests_between_trims_share_their_history_and_a_trim_hands_back_the_wa
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -722,6 +729,7 @@ fn mock_assistant(turns: usize) -> (Assistant, MockCompletionModel) {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -887,6 +895,7 @@ async fn a_remark_is_archived_without_the_note_the_model_was_sent() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -932,6 +941,7 @@ fn assistant_answering(answers: usize) -> (Assistant, MockCompletionModel) {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -1022,6 +1032,7 @@ async fn an_answer_from_the_calendar_is_archived_but_makes_no_memory_and_no_fact
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         );
         let builder =
             crate::tools::register_calendar(builder, access, crate::features::panel::channel().0);
@@ -1186,6 +1197,7 @@ where
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     )

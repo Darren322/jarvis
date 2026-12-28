@@ -195,6 +195,46 @@ fn help_lists_remember() {
 }
 
 #[test]
+fn only_the_whole_question_asks_what_jarvis_can_do() {
+    let asked = [
+        "what can you do",
+        "What can you do?",
+        "what can you do, Jarvis",
+        "Hey Jarvis. What can you do?",
+        "Okay, so what can you do for me, please?",
+        "Jarvis, what are you able to do?",
+        "what can I ask you",
+        "What can you help me with?",
+        "what can you help with",
+        "  WHAT CAN YOU DO AGAIN?  ",
+    ];
+    for line in asked {
+        assert_eq!(parse(line.to_owned()), Command::Abilities, "{line}");
+    }
+
+    let for_the_model = [
+        "What can you do about the noise?",
+        "What can you do with eggs?",
+        "Can you do it?",
+        "What can I do today?",
+        "What did you do?",
+        "What can you do today?",
+        "Tell me what you can do",
+        "What can you do? What can you do?",
+        "What can I ask you about France?",
+        "What can you help me with in the kitchen?",
+        "hey Jarvis",
+    ];
+    for line in for_the_model {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.into()),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn help_lists_every_command_once() {
     let help = help_text();
     assert!(help.starts_with("Commands:"));

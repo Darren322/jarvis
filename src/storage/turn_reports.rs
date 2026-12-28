@@ -139,6 +139,29 @@ pub(crate) struct AnswerAverages {
     pub(crate) first_audio: Option<Average>,
 }
 
+/// Which answers [`FirstSounds`] covers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AnswerPeriod {
+    /// Every one of today's.
+    Today,
+    /// The newest [`AVERAGED_ANSWERS`], because none today has a first sound.
+    Latest,
+}
+
+/// How long answered prompts took to their first sound. Only answers with a
+/// measured sound and no memory search count: after a search the sound is usually
+/// the filler line, not the answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FirstSounds {
+    pub(crate) average: Average,
+    /// The newest of the answers counted in `average`.
+    pub(crate) last: Duration,
+    pub(crate) period: AnswerPeriod,
+}
+
+/// SQLite reads a negative `LIMIT` as no limit.
+const NO_LIMIT: i64 = -1;
+
 /// A turn that is an answer to Darren. `r` is `turn_reports`, `t` is `turns`.
 const ANSWERED_PROMPT: &str = "r.kind = 'prompt' AND t.outcome = 'completed'";
 
@@ -164,6 +187,19 @@ impl TurnReportsRepository {
             .call(|connection| answer_averages(connection))
             .await?;
         Ok(averages)
+    }
+
+    /// The first sounds of the answers archived from `today_unix_ms` on, or of the
+    /// latest ones when there is none. `None` when no answer has one.
+    pub(crate) async fn first_sounds(
+        &self,
+        today_unix_ms: i64,
+    ) -> Result<Option<FirstSounds>, StorageError> {
+        let sounds = self
+            .connection
+            .call(move |connection| first_sounds(connection, today_unix_ms))
+            .await?;
+        Ok(sounds)
     }
 
     /// Adds the time to first audio to `turn`'s report. It is written once: for a
@@ -288,6 +324,49 @@ fn answer_averages(connection: &SqliteConnection) -> rusqlite::Result<AnswerAver
             first_text: average(row, 2)?,
             first_audio: average(row, 4)?,
         })
+    })
+}
+
+fn first_sounds(
+    connection: &SqliteConnection,
+    today_unix_ms: i64,
+) -> rusqlite::Result<Option<FirstSounds>> {
+    let today = newest_first_sounds(connection, today_unix_ms, NO_LIMIT, AnswerPeriod::Today)?;
+    if today.is_some() {
+        return Ok(today);
+    }
+    let limit = i64::try_from(AVERAGED_ANSWERS).unwrap_or(i64::MAX);
+    newest_first_sounds(connection, i64::MIN, limit, AnswerPeriod::Latest)
+}
+
+/// Over the newest `limit` first sounds of the answers archived from `from_unix_ms` on.
+fn newest_first_sounds(
+    connection: &SqliteConnection,
+    from_unix_ms: i64,
+    limit: i64,
+    period: AnswerPeriod,
+) -> rusqlite::Result<Option<FirstSounds>> {
+    let sql = format!(
+        "WITH heard AS (
+             SELECT r.turn_id, r.first_audio_ms
+             FROM turn_reports r JOIN turns t ON t.id = r.turn_id
+             WHERE {ANSWERED_PROMPT} AND r.searched_memory = 0
+               AND r.first_audio_ms IS NOT NULL AND t.created_at_unix_ms >= ?1
+             ORDER BY r.turn_id DESC LIMIT ?2
+         )
+         SELECT CAST(ROUND(AVG(first_audio_ms)) AS INTEGER), COUNT(first_audio_ms),
+                (SELECT first_audio_ms FROM heard ORDER BY turn_id DESC LIMIT 1)
+         FROM heard"
+    );
+    connection.query_row(&sql, [from_unix_ms, limit], |row| {
+        let (Some(average), Some(last)) = (average(row, 0)?, duration(row, 2)?) else {
+            return Ok(None);
+        };
+        Ok(Some(FirstSounds {
+            average,
+            last,
+            period,
+        }))
     })
 }
 

@@ -1,11 +1,19 @@
 use std::time::Duration;
 
+use jiff::{Timestamp, tz, tz::TimeZone};
 use orb_protocol::StorageUsage;
-use rig_core::serde_json;
+use rig_core::serde_json::{self, json};
+use tempfile::TempDir;
 use tokio::time::Instant;
 
 use crate::features::stats::machine::{Machine, MachineError, MachineReading};
-use crate::tools::system_status::{CPU_WARM_UP, Figure, SystemStatus, collect_system_status};
+use crate::storage::{
+    ArchiveOutcome, ConversationArchive, MemoryEligibility, TurnKind, TurnReport,
+    TurnReportsRepository,
+};
+use crate::tools::system_status::{
+    CPU_WARM_UP, Figure, FirstSound, SystemStatus, collect_first_sound, collect_system_status,
+};
 
 const GB: u64 = 1_000_000_000;
 const GIB: u64 = 1_073_741_824;
@@ -242,7 +250,7 @@ async fn the_cpu_is_read_twice_at_least_the_minimum_interval_apart() {
 #[test]
 fn the_widest_output_stays_under_100_tokens() {
     // A 63-byte hostname (the DNS label limit), the largest uptime, and either the
-    // widest numbers or six "unavailable" figures, whichever serializes longer.
+    // widest numbers or seven "unavailable" figures, whichever serializes longer.
     let hostname = Some("h".repeat(63));
     let numbers = SystemStatus {
         hostname: hostname.clone(),
@@ -253,6 +261,13 @@ fn the_widest_output_stays_under_100_tokens() {
         memory_total_gb: Figure::Known(15.9),
         storage_used_gb: Figure::Known(9_999),
         storage_total_gb: Figure::Known(9_999),
+        // The longer of the two periods, with more answers than a day can hold.
+        seconds_to_first_sound: Figure::Known(FirstSound {
+            average: 999.9,
+            last_timed: 999.9,
+            answers: 99_999,
+            period: "latest answers, none timed today",
+        }),
     };
     let unavailable = SystemStatus {
         hostname,
@@ -263,6 +278,7 @@ fn the_widest_output_stays_under_100_tokens() {
         memory_total_gb: Figure::Unavailable,
         storage_used_gb: Figure::Unavailable,
         storage_total_gb: Figure::Unavailable,
+        seconds_to_first_sound: Figure::Unavailable,
     };
 
     for status in [numbers, unavailable] {
@@ -273,4 +289,159 @@ fn the_widest_output_stays_under_100_tokens() {
         println!("widest output: {bytes} bytes, about {tokens} tokens");
         assert!(tokens < MAX_TOOL_OUTPUT_TOKENS, "{bytes} bytes");
     }
+}
+
+/// A saved archive the tests can date, which storage's own methods cannot.
+struct Archive {
+    directory: TempDir,
+    archive: ConversationArchive,
+    reports: TurnReportsRepository,
+}
+
+impl Archive {
+    async fn open() -> Self {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = ConversationArchive::open(directory.path().join("jarvis.sqlite3"))
+            .await
+            .expect("archive opens");
+        let reports = archive.turn_reports_repository();
+        Self {
+            directory,
+            archive,
+            reports,
+        }
+    }
+
+    /// An answered prompt archived at `at`, its first sound after `sound` ms.
+    async fn heard_at(&self, at: &str, sound: u64) {
+        let report = TurnReport {
+            kind: TurnKind::Prompt,
+            total: Duration::from_millis(sound),
+            searched_memory: false,
+            tool: None,
+            stages: Vec::new(),
+        };
+        let turn = self
+            .archive
+            .append_turn(
+                "What time is it?",
+                ArchiveOutcome::Completed("It is noon.".to_owned()),
+                MemoryEligibility::ArchiveOnly,
+                &[],
+                Some(report),
+            )
+            .await
+            .expect("turn is archived")
+            .turn_id;
+        self.reports
+            .set_first_audio(turn, Duration::from_millis(sound))
+            .await
+            .expect("first audio is written");
+        self.sql(&format!(
+            "UPDATE turns SET created_at_unix_ms = {} WHERE id = {}",
+            unix_ms(at),
+            turn.0
+        ));
+    }
+
+    fn sql(&self, statement: &str) {
+        rusqlite::Connection::open(self.directory.path().join("jarvis.sqlite3"))
+            .expect("the database opens")
+            .execute_batch(statement)
+            .expect("the statement runs");
+    }
+
+    async fn first_sound(&self, now: &str, zone: TimeZone) -> serde_json::Value {
+        let now = now.parse::<Timestamp>().expect("an instant").to_zoned(zone);
+        let figure = collect_first_sound(Some(&self.reports), &now).await;
+        serde_json::to_value(figure).expect("a figure serializes")
+    }
+}
+
+fn unix_ms(at: &str) -> i64 {
+    at.parse::<Timestamp>()
+        .expect("an instant")
+        .as_millisecond()
+}
+
+/// UTC+13, so the Pi's day and the UTC day differ.
+fn far_east() -> TimeZone {
+    TimeZone::fixed(tz::offset(13))
+}
+
+#[tokio::test]
+async fn today_starts_at_midnight_in_the_zone_of_now() {
+    let archive = Archive::open().await;
+    // Midnight of 29 December at UTC+13 is 11:00 UTC on the 28th.
+    archive.heard_at("2026-12-28T10:59:59.999Z", 9_000).await;
+    archive.heard_at("2026-12-28T11:00:00Z", 2_000).await;
+    archive.heard_at("2026-12-28T20:00:00Z", 3_100).await;
+
+    assert_eq!(
+        archive
+            .first_sound("2026-12-28T21:00:00Z", far_east())
+            .await,
+        json!({"average": 2.6, "last_timed": 3.1, "answers": 2, "period": "today"})
+    );
+}
+
+#[tokio::test]
+async fn at_midnight_the_day_before_is_no_longer_today() {
+    let archive = Archive::open().await;
+    archive.heard_at("2026-12-28T10:00:00Z", 2_000).await;
+    archive.heard_at("2026-12-28T10:30:00Z", 4_000).await;
+
+    // (now, period): the last millisecond of the 28th at UTC+13, then midnight.
+    let cases = [
+        ("2026-12-28T10:59:59.999Z", "today"),
+        ("2026-12-28T11:00:00Z", "latest answers, none timed today"),
+    ];
+    for (now, period) in cases {
+        assert_eq!(
+            archive.first_sound(now, far_east()).await,
+            json!({"average": 3.0, "last_timed": 4.0, "answers": 2, "period": period}),
+            "{now}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_measured_time_has_one_decimal_and_never_reads_as_0() {
+    // (milliseconds, seconds)
+    let cases = [
+        (0, 0.1),
+        (49, 0.1),
+        (149, 0.1),
+        (150, 0.2),
+        (6_249, 6.2),
+        (6_250, 6.3),
+    ];
+    for (sound, seconds) in cases {
+        let archive = Archive::open().await;
+        archive.heard_at("2026-12-29T08:00:00Z", sound).await;
+
+        let figure = archive
+            .first_sound("2026-12-29T09:00:00Z", TimeZone::UTC)
+            .await;
+
+        assert_eq!(figure["average"], seconds, "{sound} ms");
+        assert_eq!(figure["last_timed"], seconds, "{sound} ms");
+    }
+}
+
+#[tokio::test]
+async fn with_no_archive_no_report_or_a_failed_read_the_first_sound_is_unavailable() {
+    let now = "2026-12-29T09:00:00Z";
+    let zoned = now.parse::<Timestamp>().expect("an instant");
+    assert_eq!(
+        collect_first_sound(None, &zoned.to_zoned(TimeZone::UTC)).await,
+        Figure::Unavailable
+    );
+
+    let archive = Archive::open().await;
+    assert_eq!(archive.first_sound(now, TimeZone::UTC).await, "unavailable");
+
+    archive.heard_at(now, 2_000).await;
+    archive.sql("ALTER TABLE turn_reports RENAME TO gone");
+    assert_eq!(archive.first_sound(now, TimeZone::UTC).await, "unavailable");
 }

@@ -20,7 +20,7 @@ use calendar::{CalendarAccess, CalendarTool};
 use close_panel::ClosePanelTool;
 use current_time::CurrentTimeTool;
 use show_panel::ShowPanelTool;
-use system_status_tool::SystemStatusTool;
+use system_status_tool::{AnswerReports, SystemStatusTool};
 use timers::{cancel_timer::CancelTimerTool, list_timers::ListTimersTool, set_timer::SetTimerTool};
 
 /// Whether a tool needs the user's approval before what it proposes takes effect
@@ -96,9 +96,10 @@ pub(crate) fn register(
     builder: AgentBuilder<NoToolConfig>,
     panels: PanelHandle,
     timers: TimersHandle,
+    answer_reports: AnswerReports,
 ) -> AgentBuilder<WithBuilderTools> {
     builder
-        .tool(SystemStatusTool::new())
+        .tool(SystemStatusTool::new(answer_reports))
         .tool(ShowPanelTool::new(panels.clone()))
         .tool(ClosePanelTool::new(panels.clone()))
         .tool(CurrentTimeTool)

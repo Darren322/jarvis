@@ -19,6 +19,6 @@ pub(crate) use memory_repository::*;
 pub(crate) use noting::{Examination, TurnId};
 pub(crate) use timers::{Timer, TimerError, TimerId, TimerState, TimersRepository};
 pub(crate) use turn_reports::{
-    AVERAGED_ANSWERS, AnswerAverages, Average, ModelStageReport, SavedReport, ToolOutcome,
-    ToolReport, TurnKind, TurnReport, TurnReportsRepository,
+    AVERAGED_ANSWERS, AnswerAverages, AnswerPeriod, Average, FirstSounds, ModelStageReport,
+    SavedReport, ToolOutcome, ToolReport, TurnKind, TurnReport, TurnReportsRepository,
 };

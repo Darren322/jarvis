@@ -45,6 +45,10 @@ fn a_question_only_a_tool_can_answer_must_call_one() {
         "How's the Pi?",
         "How is the Raspberry Pi doing today?",
         "How hot is the Pi?",
+        "How fast are you today?",
+        "Jarvis, how fast do you answer?",
+        "How long do you take to answer?",
+        "How long does it take you to answer?",
         "Is the Pi okay?",
         // Timers.
         "Set a timer for 11 pm, time to sleep",

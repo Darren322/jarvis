@@ -4,9 +4,9 @@ use tempfile::TempDir;
 
 use super::AVERAGED_ANSWERS;
 use crate::storage::{
-    AnswerAverages, ArchiveOutcome, Average, ConversationArchive, MemoryEligibility,
-    ModelStageReport, SavedReport, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport,
-    TurnReportsRepository,
+    AnswerAverages, AnswerPeriod, ArchiveOutcome, Average, ConversationArchive, FirstSounds,
+    MemoryEligibility, ModelStageReport, SavedReport, ToolOutcome, ToolReport, TurnId, TurnKind,
+    TurnReport, TurnReportsRepository,
 };
 
 struct Fixture {
@@ -59,6 +59,34 @@ impl Fixture {
             .set_first_audio(turn, first_audio)
             .await
             .expect("first audio is written");
+    }
+
+    /// An answered prompt archived at `at`, its first sound after `sound` ms.
+    async fn heard_at(&self, at: i64, sound: u64) -> TurnId {
+        let turn = self.answered(bare(TurnKind::Prompt)).await;
+        self.first_audio(turn, ms(sound)).await;
+        self.archived_at(turn, at).await;
+        turn
+    }
+
+    async fn archived_at(&self, turn: TurnId, at: i64) {
+        self.reports
+            .connection
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE turns SET created_at_unix_ms = ?2 WHERE id = ?1",
+                    [turn.0, at],
+                )
+            })
+            .await
+            .expect("the time is set");
+    }
+
+    async fn first_sounds(&self) -> Option<FirstSounds> {
+        self.reports
+            .first_sounds(TODAY)
+            .await
+            .expect("the first sounds are read")
     }
 
     async fn averages(&self) -> AnswerAverages {
@@ -542,4 +570,114 @@ async fn the_mean_is_rounded_to_whole_milliseconds_and_takes_the_largest_times()
         assert_eq!(averages.total, average(mean, 2), "{times:?}");
         assert_eq!(averages.first_audio, average(mean, 2), "{times:?}");
     }
+}
+
+/// Where today starts in the tests of the first sound.
+const TODAY: i64 = 1_000_000;
+
+fn sounds(mean: u64, counted: u32, last: u64, period: AnswerPeriod) -> Option<FirstSounds> {
+    Some(FirstSounds {
+        average: Average {
+            mean: ms(mean),
+            counted,
+        },
+        last: ms(last),
+        period,
+    })
+}
+
+#[tokio::test]
+async fn todays_first_sounds_start_with_the_first_millisecond_of_the_day() {
+    let fixture = Fixture::open().await;
+    fixture.heard_at(TODAY - 1, 9_000).await;
+    assert_eq!(
+        fixture.first_sounds().await,
+        sounds(9_000, 1, 9_000, AnswerPeriod::Latest)
+    );
+
+    fixture.heard_at(TODAY, 2_000).await;
+    assert_eq!(
+        fixture.first_sounds().await,
+        sounds(2_000, 1, 2_000, AnswerPeriod::Today)
+    );
+
+    fixture.heard_at(TODAY + 1, 3_000).await;
+    assert_eq!(
+        fixture.first_sounds().await,
+        sounds(2_500, 2, 3_000, AnswerPeriod::Today)
+    );
+}
+
+#[tokio::test]
+async fn only_an_answer_with_a_measured_sound_and_no_search_has_a_first_sound() {
+    let fixture = Fixture::open().await;
+    assert_eq!(fixture.first_sounds().await, None);
+
+    // No report, no sound, the filler line's sound, a reminder and a failed prompt.
+    fixture.save(completed(), None).await;
+    fixture.answered(bare(TurnKind::Prompt)).await;
+    let searched = fixture
+        .answered(TurnReport {
+            searched_memory: true,
+            ..bare(TurnKind::Prompt)
+        })
+        .await;
+    fixture.first_audio(searched, ms(900)).await;
+    let reminder = fixture.answered(bare(TurnKind::Reminder)).await;
+    fixture.first_audio(reminder, ms(900)).await;
+    let failed = fixture
+        .save(ArchiveOutcome::PromptFailed, Some(bare(TurnKind::Prompt)))
+        .await;
+    fixture.first_audio(failed, ms(900)).await;
+    for turn in [searched, reminder, failed] {
+        fixture.archived_at(turn, TODAY).await;
+    }
+    assert_eq!(fixture.first_sounds().await, None);
+
+    // Answers without a measured sound today do not hide the older ones.
+    fixture.heard_at(TODAY - 1, 4_000).await;
+    let unheard = fixture.answered(bare(TurnKind::Prompt)).await;
+    fixture.archived_at(unheard, TODAY).await;
+    assert_eq!(
+        fixture.first_sounds().await,
+        sounds(4_000, 1, 4_000, AnswerPeriod::Latest)
+    );
+}
+
+#[tokio::test]
+async fn without_an_answer_today_the_first_sounds_cover_the_newest_50() {
+    // The oldest answer is far slower than the rest, so the mean shows whether it
+    // is still counted: (51,000 + 49 * 1,000) / 50 = 2,000.
+    // (answers, mean, counted, last)
+    let cases = [
+        (1, 51_000, 1, 51_000),
+        (50, 2_000, 50, 1_000),
+        (51, 1_000, 50, 1_000),
+    ];
+    for (answers, mean, counted, last) in cases {
+        let fixture = Fixture::open().await;
+        for number in 0..answers {
+            let sound = if number == 0 { 51_000 } else { 1_000 };
+            fixture.heard_at(TODAY - 1, sound).await;
+        }
+
+        assert_eq!(
+            fixture.first_sounds().await,
+            sounds(mean, counted, last, AnswerPeriod::Latest),
+            "{answers} answers"
+        );
+    }
+}
+
+#[tokio::test]
+async fn todays_first_sounds_cover_every_answer_of_the_day() {
+    let fixture = Fixture::open().await;
+    for _ in 0..=AVERAGED_ANSWERS {
+        fixture.heard_at(TODAY, 1_000).await;
+    }
+
+    assert_eq!(
+        fixture.first_sounds().await,
+        sounds(1_000, 51, 1_000, AnswerPeriod::Today)
+    );
 }

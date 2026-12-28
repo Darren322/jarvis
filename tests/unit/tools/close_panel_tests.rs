@@ -140,6 +140,7 @@ async fn the_policy_accepts_close_panel_as_the_runs_one_tool_call() {
                 AgentBuilder::new(model),
                 panels,
                 crate::features::timers::channel().0,
+                Default::default(),
             )
             .build(),
         );

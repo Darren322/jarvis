@@ -87,6 +87,7 @@ fn local_assistant(origin: &str) -> (LocalLlm, Assistant) {
             AgentBuilder::new(local_llm.model()),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -228,7 +229,7 @@ async fn streams_a_tool_call_roundtrip_with_a_correlated_result() {
             "type": "function",
             "function": {
                 "name": "system_status",
-                "description": "Returns this Pi's current status: storage (disk space) used and total in GB, CPU load in percent, temperature in degrees C, memory used and total in GB, uptime and hostname. Use it for any question about storage, disk space, CPU, temperature, memory, RAM or uptime. A figure the Pi could not read is \"unavailable\"; say so and never guess it.",
+                "description": "Returns this Pi's current status: storage (disk space) used and total in GB, CPU load in percent, temperature in degrees C, memory used and total in GB, uptime, hostname and how many seconds you take to answer. Use it for any question about storage, disk space, CPU, temperature, memory, RAM, uptime, or how fast you are or how long you take to answer. A figure the Pi could not read is \"unavailable\"; say so and never guess it.",
                 "parameters": {
                     "type": "object",
                     "properties": {},
@@ -350,6 +351,7 @@ async fn tool_run_bodies(with_calendar: bool) -> Vec<Value> {
             AgentBuilder::new(local_llm.model()),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         );
         let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
         let builder =

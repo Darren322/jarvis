@@ -90,6 +90,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -213,6 +214,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -335,6 +337,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -441,6 +444,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -683,6 +687,7 @@ async fn harness_answering(turns: Vec<Vec<MockStreamEvent>>) -> Harness {
             AgentBuilder::new(model.clone()),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -1749,6 +1754,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -1854,6 +1860,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -2229,6 +2236,59 @@ async fn close_it_hides_the_panel_that_is_shown_and_makes_no_model_request() {
     assert_eq!(panels.shown(), None);
     assert_eq!(harness.model.request_count(), 0);
     service.abort();
+}
+
+#[tokio::test]
+async fn what_can_you_do_is_printed_and_said_with_no_model_request() {
+    let mut harness = harness().await;
+    // The inbox is kept, so the panel is taken.
+    let (panels, _inbox) = crate::features::panel::channel();
+    harness.panels = panels;
+    let (release, released) = oneshot::channel();
+    release.send(()).expect("the receiver is held");
+    let mut speech = Some(speech_that_plays_until_released(released));
+
+    let shown = run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"What can you do?\n").await;
+    })
+    .await;
+
+    let printed = notices(&shown);
+    let said = [
+        "I tell the time, run timers and remember what you tell me, master.",
+        "The full list is on the screen, should you doubt me.",
+    ];
+    assert_eq!(printed[..2], said);
+    assert!(printed.contains(&r#"Timers: "set a timer for ten minutes""#));
+    assert!(!printed.iter().any(|line| line.starts_with("Calendar:")));
+    assert!(!printed.iter().any(|line| line.starts_with("Talking:")));
+    let speech = speech.expect("speech stays owned by the caller");
+    // Only the two sentences are said, never the list.
+    assert_eq!(speech.calls, said);
+    assert!(
+        states(&shown).is_empty(),
+        "no model run, so no state change"
+    );
+    assert!(harness.model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn what_can_you_do_lists_the_calendar_and_talking_when_they_are_configured() {
+    let mut harness = harness()
+        .await
+        .with_voice(AUDIBLE_UNTIL_STOPPED, transcript_reply("never asked"))
+        .await;
+    harness.assistant = harness.assistant.with_calendar();
+
+    let shown = run_script(&mut harness, async |user| {
+        user.type_(b"what can you do\n").await;
+    })
+    .await;
+
+    let printed = notices(&shown);
+    assert!(printed.iter().any(|line| line.starts_with("Calendar:")));
+    assert!(printed.iter().any(|line| line.starts_with("Talking:")));
+    assert!(harness.model.requests().is_empty());
 }
 
 // A new conversation after 30 minutes of quiet (fast-memory 09). The clock is paused,
@@ -2838,6 +2898,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             handle.clone(),
+            Default::default(),
         )
         .build(),
     );

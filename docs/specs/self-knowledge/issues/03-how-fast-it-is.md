@@ -16,7 +16,15 @@ Traces to: Q3
 - The description gains only what is needed for Gemma to choose this tool for "How fast are you today?" and "How long do you take to answer?".
 
 ## Acceptance criteria
-- [ ] Averages at midnight, with no reports, with reports that have no first audio, and with the archive closed.
-- [ ] `/report` prints what it prints today.
+- [x] Averages at midnight, with no reports, with reports that have no first audio, and with the archive closed.
+- [x] `/report` prints what it prints today.
 - [ ] On the Pi: both questions call `system_status` and get the true figure, the other Pi questions stay as short as they are, and the full model check passes.
-- [ ] `scripts/verify.sh` passes.
+- [x] `scripts/verify.sh` passes.
+
+## Comments
+- 2026-12-29: built by a Sonnet agent, reviewed and moved to `dev` by Claude. Decisions the ticket did not cover:
+  - Answers that searched the memory are left out, because their first sound is usually the filler line. So the figures can differ from `/report`.
+  - The first sound is when Jarvis starts to speak, not how long the whole answer takes.
+  - The four ways of asking force a call, as "How is the Pi doing?" does.
+  - The tools are registered before the archive opens, so `tools::register` takes a cell that `App::run` fills. If the archive only opens later (`/reset`), the figure stays "unavailable" until a restart.
+  - No test runs `App::run`, so the check on the Pi has to show a number.

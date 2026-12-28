@@ -135,6 +135,7 @@ async fn assistant_text_run_returns_success_report_without_tools() {
         AgentBuilder::new(model),
         crate::features::panel::channel().0,
         crate::features::timers::channel().0,
+        Default::default(),
     )
     .build();
     let assistant = Assistant::new(agent);
@@ -177,6 +178,7 @@ async fn assistant_reports_usage_per_run_and_marks_missing_usage_unavailable() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -214,6 +216,7 @@ async fn streaming_run_times_out_while_waiting_for_the_provider_stream() {
         AgentBuilder::new(PendingCompletionModel),
         crate::features::panel::channel().0,
         crate::features::timers::channel().0,
+        Default::default(),
     )
     .build();
     let assistant = Assistant::new(agent);
@@ -240,6 +243,7 @@ async fn provider_prompt_failure_reports_incomplete_model_stage_and_keeps_error_
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -417,6 +421,7 @@ async fn assistant_stream_keeps_documents_out_of_history_and_preserves_tool_repo
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -567,6 +572,7 @@ async fn streaming_policy_rejection_still_records_the_completed_model_call() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -609,6 +615,7 @@ async fn midstream_provider_failure_returns_stream_error_and_partial_text_only()
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );
@@ -687,6 +694,7 @@ fn wire_assistant(server: &MockServer) -> Assistant {
             AgentBuilder::new(local_llm.model()).preamble("system prompt"),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     )
@@ -1114,6 +1122,7 @@ async fn the_facts_message_starts_every_request_and_stays_out_of_history() {
             AgentBuilder::new(model),
             crate::features::panel::channel().0,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );

@@ -71,6 +71,10 @@ const PI_STATUS_QUESTIONS: &[&str] = &[
     "how hot is the pi",
     "is the pi ok",
     "is the pi okay",
+    "how fast are you",
+    "how fast do you answer",
+    "how long do you take to answer",
+    "how long does it take you to answer",
 ];
 
 /// Words that may follow a question without changing it. Anything else does

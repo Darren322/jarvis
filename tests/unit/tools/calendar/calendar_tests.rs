@@ -562,6 +562,7 @@ async fn a_calendar_call_that_fails_reaches_the_model_as_what_to_say() {
         AgentBuilder::new(model.clone()),
         channel().0,
         crate::features::timers::channel().0,
+        Default::default(),
     );
     let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
     let agent = crate::tools::register_calendar(builder, access, channel().0).build();
@@ -588,6 +589,7 @@ async fn without_the_tool_a_calendar_call_runs_nothing() {
         AgentBuilder::new(model.clone()),
         channel().0,
         crate::features::timers::channel().0,
+        Default::default(),
     )
     .build();
 

@@ -189,6 +189,7 @@ async fn run(turns: Vec<Vec<MockStreamEvent>>) -> (bool, Vec<ToOrb>) {
             AgentBuilder::new(model),
             panels,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );

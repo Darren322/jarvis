@@ -15,7 +15,13 @@ Traces to: Q4
 - The text is in one table, so a new ability is one row.
 
 ## Acceptance criteria
-- [ ] Every phrase, and near misses that go to the model.
-- [ ] The list with and without the calendar, within the Panel's limits.
-- [ ] It is spoken when speech is on, printed always, and works without a screen.
-- [ ] `scripts/verify.sh` passes.
+- [x] Every phrase, and near misses that go to the model.
+- [x] The list with and without the calendar, within the Panel's limits.
+- [x] It is spoken when speech is on, printed always, and works without a screen.
+- [x] `scripts/verify.sh` passes.
+
+## Comments
+- 2026-12-29: built by a Sonnet agent, reviewed and moved to `dev` by Claude. Not yet tried by voice.
+  - The example for forgetting names its fact ("forget jazz"). A guest who reads out "forget that" would delete whatever the last answer was about.
+  - The camera and the Pi's health share a row, because a Panel's list has at most 8.
+  - "The full list is on the screen" is also said when no screen is attached, as with every Panel. 02 fixes that for all of them.

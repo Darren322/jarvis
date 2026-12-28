@@ -286,6 +286,7 @@ async fn run(turns: Vec<Vec<MockStreamEvent>>) -> Run {
             AgentBuilder::new(model),
             panels,
             crate::features::timers::channel().0,
+            Default::default(),
         )
         .build(),
     );

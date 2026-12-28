@@ -1,6 +1,6 @@
 use orb_protocol::PanelName;
 
-use super::timer::TimerAnswer;
+use super::{fact_match::words, timer::TimerAnswer};
 use crate::storage::{FactId, MemoryId};
 
 /// What one line of user input asks for. Parsed the same way whether it was
@@ -22,6 +22,9 @@ pub(crate) enum Command {
     /// "bring up the stats", "show the camera" and their fixed variants: show a
     /// panel. No model call.
     Show(PanelName),
+    /// "what can you do" and its fixed variants: two spoken sentences, and the
+    /// list of abilities on the screen. No model call.
+    Abilities,
     /// `/recall <question>`: run the question as a prompt with a memory search forced.
     Recall(String),
     /// `/remember <fact>` or "remember that <fact>": save the fact as stated. No model call
@@ -86,6 +89,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/listen",          "speak instead of typing; Enter sends what you said"),
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
+    ("what can you do",  "hear it in two sentences, with the full list on the screen"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
     ("/stop",            "stop speaking"),
@@ -138,6 +142,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if let Some(panel) = shown_by_phrase(trimmed) {
         return Command::Show(panel);
+    }
+    if is_abilities_question(trimmed) {
+        return Command::Abilities;
     }
 
     if is_list_facts_phrase(trimmed) {
@@ -429,6 +436,38 @@ fn shown_by_phrase(trimmed: &str) -> Option<PanelName> {
     } else {
         None
     }
+}
+
+/// The whole questions that ask what Jarvis can do.
+const ABILITIES_PHRASES: &[&str] = &[
+    "what can you do",
+    "what can you do for me",
+    "what are you able to do",
+    "what can i ask you",
+    "what can you help me with",
+    "what can you help with",
+];
+
+/// Words that may stand before and after one of [`ABILITIES_PHRASES`].
+const BEFORE_ABILITIES: &[&str] = &["hey", "hi", "jarvis", "okay", "ok", "so", "please"];
+const AFTER_ABILITIES: &[&str] = &["jarvis", "please", "again"];
+
+/// Whether the whole line asks what Jarvis can do, ignoring case, punctuation and
+/// polite words. "What can you do about the noise?" is left to the model.
+fn is_abilities_question(trimmed: &str) -> bool {
+    let words = words(trimmed);
+    let mut core = words.as_slice();
+    while let Some((first, rest)) = core.split_first()
+        && BEFORE_ABILITIES.contains(&first.as_str())
+    {
+        core = rest;
+    }
+    while let Some((last, rest)) = core.split_last()
+        && AFTER_ABILITIES.contains(&last.as_str())
+    {
+        core = rest;
+    }
+    ABILITIES_PHRASES.contains(&core.join(" ").as_str())
 }
 
 /// "forget that", optionally followed by punctuation and/or "please".

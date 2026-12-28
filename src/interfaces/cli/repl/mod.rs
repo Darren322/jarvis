@@ -6,7 +6,8 @@ use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, CacheWarmup, ToolUse},
     control::{
-        self, AnswerOutcome, Command, MemoryControl, Notice, TapAction, TimerReaction, tap_action,
+        self, AnswerOutcome, Command, MemoryControl, Notice, SwitchedOn, TapAction, TimerReaction,
+        tap_action,
     },
     conversation::ConversationSession,
     listening::Listener,
@@ -369,6 +370,24 @@ where
                     Command::Show(panel) => {
                         print_notices(&[control::show_panel(panels, panel).await]);
                     }
+                    Command::Abilities => {
+                        let switched_on = SwitchedOn {
+                            calendar: assistant.has_calendar(),
+                            push_to_talk: listener.is_some(),
+                        };
+                        let abilities = control::show_abilities(panels, switched_on).await;
+                        for notice in abilities.said.iter().chain(&abilities.listed) {
+                            presenter.notice(notice.text())?;
+                        }
+                        if let Some(speech) = available(speech, speech_available) {
+                            let said = abilities.said.each_ref().map(Notice::text);
+                            speak_lines(speech, &said).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
                     // Answered before this match; one with no timer became a prompt.
                     Command::TimerAnswer { .. } => {}
                     Command::Help => println!("{}", control::help_text()),
@@ -608,6 +627,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Reset
         | Command::Close
         | Command::Show(_)
+        | Command::Abilities
         | Command::Help
         | Command::Report
         | Command::Memory(_)

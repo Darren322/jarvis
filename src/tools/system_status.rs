@@ -1,12 +1,15 @@
 //! What `system_status` tells the model: the figures the Dashboard shows, in the
-//! Dashboard's units (`ui/src/panels/format.ts`), so the screen and the answer agree.
+//! Dashboard's units (`ui/src/panels/format.ts`), so the screen and the answer agree,
+//! and how fast Jarvis has been answering, from the saved turn reports.
 
 use std::time::Duration;
 
+use jiff::Zoned;
 use serde::{Serialize, Serializer};
 use sysinfo::System;
 
 use crate::features::stats::machine::{Machine, MachineReading};
+use crate::storage::{AnswerPeriod, FirstSounds, TurnReportsRepository};
 
 /// Wait between the two readings that make a CPU figure: `sysinfo` measures CPU
 /// as the difference between two refreshes at least this far apart.
@@ -37,6 +40,31 @@ impl<T: Serialize> Serialize for Figure<T> {
     }
 }
 
+/// How long Jarvis has taken from the prompt to its first sound, in seconds.
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct FirstSound {
+    pub(crate) average: f64,
+    /// The newest answer that was timed, which may not be the newest answer.
+    pub(crate) last_timed: f64,
+    /// How many answers `average` covers.
+    pub(crate) answers: u32,
+    pub(crate) period: &'static str,
+}
+
+impl From<FirstSounds> for FirstSound {
+    fn from(sounds: FirstSounds) -> Self {
+        Self {
+            average: tenths_of_a_second(sounds.average.mean),
+            last_timed: tenths_of_a_second(sounds.last),
+            answers: sounds.average.counted,
+            period: match sounds.period {
+                AnswerPeriod::Today => "today",
+                AnswerPeriod::Latest => "latest answers, none timed today",
+            },
+        }
+    }
+}
+
 /// The Pi's state as the model reads it. The unit is in each field's name.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct SystemStatus {
@@ -48,6 +76,7 @@ pub struct SystemStatus {
     pub memory_total_gb: Figure<f64>,
     pub storage_used_gb: Figure<u64>,
     pub storage_total_gb: Figure<u64>,
+    pub(crate) seconds_to_first_sound: Figure<FirstSound>,
 }
 
 impl SystemStatus {
@@ -61,6 +90,7 @@ impl SystemStatus {
             memory_total_gb: Figure::Unavailable,
             storage_used_gb: Figure::Unavailable,
             storage_total_gb: Figure::Unavailable,
+            seconds_to_first_sound: Figure::Unavailable,
         };
         let Some(reading) = reading else {
             return status;
@@ -102,9 +132,38 @@ fn storage_gb(bytes: u64) -> u64 {
     bytes.saturating_add(STORAGE_BYTES_PER_GB / 2) / STORAGE_BYTES_PER_GB
 }
 
+/// Seconds to one decimal place. A measured time never reads as 0, which would
+/// look like nothing was measured.
+fn tenths_of_a_second(duration: Duration) -> f64 {
+    // Precision loss above 2^53 ms is far beyond any answer.
+    (duration.as_millis() as f64 / 100.0).round().max(1.0) / 10.0
+}
+
+/// How fast Jarvis answered today, where the day starts at midnight in `now`'s
+/// zone. With no archive, no timed answer or a failed read it is unavailable.
+pub(crate) async fn collect_first_sound(
+    reports: Option<&TurnReportsRepository>,
+    now: &Zoned,
+) -> Figure<FirstSound> {
+    let Some(reports) = reports else {
+        return Figure::Unavailable;
+    };
+    let Ok(midnight) = now.start_of_day() else {
+        return Figure::Unavailable;
+    };
+    match reports
+        .first_sounds(midnight.timestamp().as_millisecond())
+        .await
+    {
+        Ok(Some(sounds)) => Figure::Known(sounds.into()),
+        Ok(None) | Err(_) => Figure::Unavailable,
+    }
+}
+
 /// Reads the machine twice, [`CPU_WARM_UP`] apart, so the CPU figure covers that
 /// interval, and reports the second reading. A failed reading leaves every
-/// machine figure unavailable; the hostname and uptime do not come from it.
+/// machine figure unavailable; the hostname and uptime do not come from it, nor
+/// does the first sound, which [`collect_first_sound`] reads.
 pub(crate) async fn collect_system_status(machine: &mut impl Machine) -> SystemStatus {
     SystemStatus::from_reading(read_warm(machine).await)
 }
