@@ -1,6 +1,6 @@
 # 03: Tomorrow's date
 
-Status: in-review
+Status: in-review (deployed; waiting for Darren's voice check)
 Stories: US1
 Blocked by: 02
 Assignee: Claude (2026-12-28)
@@ -31,3 +31,4 @@ Traces to: D1, D3, D4, D5
 - 2026-12-28 (Claude): Darren allowed a model change ("which include model change etc"). None was needed: Gemma was right every time once it had the date.
 - 2026-12-28 (Claude), the model check with the final code (a scratch build of `32795c3` plus tickets 02 and 03): all 22 questions passed, 14 with Darren's facts and 8 on an empty database, one per conversation. The six tomorrow questions got Tuesday or 29 December. The time, today, the date, "What's the date and time?" (its first run on the Pi), the Pi's status, disk space and timers called the right tool and answered correctly. "Tell me a joke" and "See you tomorrow" called nothing. This also covers ticket 02's final rule. The scratch files on the Pi are deleted; the scripts are `notes/tool_answer_probe_2026-12-28.py` and `notes/tool_model_check_fast_2026-12-28.py`.
 - **Not covered:** "Is tomorrow a Tuesday?" is not forced; "the day after tomorrow" and "yesterday" are not in the tool's result.
+- 2026-12-28 (Claude): committed as `97a6afe` and deployed to the 8 GB Pi at Darren's OK ("yes commit and redeploy"): `97a6afe` sent as a git bundle, release build 53.2 s, `jarvis.service` restarted at 15:14:37, active with no restarts. The full check on the deployed binary passed: 22 of 22. Waiting for Darren's voice check.

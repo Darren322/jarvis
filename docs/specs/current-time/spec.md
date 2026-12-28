@@ -1,7 +1,7 @@
 # Jarvis knows the time
 
 Status: active
-Resume here: 02 (clock and Pi status questions must call a tool) and 03 (tomorrow's date) are in review on `dev`, uncommitted: Darren reviews and commits them, then deploy them to the Pi. 01 is done and on the Pi.
+Resume here: 02 (clock and Pi status questions must call a tool) and 03 (tomorrow's date) are committed and on the Pi (`97a6afe`), waiting for Darren's voice check: the time, tomorrow's day, and "How is the Pi doing?" (speech-to-text may write "pie"). 01 is done.
 
 Written 2026-11-21 from Darren's decisions. Tickets are in `issues/`; their `Status:` lines are the progress record.
 

@@ -1,6 +1,6 @@
 # 02: A clock or Pi status question must call a tool
 
-Status: in-review
+Status: in-review (deployed; waiting for Darren's voice check)
 Stories: US1
 Blocked by: 01
 Assignee: Claude (2026-12-28)
@@ -37,3 +37,4 @@ Traces to: D1, D4
   - **Not fixed:** "What day is it tomorrow?" has no reliable answer (the tool returns only today). "It's time to go to bed" still says "I have set a timer" with no call, as "Time to sleep" already did, facts or not. "What's the CPU temperature?" opens the stats panel instead of saying the figure, forced or not.
   - **To check at deploy:** "What's the date and time?" (forced, never run on the Pi), and "How is the Pi doing?" by voice, since speech-to-text may write "pie".
   - `scripts/verify.sh` passed. Not deployed; waiting for Darren.
+- 2026-12-28 (Claude): committed as `0a1270d` and deployed to the 8 GB Pi at Darren's OK ("yes commit and redeploy"): `97a6afe` sent as a git bundle, release build 53.2 s, `jarvis.service` restarted at 15:14:37, active with no restarts. The full check on the deployed binary passed: 22 of 22, with "What's the date and time?" now covered. Waiting for Darren's voice check.
