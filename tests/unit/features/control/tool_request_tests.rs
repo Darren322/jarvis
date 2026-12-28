@@ -230,6 +230,10 @@ fn a_question_about_the_calendar_is_one() {
         "What time is my flight?",
         "Do I have a haircut this week?",
         "What's on this weekend?",
+        "What's on next week?",
+        "Do I have a meeting at 3 pm?",
+        // An ordinal that is no date.
+        "When is my first meeting tomorrow?",
         // As speech-to-text and a person may put them.
         "Hey Jarvis, what's on today?",
         "whats on tomorrow",
@@ -250,6 +254,88 @@ fn a_question_about_the_calendar_is_one() {
         "Good morning. What's on today?",
     ] {
         assert!(asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+#[test]
+fn a_question_that_names_no_event_noun_or_day_may_still_be_one() {
+    for prompt in [
+        // A visit, said without "appointment".
+        "When do I see the doctor?",
+        "When do I see my optician?",
+        "When is the dentist?",
+        "When's the dentist?",
+        "Jarvis, when is my next dentist?",
+        "When is the doctor, please?",
+        "When do I see the doctor again?",
+        "When do I see the vet on Friday morning?",
+        "Where's my car service on Friday?",
+        "Where is my next haircut?",
+        "Where is my barber tomorrow?",
+        // Complete with no day.
+        "Am I free?",
+        "Am I free later?",
+        "Am I busy now, Jarvis?",
+        "What have I got on?",
+        "What have I got on later?",
+        "What do I have on?",
+    ] {
+        assert!(asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+/// The tool answers these with one sentence on what it can look at, in place of
+/// Gemma saying that it has no calendar.
+#[test]
+fn a_question_about_yesterday_a_month_or_a_year_is_one() {
+    for prompt in [
+        "What was on my calendar yesterday?",
+        "What time was my meeting yesterday?",
+        "What's on my calendar next month?",
+        "Do I have anything next month?",
+        "Am I free this month?",
+        "What does my month look like?",
+        "Do I have any meetings next year?",
+        // "May" that is no month.
+        "What's on my calendar, if I may ask?",
+    ] {
+        assert!(asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+/// A forced call here could answer about another day, or give a next event for
+/// a past one. "Did" asks what was said, which memory answers.
+#[test]
+fn a_question_about_the_past_or_another_date_is_left_to_the_model() {
+    for prompt in [
+        // The past, with no "yesterday" to hand on.
+        "When was my last meeting?",
+        "What was my week like?",
+        "When were my exams?",
+        "When did I mention the party?",
+        "When did I say my meeting was yesterday?",
+        // One step from a day or week that the tool can read.
+        "What's on my schedule last week?",
+        "What's on my calendar last weekend?",
+        "What's on next weekend?",
+        "Am I free next weekend?",
+        // A month, or a date with a number.
+        "Do I have a meeting on the 5th of January?",
+        "Do I have a meeting on 5 January?",
+        "Do I have any appointments in January?",
+        "Do I have any appointments in May?",
+        "Is my exam on May 5?",
+        "What's on my calendar for March?",
+        "What's on my calendar on the 22nd?",
+        "When is my meeting on the 1st?",
+        "When is my meeting on the 3rd?",
+        // A date as speech-to-text may spell it, or without its ending.
+        "Do I have a meeting on the fifth?",
+        "Do I have a meeting on the twenty-first?",
+        "Do I have a meeting on the thirtieth?",
+        "Do I have a meeting on the 5?",
+    ] {
+        assert!(!asks_the_calendar(prompt), "{prompt}");
     }
 }
 
@@ -279,14 +365,28 @@ fn a_prompt_that_only_sounds_like_one_is_not_a_calendar_question() {
         "How is my day going to be",
         "What's on your mind?",
         "Do I have anything in the fridge?",
-        // Times the tool cannot read.
-        "When was my last meeting?",
-        "When did I mention the party?",
-        "What was on my calendar yesterday?",
-        "What was my week like?",
-        "What's on my calendar next month?",
-        "What's on my schedule last week?",
-        "Do I have any meetings next year?",
+        // Near misses of the ways of asking without an event noun.
+        "When is Christmas?",
+        "When is the next bus?",
+        "When is the best time to visit Japan?",
+        "When do I need to change the oil?",
+        "When is the kettle done?",
+        "Am I free to go?",
+        "What have I got on my list?",
+        "What have I got on my screen?",
+        "What have I got on the go?",
+        "What do I have on my list?",
+        // A doctor or a dentist is not always an appointment.
+        "Do I have a doctor?",
+        "Where is the dentist?",
+        "Where is my dentist?",
+        "Where is the nearest dentist?",
+        "Where is the doctor on Friday?",
+        "Where is my parcel today?",
+        "What time does the doctor open?",
+        "When is the dentist open?",
+        "When is the doctor in?",
+        "When is Doctor Who on?",
     ] {
         assert!(!asks_the_calendar(prompt), "{prompt}");
     }

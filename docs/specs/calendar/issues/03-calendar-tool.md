@@ -72,6 +72,13 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
   4. No reason was printed when Google refused.
   5. Chat markers and direction characters in titles were kept.
   6. Events that Darren declined counted as real. Darren agreed to leave them out (P6).
+- 2026-12-29: the six points are fixed (Sonnet agent, reviewed and moved to `dev` by Claude; point 6 by Claude). Not yet measured on the Pi.
+  - Titles match in the singular and the plural. A name that is not found comes with what the range does hold ("The user is not free during these").
+  - The first three events are still the only ones with a title. The times of up to five more follow as "Also busy: ...".
+  - A `when` outside the list, such as `last_week`, is answered with "I can only look at today, the coming days, this week and next week." and no longer fails the run. Dates, months by name and "next weekend" are not forced: Gemma could pick a listed day and speak about the wrong one.
+  - A failed read prints its reason, never a token, an address or an event.
+  - Newly forced: "Am I free?", "What have I got on?", and "When is the dentist?" with its like.
+  - "Where is my next meeting?" now gets the place, when there is one. This is wider than the first text of Q3, which named only an event asked for by name.
 - Left for later, from the same review:
   - Events marked "free" in Google Calendar count as busy.
   - All-day events could show on the wrong day if the Google calendar's time zone is not the Pi's.

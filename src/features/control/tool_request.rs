@@ -153,6 +153,46 @@ const BEFORE_A_TIME: &[&str] = &[
 /// Questions that are about the calendar when a time is named anywhere after them.
 const FREE_OR_BUSY: &[&str] = &["am i free", "am i busy"];
 
+/// Questions that are complete with no time named: "am I free later?", not "am I
+/// free to go?" and not "what have I got on my list?".
+const COMPLETE_WITHOUT_A_DAY: &[&str] = &[
+    "am i free",
+    "am i busy",
+    "what have i got on",
+    "what do i have on",
+];
+
+/// Who or what an appointment is with, said without the word "appointment".
+/// These are not [`EVENT_NOUNS`], which would also take "do I have a doctor?",
+/// so the whole question must have one of the two shapes below.
+const VISITS: &[&str] = &[
+    "dentist",
+    "doctor",
+    "doctors",
+    "optician",
+    "physio",
+    "vet",
+    "barber",
+    "hairdresser",
+    "car service",
+];
+
+/// Before a visit: "when do I see the doctor?".
+const WHEN_IS_A_VISIT: &[&str] = &[
+    "when my",
+    "when the",
+    "when is my",
+    "when is the",
+    "when do i see my",
+    "when do i see the",
+];
+
+/// Before a visit, with a day after it: "where is the dentist?" asks for an address.
+const WHERE_IS_A_VISIT: &[&str] = &["where my", "where is my"];
+
+/// Words that may end a "when" question about a visit without naming a time.
+const VISIT_FILLERS: &[&str] = &["next", "again", "please", "jarvis"];
+
 /// Questions that are about the calendar when an event is named after them.
 const BEFORE_AN_EVENT: &[&str] = &[
     "when",
@@ -169,9 +209,49 @@ const BEFORE_AN_EVENT: &[&str] = &[
     "what my next",
 ];
 
-/// Words of a time `calendar` cannot read: the past, a month or a year. A forced
-/// call is not held to the schema, and a `when` outside it fails the whole run.
-const UNREADABLE_TIMES: &[&str] = &["was", "were", "did", "yesterday", "month", "year"];
+/// The months that are only ever months. See [`BEFORE_MAY`] for the other one.
+const MONTHS: &[&str] = &[
+    "january",
+    "february",
+    "march",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+/// The days of a month as speech-to-text may spell them, after "on the". The
+/// words before "first" in "twenty first" are [`NUMBER_WORDS`].
+const DAY_ORDINALS: &[&str] = &[
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+    "twentieth",
+    "thirtieth",
+];
+
+/// "May" is the month after one of these or beside a number: not in "may I".
+const BEFORE_MAY: &[&str] = &["in", "of", "on", "this", "next", "for", "until"];
 
 /// Words for one event. A meal is not one by itself (see [`MEALS`]).
 const EVENT_NOUNS: &[&str] = &[
@@ -199,7 +279,7 @@ const EVENT_NOUNS: &[&str] = &[
 /// A meal is an event after "next" or "birthday": "mum's birthday dinner".
 const MEALS: &[&str] = &["breakfast", "brunch", "lunch", "dinner"];
 
-/// Words that name a day or a part of one.
+/// Words that say when: a day, a part of one, or a longer stretch.
 const TIMES: &[&str] = &[
     "today",
     "tonight",
@@ -216,6 +296,8 @@ const TIMES: &[&str] = &[
     "evening",
     "week",
     "weekend",
+    "month",
+    "year",
 ];
 
 /// Words that may stand beside [`TIMES`] in a phrase that says only when.
@@ -284,20 +366,85 @@ fn is_a_calendar_question(sentence: &str) -> bool {
             .iter()
             .filter_map(|opening| after(question, opening))
             .any(names_a_day)
+        || COMPLETE_WITHOUT_A_DAY
+            .iter()
+            .filter_map(|opening| after(question, opening))
+            .any(adds_only_when)
         || BEFORE_AN_EVENT
             .iter()
             .filter_map(|opening| after(question, opening))
             .any(names_an_event)
+        || asks_about_a_visit(question)
         || asks_how_it_looks(question)
 }
 
+/// Whether a forced call would do worse than leaving the model to answer. A time
+/// `calendar` cannot read, such as "next month", is not one: it says so itself.
 fn asks_beyond_the_calendar(words: &[String]) -> bool {
+    asks_about_the_past(words) || names_another_date(words)
+}
+
+/// "Did" asks what was said or done. "Was" and "were" are about the past, and
+/// with no "yesterday" to hand on, "when was my last meeting?" would be answered
+/// with the next one.
+fn asks_about_the_past(words: &[String]) -> bool {
+    let has = |wanted: &str| words.iter().any(|word| word == wanted);
+    has("did") || (has("was") || has("were")) && !has("yesterday")
+}
+
+/// A month, a date with a number, or a week or weekend one step from one that
+/// can be read: the model may pick a listed day and speak about the wrong one.
+fn names_another_date(words: &[String]) -> bool {
     words
         .iter()
-        .any(|word| UNREADABLE_TIMES.contains(&word.as_str()))
-        || words
-            .windows(2)
-            .any(|pair| pair[0] == "last" && pair[1] == "week")
+        .any(|word| MONTHS.contains(&word.as_str()) || is_ordinal(word))
+        || words.windows(2).any(|pair| {
+            let (first, second) = (pair[0].as_str(), pair[1].as_str());
+            matches!(
+                (first, second),
+                ("last", "week" | "weekend") | ("next", "weekend")
+            ) || second == "may" && (BEFORE_MAY.contains(&first) || is_number(first))
+                || first == "may" && is_number(second)
+        })
+        // Only after "on the": "my first meeting" is no date.
+        || words.windows(3).any(|three| {
+            three[0] == "on"
+                && three[1] == "the"
+                && (is_number(&three[2]) || DAY_ORDINALS.contains(&three[2].as_str()))
+        })
+}
+
+/// "5th", "22nd".
+fn is_ordinal(word: &str) -> bool {
+    word.starts_with(|first: char| first.is_ascii_digit())
+        && ["st", "nd", "rd", "th"]
+            .iter()
+            .any(|ending| word.ends_with(ending))
+}
+
+/// "When is the dentist?", "where is my car service on Friday?".
+fn asks_about_a_visit(words: &[String]) -> bool {
+    WHEN_IS_A_VISIT
+        .iter()
+        .filter_map(|opening| after(words, opening))
+        .filter_map(after_a_visit)
+        .any(|rest| {
+            says_only_when(rest)
+                || rest
+                    .iter()
+                    .all(|word| VISIT_FILLERS.contains(&word.as_str()))
+        })
+        || WHERE_IS_A_VISIT
+            .iter()
+            .filter_map(|opening| after(words, opening))
+            .filter_map(after_a_visit)
+            .any(says_only_when)
+}
+
+/// The words after "dentist" or "next car service", when `words` start so.
+fn after_a_visit(words: &[String]) -> Option<&[String]> {
+    let words = after(words, "next").unwrap_or(words);
+    VISITS.iter().find_map(|visit| after(words, visit))
 }
 
 /// The words after `opening`, when `words` start with it.
@@ -328,10 +475,14 @@ fn names_a_day(words: &[String]) -> bool {
 }
 
 fn says_only_when(words: &[String]) -> bool {
-    names_a_day(words)
-        && words
-            .iter()
-            .all(|word| TIMES.contains(&word.as_str()) || TIME_JOINERS.contains(&word.as_str()))
+    names_a_day(words) && adds_only_when(words)
+}
+
+/// Whether `words` are none at all, or only say when.
+fn adds_only_when(words: &[String]) -> bool {
+    words
+        .iter()
+        .all(|word| TIMES.contains(&word.as_str()) || TIME_JOINERS.contains(&word.as_str()))
 }
 
 fn names_an_event(words: &[String]) -> bool {

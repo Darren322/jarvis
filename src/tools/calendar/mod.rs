@@ -12,7 +12,8 @@ use orb_protocol::CalendarPanel;
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
-use crate::clients::google_calendar::{CalendarError, GoogleCalendar};
+use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalendar};
+use crate::error_chain::error_chain;
 use crate::features::panel::{PanelHandle, Showing};
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
@@ -22,12 +23,17 @@ use dates::{Asked, DayPart, When};
 const CALL_DEADLINE: Duration = Duration::from_secs(12);
 /// Added to the answer once the events are on a connected screen.
 const SCREEN_NOTE: &str = "The list is on the screen.";
+/// The answer about a time that is not on the list, such as last week or a month.
+const UNLISTED_WHEN: &str = "Tell the user: \"I can only look at today, the coming days, \
+                             this week and next week.\"";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarArgs {
-    pub when: When,
-    #[serde(default)]
+    /// `None` when the model wrote a time that is not on the list.
+    #[serde(deserialize_with = "dates::listed_when")]
+    pub when: Option<When>,
+    #[serde(default, deserialize_with = "dates::listed_part")]
     pub part: Option<DayPart>,
     /// The main word of one named event.
     #[serde(default)]
@@ -70,9 +76,9 @@ struct Answer {
 }
 
 impl Answer {
-    fn new(asked: &Asked, found: &Found<'_>, now: &Zoned) -> Self {
+    fn new(asked: &Asked, found: &Found<'_>, held: Option<&CalendarEvents>, now: &Zoned) -> Self {
         Self {
-            text: answer::answer(asked, found, now.time_zone()),
+            text: answer::answer(asked, found, held, now.time_zone()),
             screen: screen::panel(asked, found, now),
         }
     }
@@ -94,6 +100,20 @@ pub(crate) enum CalendarToolError {
     Unusable(CalendarFailure),
     #[error("{}", CalendarFailure::Unreachable.to_say())]
     TimedOut,
+}
+
+/// The line printed for a failed read, with the reason the model is not told.
+/// `None` for a login that could not be used, which startup warned about.
+fn warning(error: &CalendarToolError) -> Option<String> {
+    let cause = match error {
+        // Holds no token, address or event: see each variant.
+        CalendarToolError::Client(source) => error_chain(source),
+        CalendarToolError::TimedOut => {
+            format!("no answer within {} s", CALL_DEADLINE.as_secs())
+        }
+        CalendarToolError::Unusable(_) => return None,
+    };
+    Some(format!("Warning: the calendar could not be read: {cause}"))
 }
 
 /// Reads the calendar. It changes nothing, so it needs no approval.
@@ -119,12 +139,19 @@ impl CalendarTool {
                 return Err(CalendarToolError::Unusable(*failure));
             }
         };
-        within_call_deadline(async {
-            let asked = dates::asked(args.when, args.part, now);
+        let Some(when) = args.when else {
+            return Ok(UNLISTED_WHEN.to_owned());
+        };
+        let answer = within_call_deadline(async {
+            let asked = dates::asked(when, args.part, now);
             let answer = read_answer(client, &args, &asked, now).await?;
             Ok(self.with_screen(answer).await)
         })
-        .await
+        .await;
+        if let Some(warning) = answer.as_ref().err().and_then(warning) {
+            eprintln!("{warning}");
+        }
+        answer
     }
 
     /// Shows the events, and says so only when they are on a screen. A panel
@@ -153,7 +180,7 @@ async fn read_answer(
     let about = about.as_ref();
     let range = asked.range;
 
-    if args.when == When::NextEvent {
+    if args.when == Some(When::NextEvent) {
         let read = client.events_to_search(range.from, range.to).await?;
         let found = Found {
             scope: Scope::NextEvent,
@@ -163,7 +190,7 @@ async fn read_answer(
                 .collect(),
             has_more: read.has_more,
         };
-        return Ok(Answer::new(asked, &found, now));
+        return Ok(Answer::new(asked, &found, None, now));
     }
 
     let Some(named) = about else {
@@ -174,7 +201,7 @@ async fn read_answer(
             events: read.events.iter().collect(),
             has_more: read.has_more,
         };
-        return Ok(Answer::new(asked, &found, now));
+        return Ok(Answer::new(asked, &found, None, now));
     };
 
     let read = client.events_to_search(range.from, range.to).await?;
@@ -186,18 +213,19 @@ async fn read_answer(
             events,
             has_more: read.has_more,
         };
-        return Ok(Answer::new(asked, &found, now));
+        return Ok(Answer::new(asked, &found, None, now));
     }
 
     let ahead = dates::ahead(now);
-    let read = client.events_to_search(ahead.from, ahead.to).await?;
+    let later = client.events_to_search(ahead.from, ahead.to).await?;
     let found = Found {
         scope: Scope::SearchedAhead,
         about,
-        events: answer::named(&read.events, named),
-        has_more: read.has_more,
+        events: answer::named(&later.events, named),
+        // The name may also be in what was not read of the range.
+        has_more: later.has_more || read.has_more,
     };
-    Ok(Answer::new(asked, &found, now))
+    Ok(Answer::new(asked, &found, Some(&read), now))
 }
 
 async fn within_call_deadline<T>(

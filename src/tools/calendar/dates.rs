@@ -6,7 +6,13 @@ use jiff::{
     civil::{Date, Weekday},
     tz::TimeZone,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{
+        DeserializeOwned,
+        value::{self, StrDeserializer},
+    },
+};
 
 /// How far `next_event` and a search by name look.
 pub(super) const DAYS_AHEAD: i64 = 60;
@@ -47,6 +53,27 @@ pub enum DayPart {
     Afternoon,
     /// From 18:00.
     Evening,
+}
+
+// A forced call is not held to the schema, so the model may write `yesterday` or
+// `night`. That is `None` here and not an error, which would fail the whole run.
+
+/// A `when` that is not on the list is `None`.
+pub(super) fn listed_when<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<When>, D::Error> {
+    String::deserialize(deserializer).map(|name| listed(&name))
+}
+
+/// A `part` that is not on the list counts as not given.
+pub(super) fn listed_part<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<DayPart>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(|name| name.as_deref().and_then(listed))
+}
+
+fn listed<T: DeserializeOwned>(name: &str) -> Option<T> {
+    T::deserialize(StrDeserializer::<value::Error>::new(name)).ok()
 }
 
 /// From `from` up to `to`, which is always later.
