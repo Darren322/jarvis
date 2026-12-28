@@ -6,7 +6,7 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 - As of 2026-12-28 no spec is active. Every ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
 - Next: Google Calendar, as its own spec, starting with a grilling (it needs an OAuth login and a cloud opt-in). The later roadmap steps (7 to 12) each start with a grilling too.
-- Found in the 2026-12-28 review, recommended before any Calendar code: speech recovery after the USB speaker drops (stuck cpal threads, speech off until a restart; the rodio 0.23.0 / cpal 0.18.2 upgrade needs Darren's approval), and the cache warm-up's 60 s deadline, which the 30 s HTTP timeout in `src/clients/local_llm.rs` cuts short.
+- The 2026-12-28 review's fixes are on `dev` but not on the Pi: speech survives a tap while the speaker opens and ignores underruns (`7df861f`), and the cache warm-up gets its full 60 s (`9b28e43`). Still open, and recommended before any Calendar code: the stuck cpal threads after a USB speaker drop (rodio 0.23.0 / cpal 0.18.2, needs Darren's approval) and whether three failed answers should still turn speech off until a restart (real-time speech S4).
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
 - At the end of every session, update the ticket `Status:` lines, the spec's `Resume here:` line and this section (and the roadmap if a step finished) so the next session starts from current facts.
