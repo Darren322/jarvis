@@ -4,8 +4,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-28 no spec is active. Every ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
-- Two wrong answers are open, with no ticket yet: "Time to sleep" gets "I have set a timer" with no call and no timer, and "What's the CPU temperature?" opens the stats panel instead of saying the figure. The newest handoff has the leads.
+- As of 2026-12-28 only timers is active, for ticket 10. Every other ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
+- Timers 10 is on the 8 GB Pi, waiting for Darren's voice check: "Time to sleep" no longer claims a timer (`ToolUse::Remark` adds a note to the prompt), and "in 25 minutes" or "at 11 pm" with "time to ..." must propose one.
+- One wrong answer is open: "What's the CPU temperature?" opens the stats panel instead of saying the figure: no ticket yet; the newest handoff has the leads.
 - Next: Google Calendar, as its own spec, starting with a grilling (it needs an OAuth login and a cloud opt-in). The later roadmap steps (7 to 12) each start with a grilling too.
 - The 2026-12-28 review's fixes are on `dev` and on the 8 GB Pi: rodio 0.23.0 / cpal 0.18.2, speech that survives a missing speaker (real-time speech S4 changed), and a cache warm-up that gets its full 60 s. Waiting for Darren's check by ear, with the speaker unplugged and plugged back in.
 - The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. Memory quality (roadmap step 4) goes before Calendar and should look at it.

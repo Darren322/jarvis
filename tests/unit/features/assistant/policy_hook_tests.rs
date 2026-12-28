@@ -14,8 +14,10 @@ use std::sync::{
 };
 
 use crate::features::assistant::{
-    Assistant, AssistantRun, AssistantRunError, ToolUse, run_report::ToolStageOutcome,
+    Assistant, AssistantRun, AssistantRunError, REMARK_NOTE, ToolUse, run_report::ToolStageOutcome,
 };
+
+const PROMPT: &str = "Check the system status.";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,15 +103,7 @@ async fn run_with(turns: Vec<Vec<MockStreamEvent>>, should_fail: bool, tools: To
     let (deltas, mut receiver) = tokio::sync::mpsc::channel(16);
     let drain = async { while receiver.recv().await.is_some() {} };
     let (result, ()) = tokio::join!(
-        assistant.respond_stream(
-            "Check the system status.",
-            tools,
-            None,
-            &[],
-            &[],
-            &[],
-            deltas
-        ),
+        assistant.respond_stream(PROMPT, tools, None, &[], &[], &[], deltas),
         drain
     );
     Outcome {
@@ -436,4 +430,22 @@ async fn a_tool_call_in_a_run_with_tools_forbidden_runs_nothing() {
     assert!(outcome.result.is_err(), "the tool call is rejected");
     assert_eq!(outcome.executions, 0, "no tool ran");
     assert_eq!(outcome.requests.len(), 1, "no second request");
+}
+
+#[tokio::test]
+async fn a_remark_is_sent_with_the_note_after_it_and_tools_still_offered() {
+    let outcome = run_with(vec![text("Good night, sir.")], false, ToolUse::Remark).await;
+
+    let run = outcome.result.expect("a text answer is accepted");
+    let [only] = outcome.requests.as_slice() else {
+        panic!("expected exactly one model request");
+    };
+    // Listed as on every request, so the prompt stays cached.
+    assert_eq!(only.tools.len(), crate::tools::ALLOWED_TOOLS.len());
+    assert_eq!(only.tool_choice, Some(ToolChoice::Auto));
+    let noted = Message::user(format!("{PROMPT}{REMARK_NOTE}"));
+    assert_eq!(only.chat_history.iter().last(), Some(&noted));
+    // The conversation replays what was sent, so the next request hits the cache.
+    let messages = run.response.messages().expect("the run keeps its messages");
+    assert_eq!(messages.first(), Some(&noted));
 }

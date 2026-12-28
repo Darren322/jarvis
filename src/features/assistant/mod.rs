@@ -33,6 +33,13 @@ use run_report::RunOutcome;
 /// Jarvis's system prompt. Kept as text so it can be edited without touching code.
 pub(crate) const SYSTEM_PREAMBLE: &str = include_str!("preamble.txt");
 
+/// Follows a remark (`ToolUse::Remark`). Without it Gemma answered "Time to sleep"
+/// with "I have set a timer" and set none; rewording `set_timer`, a tone example in
+/// the preamble and forbidding tools did not stop that (measured on the Pi on
+/// 2026-12-28, timers 10). At the end of the request it costs no cached prompt.
+const REMARK_NOTE: &str = "\n\n(Just chatting, no timer needed: reply with one short, playful sentence, and do not say \
+     what time it is.)";
+
 const RUN_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_TEXT_DELTA_BYTES: usize = 1024;
 const MAX_RESPONSE_TOKENS: u64 = 1024;
@@ -86,6 +93,9 @@ pub(crate) struct AssistantTextDelta {
 pub(crate) enum ToolUse {
     /// A prompt from Darren: the model may call one tool on its first turn.
     Offered,
+    /// A remark from Darren that asks for nothing, such as "Time to sleep"
+    /// (`control::is_time_remark`): as `Offered`, but sent with [`REMARK_NOTE`].
+    Remark,
     /// A prompt from Darren that only a tool can answer (`control::must_call_tool`):
     /// the first turn must call one. Gemma often said "I have set a timer" without
     /// calling `set_timer` (seen on the Pi on 2026-11-26), and with any fact saved it
@@ -95,6 +105,18 @@ pub(crate) enum ToolUse {
     /// A run Jarvis starts on its own, such as a timer's reminder (timers D20):
     /// the answer is text only, so nothing in it can make Jarvis act.
     Forbidden,
+}
+
+impl ToolUse {
+    /// The prompt as the model is sent it. The conversation keeps this text, so the
+    /// next request repeats it and the server's prompt cache holds; the archive and
+    /// recall use Darren's own words.
+    fn prompt_for_model(self, prompt: &str) -> String {
+        match self {
+            Self::Remark => format!("{prompt}{REMARK_NOTE}"),
+            Self::Offered | Self::Required | Self::Forbidden => prompt.to_owned(),
+        }
+    }
 }
 
 // LEARNING: `Assistant` keeps a reusable Rig `Agent`; each `respond` call
@@ -230,7 +252,7 @@ impl Assistant {
         // absent from the batch the session replays, without inspecting text.
         let request_history = request_history(facts, earlier_history, documents, latest_exchange);
         self.agent
-            .runner(prompt)
+            .runner(tools.prompt_for_model(prompt))
             .history(request_history)
             .add_hook(observer.clone())
             .add_hook(JarvisPolicyHook { tools })

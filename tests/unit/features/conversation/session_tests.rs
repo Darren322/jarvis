@@ -835,3 +835,49 @@ async fn a_trim_warm_up_carries_the_facts_the_next_request_starts_with() {
     drop(session);
     remove_archive(&path);
 }
+
+/// The note is for the model: the archive, which memories and facts are read from,
+/// keeps only what Darren said.
+#[tokio::test]
+async fn a_remark_is_archived_without_the_note_the_model_was_sent() {
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+    let model = MockCompletionModel::from_stream_turns([answer("Sleep well.")]);
+    let assistant = Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+        )
+        .build(),
+    );
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let drain = async { while receiver.recv().await.is_some() {} };
+
+    let (turn, ()) = tokio::join!(
+        session.respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Remark,
+            "Time to sleep",
+            deltas
+        ),
+        drain
+    );
+
+    assert!(turn.run.is_ok());
+    assert!(turn.archive_error.is_none());
+    // The conversation keeps the text the model saw, so the server's cache holds.
+    let sent = session.history.stored_messages();
+    assert_ne!(sent.first(), Some(&user_message("Time to sleep")));
+    drop(session);
+    let connection = Connection::open(&path).expect("archive database opens");
+    let prompt: String = connection
+        .query_row("SELECT user_text FROM turns", [], |row| row.get(0))
+        .expect("the turn is readable");
+    assert_eq!(prompt, "Time to sleep");
+    drop(connection);
+    remove_archive(&path);
+}

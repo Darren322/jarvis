@@ -429,6 +429,8 @@ where
                                 timers: timers.as_ref().map(|link| &link.handle),
                                 tools: if control::must_call_tool(&prompt) {
                                     ToolUse::Required
+                                } else if control::is_time_remark(&prompt) {
+                                    ToolUse::Remark
                                 } else {
                                     ToolUse::Offered
                                 },

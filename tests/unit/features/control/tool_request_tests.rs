@@ -1,4 +1,4 @@
-use super::{mentions_timer, must_call_tool};
+use super::{is_time_remark, mentions_timer, must_call_tool};
 
 /// Prompts whose answer Gemma made up while facts were saved, and their variants.
 #[test]
@@ -49,6 +49,25 @@ fn a_question_only_a_tool_can_answer_must_call_one() {
         // Timers.
         "Set a timer for 11 pm, time to sleep",
         "What time is my timer ending?",
+        // A reminder after a length of time, without the word "timer".
+        "In 25 minutes, time to do work",
+        "in 25 minutes time to do work",
+        "Jarvis, in 25 minutes, time to do work.",
+        "Time to do work in 25 minutes",
+        "In twenty-five minutes, it's time to do work",
+        "In an hour, time for dinner",
+        "In half an hour, time for bed",
+        "In an hour and a half, time to go",
+        "In 2 hours, time to sleep",
+        "Remind me in 1 minute, time to stretch",
+        // The same at a clock time.
+        "At 11 pm, time to sleep",
+        "At 11 p.m., time to sleep.",
+        "At 7:30 A.M. it's time to wake up",
+        "At eleven o'clock, time to sleep",
+        "At one, time for lunch",
+        "Time to sleep at noon",
+        "Jarvis, at midnight, time for bed",
     ];
     for prompt in prompts {
         assert!(must_call_tool(prompt), "{prompt:?}");
@@ -81,6 +100,15 @@ fn any_other_prompt_leaves_the_choice_to_the_model() {
         "What is pi?",
         "How does the Pi work?",
         "What do you remember about the Pi?",
+        "How do I cook rice in 20 minutes?",
+        "Do I have time to cook in 20 minutes",
+        "In 25 minutes, time to do work?",
+        "In a few minutes, time to do work",
+        "The train leaves in 25 minutes",
+        "The train leaves at 8 pm",
+        "At 11 pm, time to sleep?",
+        "Time to look at the stars",
+        "Time to sleep, it's 11 pm",
         "today",
         "now, please",
         "?!",
@@ -114,4 +142,69 @@ fn a_prompt_mentions_a_timer_when_timer_or_timers_is_a_whole_word() {
     for text in does_not {
         assert!(!mentions_timer(text), "{text:?}");
     }
+}
+
+/// Gemma answered these with "I have set a timer" and set none (timers 10).
+#[test]
+fn a_remark_that_it_is_time_for_something_is_only_a_remark() {
+    let prompts = [
+        "Time to sleep",
+        "Time to sleep.",
+        "It's time to go to bed",
+        "It\u{2019}s time to go to bed",
+        "It is time to go to bed",
+        "Time to do work",
+        "Time for dinner",
+        "Okay, time for dinner!",
+        "Right, time for a break",
+        "Right time for a break",
+        "Jarvis, time to wake up",
+        "Chubbies, time to sleep",
+        "Hey Jarvis it's about time to go",
+        "I think it's time to sleep",
+        "I'm tired, time to sleep",
+        "Time to sleep, good night",
+    ];
+    for prompt in prompts {
+        assert!(is_time_remark(prompt), "{prompt:?}");
+        assert!(!must_call_tool(prompt), "{prompt:?}");
+    }
+}
+
+/// The note sent with a remark tells the model only to chat, so a prompt that asks
+/// for something, or names a time, must not get it.
+#[test]
+fn a_question_a_request_or_a_named_time_is_not_a_time_remark() {
+    let prompts = [
+        "Is it time to go",
+        "Is it time to go?",
+        "Time for dinner?",
+        "What's the best time to visit Japan?",
+        "the best time to plant tomatoes",
+        "I have no time to cook",
+        "What time is it?",
+        "Set a timer for 11 pm, time to sleep",
+        "In 25 minutes, time to do work",
+        "At 11 pm, time to sleep",
+        "Time to sleep, it's 11 pm",
+        "Time to sleep for eight hours",
+        "Time to leave in a few minutes",
+        "Time to sleep, turn off the camera",
+        "Time to sleep. What's the weather tomorrow?",
+        "Show me the stats, time to work",
+        "Good night",
+        "Time",
+        "Time to",
+        "Bedtime for me",
+        "",
+    ];
+    for prompt in prompts {
+        assert!(!is_time_remark(prompt), "{prompt:?}");
+    }
+}
+
+#[test]
+fn a_time_remark_may_come_with_two_other_words_but_not_three() {
+    assert!(is_time_remark("good night, time to sleep"));
+    assert!(!is_time_remark("good night Jarvis, time to sleep"));
 }

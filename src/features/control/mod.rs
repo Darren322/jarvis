@@ -22,7 +22,7 @@ pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
     AnswerOutcome, TimerReaction, TimerTap, answer_tap, answer_timer, proposal_line, react_to,
 };
-pub(crate) use tool_request::must_call_tool;
+pub(crate) use tool_request::{is_time_remark, must_call_tool};
 
 /// One user-facing line produced by a command.
 #[derive(Clone, Debug, Eq, PartialEq)]

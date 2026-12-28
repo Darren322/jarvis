@@ -1,7 +1,7 @@
 # Timers
 
-Status: closed
-Resume here: closed on 2026-11-26. All 9 tickets are done, and the feature is on the 8 GB Pi through `baa6b6c`; Darren confirmed it there ("the feat works"). What it took on the Pi is in ticket 04's 2026-11-26 Comments. Leftovers: the timer-ended WAV (D21, silent until Darren picks one); the model's printed text after a proposal still says "I have set a timer" (not spoken, but kept in history); after the USB speaker drops, the cues stay silent until the next answer, and cpal 0.17.3's stuck worker thread spins until a restart (a cpal upgrade needs approval); three wrong noted facts (ids 11 to 13) wait for Darren; and `a_websocket_client_that_leaves_closes_the_panel` failed once under full load. Google Calendar is the next spec.
+Status: active
+Resume here: 10 ("Time to sleep" claims a timer that was never set) is fixed and on the 8 GB Pi; it waits for Darren's voice check. Tickets 01 to 09 closed on 2026-11-26. They are done, and the feature is on the 8 GB Pi through `baa6b6c`; Darren confirmed it there ("the feat works"). What it took on the Pi is in ticket 04's 2026-11-26 Comments. Leftovers: the timer-ended WAV (D21, silent until Darren picks one); the model's printed text after a proposal still says "I have set a timer" (not spoken, but kept in history); after the USB speaker drops, the cues stay silent until the next answer, and cpal 0.17.3's stuck worker thread spins until a restart (a cpal upgrade needs approval); three wrong noted facts (ids 11 to 13) wait for Darren; and `a_websocket_client_that_leaves_closes_the_panel` failed once under full load. Google Calendar is the next spec.
 
 Written 2026-11-22 from Darren's decisions (grilling on jarvis-ui ticket 17, rounds Q1 to Q20; "Sure no problem"). Replaces [jarvis-ui 17](../jarvis-ui/issues/17-timer-panel.md). Tickets are in `issues/`; their `Status:` lines are the progress record.
 
