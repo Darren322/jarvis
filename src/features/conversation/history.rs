@@ -35,6 +35,8 @@ pub(super) struct History {
 struct HistoryBatch {
     messages: Vec<Message>,
     source_ids: Vec<SourceId>,
+    /// Its turn read the calendar, so the answer may name an appointment.
+    read_calendar: bool,
 }
 
 /// What recording a successful run did to the stored history.
@@ -89,11 +91,18 @@ impl History {
         sources
     }
 
+    /// Whether a stored exchange read the calendar. A later answer can repeat it
+    /// without reading the calendar itself (calendar 05).
+    pub(super) fn holds_calendar_answer(&self) -> bool {
+        self.batches.iter().any(|batch| batch.read_calendar)
+    }
+
     pub(super) fn record_success(
         &mut self,
         messages: Option<&[Message]>,
         recalled_source_ids: &[SourceId],
         current_source_id: Option<SourceId>,
+        read_calendar: bool,
     ) -> Recorded {
         // LEARNING: `Option<&[Message]>` is an optionally present borrowed slice; Rust makes absence
         // explicit instead of using null.
@@ -127,6 +136,7 @@ impl History {
         self.batches.push_back(HistoryBatch {
             messages: messages.to_vec(),
             source_ids,
+            read_calendar,
         });
 
         match self.trim_if_full() {

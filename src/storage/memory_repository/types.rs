@@ -73,7 +73,8 @@ impl ConversationText {
 pub(crate) enum MemorySaveState {
     /// Failed or archive-only turns are not remembered.
     NotEligible,
-    /// The turn is searchable by keyword now and by meaning once embedded.
+    /// What the turn keeps (see `MemoryEligibility`) is searchable by keyword now
+    /// and by meaning once embedded.
     Saved,
     /// A memory this answer depended on was forgotten while it was generated.
     /// Darren's words are saved; the exchange, which holds the answer, is not.

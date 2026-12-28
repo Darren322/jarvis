@@ -80,7 +80,7 @@ fn the_history_grows_to_its_upper_bound_and_is_then_cut_back_to_the_lower_one() 
     let mut stored_after_first_trim = None;
 
     for (index, batch) in batches.iter().enumerate() {
-        recorded.push(history.record_success(Some(batch), &[], None));
+        recorded.push(history.record_success(Some(batch), &[], None, false));
         // The last exchange that does not trim: everything so far is still there.
         if index + 1 == MAX_EXCHANGES {
             assert_eq!(history.stored_messages(), batches[..=index].concat());
@@ -147,11 +147,11 @@ fn the_byte_cap_keeps_its_exact_boundary_and_one_byte_more_starts_a_trim() {
         );
 
         assert_eq!(
-            history.record_success(Some(&older), &[], None),
+            history.record_success(Some(&older), &[], None, false),
             Recorded::Kept
         );
         assert_eq!(
-            history.record_success(Some(&newest), &[], None),
+            history.record_success(Some(&newest), &[], None, false),
             case.expected,
             "{}",
             case.name
@@ -198,15 +198,15 @@ fn a_byte_trim_drops_the_oldest_exchanges_until_half_the_cap_fits() {
         );
 
         assert_eq!(
-            history.record_success(Some(&oldest), &[], None),
+            history.record_success(Some(&oldest), &[], None, false),
             Recorded::Kept
         );
         assert_eq!(
-            history.record_success(Some(&middle), &[], None),
+            history.record_success(Some(&middle), &[], None, false),
             Recorded::Kept
         );
         assert_eq!(
-            history.record_success(Some(&newest), &[], None),
+            history.record_success(Some(&newest), &[], None, false),
             Recorded::Trimmed,
             "{}",
             case.name
@@ -229,26 +229,73 @@ fn a_single_exchange_is_kept_at_the_byte_cap_and_refused_one_byte_over() {
     let mut history = History::default();
     let exact = exchange_of_bytes(MAX_HISTORY_BYTES);
     assert_eq!(
-        history.record_success(Some(&exact), &[], None),
+        history.record_success(Some(&exact), &[], None, false),
         Recorded::Kept
     );
     assert_eq!(history.stored_messages(), exact);
 
     let oversized = exchange_of_bytes(MAX_HISTORY_BYTES + 1);
     assert!(matches!(
-        history.record_success(Some(&oversized), &[], None),
+        history.record_success(Some(&oversized), &[], None, false),
         Recorded::Cleared(_)
     ));
     assert!(history.stored_messages().is_empty());
 }
 
 #[test]
+fn a_calendar_answer_is_in_the_history_until_its_exchange_leaves() {
+    struct Case {
+        name: &'static str,
+        calendar_exchange: usize,
+        kept_by_the_trim: bool,
+    }
+    // The trim at `MAX_EXCHANGES + 1` keeps the newest `TRIMMED_EXCHANGES`.
+    let cases = [
+        Case {
+            name: "the newest one dropped",
+            calendar_exchange: MAX_EXCHANGES + 1 - TRIMMED_EXCHANGES,
+            kept_by_the_trim: false,
+        },
+        Case {
+            name: "the oldest one kept",
+            calendar_exchange: MAX_EXCHANGES + 2 - TRIMMED_EXCHANGES,
+            kept_by_the_trim: true,
+        },
+    ];
+
+    for case in cases {
+        let mut history = History::default();
+        assert!(!history.holds_calendar_answer(), "{}", case.name);
+        for number in 1..=MAX_EXCHANGES {
+            let read_calendar = number == case.calendar_exchange;
+            history.record_success(Some(&exchange(number)), &[], None, read_calendar);
+        }
+        assert!(history.holds_calendar_answer(), "{}", case.name);
+
+        let trimming = exchange(MAX_EXCHANGES + 1);
+        assert_eq!(
+            history.record_success(Some(&trimming), &[], None, false),
+            Recorded::Trimmed
+        );
+        assert_eq!(
+            history.holds_calendar_answer(),
+            case.kept_by_the_trim,
+            "{}",
+            case.name
+        );
+
+        history.clear();
+        assert!(!history.holds_calendar_answer(), "{}", case.name);
+    }
+}
+
+#[test]
 fn missing_messages_clears_active_history_and_warns() {
     let mut history = History::default();
-    history.record_success(Some(&[user_message("prior")]), &[], None);
+    history.record_success(Some(&[user_message("prior")]), &[], None, false);
 
     assert!(matches!(
-        history.record_success(None, &[], None),
+        history.record_success(None, &[], None, false),
         Recorded::Cleared(_)
     ));
     assert!(history.stored_messages().is_empty());

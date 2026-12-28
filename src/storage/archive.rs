@@ -114,8 +114,6 @@ impl ConversationArchive {
             ArchiveOutcome::TimedOut => ("timed_out", None),
             ArchiveOutcome::InvalidResponse => ("invalid_response", None),
         };
-        let memory_eligible =
-            outcome_text == "completed" && eligibility == MemoryEligibility::Eligible;
         // Keep the message crossing the worker boundary bounded even when a
         // caller accidentally passes an oversized recall snapshot.
         let recalled_source_ids = recalled_source_ids
@@ -126,6 +124,13 @@ impl ConversationArchive {
         let receipt = self
             .connection
             .call(move |connection| {
+                // `None`: the turn is no memory. `Some(None)`: only Darren's words
+                // are. A failed run has no answer, so it is never a memory.
+                let remembered = match (assistant_text.as_deref(), eligibility) {
+                    (Some(answer), MemoryEligibility::Eligible) => Some(Some(answer)),
+                    (Some(_), MemoryEligibility::WordsOnly) => Some(None),
+                    (Some(_), MemoryEligibility::ArchiveOnly) | (None, _) => None,
+                };
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 transaction.execute(
@@ -139,23 +144,23 @@ impl ConversationArchive {
                         user_text,
                         assistant_text,
                         outcome_text,
-                        memory_eligible,
+                        remembered.is_some(),
                     ],
                 )?;
                 let turn_id = transaction.last_insert_rowid();
-                let (source_id, memory) = match assistant_text.as_deref() {
-                    Some(assistant_text) if memory_eligible => {
+                let (source_id, memory) = match remembered {
+                    Some(reply) => {
                         let (source_id, state) = memory_repository::insert_conversation_source(
                             &transaction,
                             turn_id,
                             &user_text,
-                            assistant_text,
+                            reply,
                             created_at_unix_ms,
                             &recalled_source_ids,
                         )?;
                         (Some(source_id), state)
                     }
-                    _ => (None, MemorySaveState::NotEligible),
+                    None => (None, MemorySaveState::NotEligible),
                 };
                 if let Some(report) = &report {
                     turn_reports::insert(&transaction, TurnId(turn_id), report)?;
@@ -172,10 +177,14 @@ impl ConversationArchive {
     }
 }
 
-/// Whether a completed turn may become a memory source.
+/// How much of a completed turn becomes a memory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MemoryEligibility {
+    /// Darren's words, and the exchange with Jarvis's answer.
     Eligible,
+    /// Darren's words alone: the answer could repeat what must not be recalled.
+    WordsOnly,
+    /// No memory: the turn is only kept in the archive.
     ArchiveOnly,
 }
 

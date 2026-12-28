@@ -1084,6 +1084,59 @@ async fn an_answer_from_the_calendar_is_archived_but_makes_no_memory_and_no_fact
     }
 }
 
+/// Calendar 05: "Say that again?" is answered from the conversation, so its
+/// answer can repeat an appointment. Only Darren's words are saved.
+#[tokio::test]
+async fn a_follow_up_to_a_calendar_answer_saves_only_darrens_words() {
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call("call-1", "calendar", json!({"when": "today"})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        answer("Your dentist is at 2 pm."),
+        answer("Your dentist is at 2 pm."),
+        answer("Perth is lovely."),
+    ]);
+    let builder = crate::tools::register(
+        AgentBuilder::new(model),
+        crate::features::panel::channel().0,
+        crate::features::timers::channel().0,
+        Default::default(),
+    );
+    let builder = crate::tools::register_calendar(
+        builder,
+        CalendarAccess::Unusable(CalendarFailure::SignIn),
+        crate::features::panel::channel().0,
+    );
+    let assistant = Assistant::new(builder.build()).with_calendar();
+    let (mut session, path) = open_session().await;
+
+    session.respond(&assistant, "What's on today?").await;
+    let follow_up = session.respond(&assistant, "Say that again?").await;
+    assert_eq!(follow_up.memory_state, Some(MemorySaveState::Saved));
+    assert!(follow_up.current_source_id.is_some());
+    session.reset().await.expect("the archive opens");
+    session
+        .respond(&assistant, "My sister is moving to Perth.")
+        .await;
+
+    drop(session);
+    assert_eq!(
+        saved_rows(
+            &path,
+            "SELECT t.user_text, m.conversation_text FROM memories m
+             JOIN sources s ON s.id = m.source_id JOIN turns t ON t.id = s.turn_id
+             ORDER BY m.id",
+        ),
+        [
+            ["Say that again?", "user"],
+            ["My sister is moving to Perth.", "user"],
+            ["My sister is moving to Perth.", "exchange"],
+        ]
+    );
+    remove_archive(&path);
+}
+
 /// A reminder has no source to carry its links, so its place in the history has
 /// to remember what its answer was built on.
 #[tokio::test]

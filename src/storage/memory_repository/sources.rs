@@ -171,14 +171,15 @@ impl MemoryRepository {
 }
 
 /// Records a completed turn as a conversation source in the archive's
-/// transaction, with a memory of Darren's words and one of the whole exchange.
-/// If any recalled dependency was forgotten meanwhile, the exchange is not saved:
-/// the answer could repeat what was forgotten.
+/// transaction, with a memory of Darren's words and, when `answer` is given, one
+/// of the whole exchange. If any recalled dependency was forgotten meanwhile, the
+/// exchange is not saved: the answer could repeat what was forgotten. The source
+/// and its links are the same either way, so forgetting reaches through it.
 pub(in crate::storage) fn insert_conversation_source(
     transaction: &Transaction<'_>,
     turn_id: i64,
     user_text: &str,
-    assistant_text: &str,
+    answer: Option<&str>,
     created_at_unix_ms: i64,
     recalled_source_ids: &[SourceId],
 ) -> Result<(SourceId, MemorySaveState), rusqlite::Error> {
@@ -225,14 +226,16 @@ pub(in crate::storage) fn insert_conversation_source(
     if !dependencies_valid {
         return Ok((source_id, MemorySaveState::Suppressed));
     }
-    let exchange = conversation_text(user_text, assistant_text);
-    insert_memories(
-        transaction,
-        source_id,
-        Some(ConversationText::Exchange),
-        &split(&exchange, MAX_CHUNK_BYTES),
-        created_at_unix_ms,
-    )?;
+    if let Some(answer) = answer {
+        let exchange = conversation_text(user_text, answer);
+        insert_memories(
+            transaction,
+            source_id,
+            Some(ConversationText::Exchange),
+            &split(&exchange, MAX_CHUNK_BYTES),
+            created_at_unix_ms,
+        )?;
+    }
     Ok((source_id, MemorySaveState::Saved))
 }
 

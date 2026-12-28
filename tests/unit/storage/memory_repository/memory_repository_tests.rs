@@ -1,8 +1,8 @@
 use std::{error::Error, path::PathBuf};
 
 use crate::storage::{
-    ArchiveOutcome, ConversationArchive, ImportState, MemoryEligibility, MemoryId, MemoryKind,
-    MemoryRepository, MemorySaveState, SourceId, Speaker, StorageError,
+    ArchiveOutcome, ConversationArchive, ForgetReceipt, ImportState, MemoryEligibility, MemoryId,
+    MemoryKind, MemoryRepository, MemorySaveState, SourceId, Speaker, StorageError,
 };
 
 const MODEL: &str = "test-model";
@@ -54,6 +54,23 @@ impl Fixture {
             .expect("turn is archived");
         assert_eq!(receipt.memory, MemorySaveState::Saved);
         receipt.source_id.expect("eligible turn has a source")
+    }
+
+    /// Saves a turn that keeps Darren's words and not the answer.
+    async fn remember_words_only(&self, user: &str, recalled: &[SourceId]) -> SourceId {
+        let receipt = self
+            .archive
+            .append_turn(
+                user,
+                ArchiveOutcome::Completed("The dentist is at 2 pm.".to_owned()),
+                MemoryEligibility::WordsOnly,
+                recalled,
+                None,
+            )
+            .await
+            .expect("turn is archived");
+        assert_eq!(receipt.memory, MemorySaveState::Saved);
+        receipt.source_id.expect("a words-only turn has a source")
     }
 
     async fn keyword(&self, query: &str) -> Vec<MemoryId> {
@@ -338,6 +355,61 @@ async fn forgetting_an_exchange_keeps_darrens_words_in_those_that_recalled_it() 
 }
 
 #[tokio::test]
+async fn a_words_only_turn_saves_darrens_words_and_is_forgotten_like_any_other() {
+    let fixture = Fixture::open("words-only").await;
+    let said = "My sister is moving to Perth.";
+    let source = fixture.remember_words_only(said, &[]).await;
+
+    assert_eq!(fixture.listed(None).await, [(source, said.to_owned())]);
+    let pending = fixture.pending().await;
+    assert_eq!(pending.len(), 1, "one row waits for a vector");
+    fixture.embed(pending[0].0, unit_vector(0)).await;
+    assert!(fixture.pending().await.is_empty());
+
+    let receipt = fixture
+        .repository
+        .forget_source(source)
+        .await
+        .expect("forget runs");
+    assert_eq!(
+        receipt,
+        ForgetReceipt {
+            forgotten_memories: 1,
+            forgotten_sources: 1,
+            affected_turns: 1,
+        }
+    );
+    assert!(fixture.listed(None).await.is_empty());
+    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM memory_vectors"), 0);
+}
+
+/// A words-only turn keeps its links: what is built on it is still built on
+/// what it was built on.
+#[tokio::test]
+async fn forgetting_reaches_through_a_words_only_turn() {
+    let fixture = Fixture::open("words-only-links").await;
+    let cat = fixture.remember("My cat is Miso.", "Noted.", &[]).await;
+    let words = fixture.remember_words_only("Say that again?", &[cat]).await;
+    let later = fixture.remember("And then?", "Still Miso.", &[words]).await;
+
+    let receipt = fixture
+        .repository
+        .forget_source(cat)
+        .await
+        .expect("forget runs");
+
+    // The words-only turn had no reply to lose, so it is not counted.
+    assert_eq!(receipt.affected_turns, 2);
+    assert_eq!(
+        fixture.listed(None).await,
+        [
+            (later, "And then?".to_owned()),
+            (words, "Say that again?".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn replacing_an_import_keeps_darrens_words_in_what_recalled_it() {
     let fixture = Fixture::open("replace").await;
     let import = |text: &str| {
@@ -380,13 +452,17 @@ async fn an_answer_built_on_a_forgotten_source_keeps_only_darrens_words() {
         .await
         .expect("forget runs");
 
-    for (prompt, dependency) in [("What is my cat called?", cat), ("Hello", SourceId(9_999))] {
+    for (prompt, eligibility, dependency) in [
+        ("What is my cat called?", MemoryEligibility::Eligible, cat),
+        ("Hello", MemoryEligibility::Eligible, SourceId(9_999)),
+        ("Say that again?", MemoryEligibility::WordsOnly, cat),
+    ] {
         let receipt = fixture
             .archive
             .append_turn(
                 prompt,
                 ArchiveOutcome::Completed("Miso.".to_owned()),
-                MemoryEligibility::Eligible,
+                eligibility,
                 &[dependency],
                 None,
             )
@@ -397,14 +473,14 @@ async fn an_answer_built_on_a_forgotten_source_keeps_only_darrens_words() {
         let listed = fixture.listed(None).await;
         assert_eq!(listed.first(), Some(&(source, prompt.to_owned())));
     }
-    assert_eq!(fixture.listed(None).await.len(), 2);
+    assert_eq!(fixture.listed(None).await.len(), 3);
     assert_eq!(
         fixture.sql_count("SELECT COUNT(*) FROM memories WHERE conversation_text = 'exchange'"),
         0
     );
     assert_eq!(
         fixture.sql_count("SELECT COUNT(*) FROM sources WHERE state = 'active'"),
-        2
+        3
     );
 }
 

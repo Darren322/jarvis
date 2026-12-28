@@ -186,11 +186,19 @@ impl ConversationSession {
         // A run Jarvis starts itself (a timer's reminder) is archived, but its
         // prompt is not Darren's, so it is no memory (memory-quality D2). Nor is
         // an answer from the calendar: an old appointment could be recalled as
-        // current (calendar P4).
+        // current (calendar P4). While such an answer is in the conversation, a
+        // later one can repeat it ("Say that again?"), so only Darren's words are
+        // saved (calendar 05).
+        let from_calendar = read_calendar(report);
         let completed_eligibility = match tools {
             ToolUse::Forbidden => MemoryEligibility::ArchiveOnly,
-            ToolUse::Offered | ToolUse::Remark | ToolUse::Required if read_calendar(report) => {
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required if from_calendar => {
                 MemoryEligibility::ArchiveOnly
+            }
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required
+                if self.history.holds_calendar_answer() =>
+            {
+                MemoryEligibility::WordsOnly
             }
             ToolUse::Offered | ToolUse::Remark | ToolUse::Required => MemoryEligibility::Eligible,
         };
@@ -241,6 +249,7 @@ impl ConversationSession {
                         None => &dependencies,
                     },
                     current_source,
+                    from_calendar,
                 ),
                 Err(_) => Recorded::Kept,
             }
@@ -259,8 +268,8 @@ impl ConversationSession {
             context_warning,
             archive_error,
             memory_state,
-            // Set for a suppressed turn too: Darren's words are saved, so "forget
-            // that" has to reach them. Only a completed, eligible turn has one.
+            // Set for a suppressed or words-only turn too: Darren's words are saved,
+            // so "forget that" has to reach them.
             current_source_id: current_source,
             turn_id,
             cache_warmup,
