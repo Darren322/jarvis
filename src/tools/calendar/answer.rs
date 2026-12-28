@@ -123,7 +123,7 @@ pub(super) fn answer(asked: &Asked, found: &Found<'_>, zone: &TimeZone) -> Strin
             Scope::Range | Scope::SearchedAhead => count(found),
         };
         if show_place {
-            say.push_str(" Say the place only if asked where.");
+            say.push_str(" If the user asks where, answer with the place.");
         }
         text.push(say);
         text.push(if show_place {
