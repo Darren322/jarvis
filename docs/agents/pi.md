@@ -24,6 +24,8 @@ Things that went wrong with the wrapper on 2026-11-15:
 - The remote command's first output line comes out on the same line as the password prompt. Strip the prompt (`sed 's/.*password: *//'`); filtering out lines that contain "password:" loses that line.
 - The wrapper does not pass stdin on, so `ssh host 'python3 -' < script` hangs. Copy the script over with `scp` first, or send it inline as base64.
 - `sudo` needs `ssh -t` and `sudo -p 'sudo password:'`: the wrapper only answers a prompt that ends in "assword:", and sudo's own prompt does not.
+- `ssh: connect to host jarvis port 22: Undefined error: 0` comes before any password is sent. On 2026-12-28 retries kept failing while `nc -z jarvis 22` worked, and sending the connection through `nc` fixed it: add `-o "ProxyCommand=nc -G5 192.168.50.207 22"` (the address from `dscacheutil -q host -a name jarvis`) to the `ssh` or `scp` options.
+- A job started with `cd /tmp && nohup ... &` keeps the SSH session open until it ends. Redirect the whole group: `(setsid nohup bash job.sh) > job.log 2>&1 < /dev/null &`.
 - The wrapper gives up after 300 s. Start anything longer with `setsid nohup ... &` and poll its log.
 - `pkill -f <text>` over SSH also kills the shell running it, because the text is in that shell's command line.
 

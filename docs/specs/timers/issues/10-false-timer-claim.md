@@ -1,6 +1,6 @@
 # 10: "Time to sleep" must not claim a timer
 
-Status: in-review (deployed; waiting for Darren's voice check)
+Status: done
 Stories: US1, US2
 Blocked by: None
 Assignee: Claude (2026-12-28)
@@ -25,7 +25,7 @@ Traces to: D2, D4
 - [ ] Every reminder without the word "timer" proposes with the right time. (One of 7 was wrong, on the empty database only; see Comments.)
 - [x] `scripts/verify.sh` passes.
 - [x] The full model check on the Pi passes with the final code, plus the sentences above.
-- [ ] Deployed to the Pi, and Darren hears an ordinary answer to "Time to sleep".
+- [x] Deployed to the Pi, and Darren hears an ordinary answer to "Time to sleep".
 
 ## Comments
 - 2026-12-28 (Claude), measured before any Rust. Jarvis's own unforced request was captured on the 8 GB Pi (tool choice `auto`, 8 tools; the system prompt, Darren's facts if any, and the question) and replayed to Gemma with one thing changed, first model turn only:
@@ -63,3 +63,4 @@ Traces to: D2, D4
   - **Cost:** "Time to sleep" had its first text after about 1 s, with 2,191 of 2,224 tokens cached.
 - 2026-12-28 (Claude): deployed at 15:46:46 without a commit, since Darren has not asked for one: the scratch build's binary (sha256 `a3d5f5a5`...) replaced `~/jarvis/target/release/jarvis`; the old one is `~/jarvis-97a6afe.bak`. Active, no restarts. **The Pi's checkout is still `97a6afe`**, so `cargo build` there would bring the old code back until the commit arrives. The scratch build and files are deleted.
 - 2026-12-28 (Claude): committed at Darren's OK ("yes"), to be sent to the Pi as a git bundle and rebuilt there, so that its checkout and its binary agree again.
+- 2026-12-28 (Claude): the committed build (`ab264ef`) went to the 8 GB Pi as a git bundle, was built there in 52.21 s, and `jarvis.service` restarted at 16:01:21. Darren, asked to say "Time to sleep" and "In 25 minutes, time to do work" and to check the speaker unplugged and plugged back in: "the checks work". Done. The reminder that can get the wrong time stays a known leftover.

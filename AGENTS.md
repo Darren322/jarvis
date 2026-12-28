@@ -4,12 +4,11 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-28 only timers is active, for ticket 10. Every other ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
-- Timers 10 is on the 8 GB Pi, waiting for Darren's voice check: "Time to sleep" no longer claims a timer (`ToolUse::Remark` adds a note to the prompt), and "in 25 minutes" or "at 11 pm" with "time to ..." must propose one.
-- One wrong answer is open: "What's the CPU temperature?" opens the stats panel instead of saying the figure: no ticket yet; the newest handoff has the leads.
-- Next: Google Calendar, as its own spec, starting with a grilling (it needs an OAuth login and a cloud opt-in). The later roadmap steps (7 to 12) each start with a grilling too.
-- The 2026-12-28 review's fixes are on `dev` and on the 8 GB Pi: rodio 0.23.0 / cpal 0.18.2, speech that survives a missing speaker (real-time speech S4 changed), and a cache warm-up that gets its full 60 s. Waiting for Darren's check by ear, with the speaker unplugged and plugged back in.
-- The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. Memory quality (roadmap step 4) goes before Calendar and should look at it.
+- As of 2026-12-28 two specs are active: `memory-quality` (roadmap step 4) and `turn-reports` (step 8). Darren answered every question in both, so their build tickets can start; deploying still needs his yes. memory-quality 03 and turn-reports 01 both change `schema.rs`: never in parallel.
+- jarvis-ui 18 ("What's the CPU temperature?" is answered, not shown) is committed and verified on the 8 GB Pi with a scratch build, but not deployed. jarvis-ui 19 (opening the camera by a phrase that reaches the model often ends in "The streamed model response failed") is new and unmeasured.
+- Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
+- The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `calendar`, `self-knowledge`, `panel-touch`, `code-questions` and `self-change` have draft specs (`parked`): nothing in them is settled, and each starts with a grilling before any ticket file. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
+- The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. The wider cause is out of scope for memory-quality.
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
 - At the end of every session, update the ticket `Status:` lines, the spec's `Resume here:` line and this section (and the roadmap if a step finished) so the next session starts from current facts.
