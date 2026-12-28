@@ -49,6 +49,12 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 - Does the order inside a column mean anything? The ticket files hold none.
 - Where does a proposed change go after No?
 
+## The character
+
+- Darren, 2026-12-29, after the first prototype: "i just want more personality in the ui uk? cute mascot etc. throw in some creative interactions like in the iron man movie". Two were built to compare: the Orb with a face, and a small helper robot.
+- **Chosen (Darren, 2026-12-29: "i think A looks cute haha"): the Orb is the mascot.** Eyes and a mouth of light, moods, and it looks at what is touched. An early copy is in `notes/orb-face-prototype/` on the Mac; the robot is kept in `notes/robot-prototype/`.
+- The Orb is on the screen all the time, so its face does not have to wait for the board. It gets its own tickets, after the prototype is finished and measured on the Pi.
+
 ## What the prototype showed
 
 - Rules made up for it, to confirm: Yes is off while a check fails. A proposed change leaves its column only with an answer. Darren can tick only his own checks. No can be undone, Yes cannot.
