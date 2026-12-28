@@ -1,9 +1,9 @@
 # 03: Darren's words get their own memory, beside the whole exchange
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US1, US3
 Blocked by: None (deploy it with 02: without 02 the shorter memories are harder to find)
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/storage/{chunking,schema,archive}.rs`, `src/storage/memory_repository/{sources,memories}.rs`, `src/storage/migrations/**`, `src/features/conversation/session.rs`, `src/features/control/memory.rs` ("forget that" after a reminder only), and the tests that mirror them
 Traces to: D1, D2, D3, D5, P1, P4
 

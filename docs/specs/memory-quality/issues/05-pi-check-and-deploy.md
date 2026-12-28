@@ -1,12 +1,12 @@
 # 05: Check it on Darren's data and deploy
 
-Status: needs-info
+Status: ready-for-agent
 Stories: US1, US2, US3, US5
 Blocked by: 01, 02, 03, 04, 06
 Assignee: unassigned
 Owns: this file
 
-**Needs from Darren:** his OK to deploy, and the backup.
+**Darren's OK, 2026-12-28:** "pls redeploy so i cld test at the end". Deploy to the 8 GB Pi and restart Jarvis once the tickets are integrated and the check on the copy passes. The coordinator makes the backup first. `dev` is still not pushed.
 
 **What to do:** run the example sentences with a scratch build on a copy of Darren's database, then deploy. The "said earlier" lines are typed into the copy, never into the real database.
 
