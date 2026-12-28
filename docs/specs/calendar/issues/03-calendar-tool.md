@@ -64,3 +64,13 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
   - "Where is my next meeting?" gets no place, because it names no event.
   - "When do I see the doctor?" and "When is the dentist?" are not forced.
   - A follow-up that Gemma answers from the conversation, without the tool, is saved like any other turn (P4 covers only turns that used the tool).
+- 2026-12-29: checked on the Pi with a fake calendar and made-up events (C1 to C10 with Darren's facts, C1 to C7 without). The right call every time, no memory saved, an order hidden in a title was ignored, and "I have a meeting at three, wish me luck" called nothing. "Where is my dentist appointment?" left out the place; of five wordings, "If the user asks where, answer with the place." was right in 5 of 5. The full model check with nine tools: 22 of 22 called the right tool.
+- 2026-12-29: **review before going live (Opus): NO GO.** What goes to Google and where the login can end up are fine: only the login, `primary` and two times are sent, `about` never leaves the Pi, and nothing prints a secret. To fix first:
+  1. "Found none" although the event is there: "flights" did not find "Flight to KL", and "free for lunch on Friday" did not mention the meeting at noon.
+  2. With four events or more, Gemma read only three and could not know about the fourth.
+  3. Questions about January, a date or next weekend were forced, though the tool cannot read them.
+  4. No reason was printed when Google refused.
+  5. Chat markers and direction characters in titles were kept.
+- Left for later, from the same review:
+  - **Declined events and events marked "free" count as real.** Telling them apart means asking Google for one more field (P3), so it needs Darren's OK.
+  - All-day events could show on the wrong day if the Google calendar's time zone is not the Pi's.

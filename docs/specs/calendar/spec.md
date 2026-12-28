@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: the grilling is settled (Darren, 2026-12-29). 01 (login helper) passed a security check and waits for Darren to log in. 02 (client) is done. 03 (tool) and 04 (Panel) are being built.
+Resume here: Darren has logged in (2026-12-29). 03 (tool) and 04 (Panel) are on `dev`. A review before going live said NO GO for wrong answers, not for privacy: its list is in 03's Comments and is being fixed. After that: the check with the fake calendar on the Pi, then Darren's OK for the login file and the new build.
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -66,7 +66,8 @@ Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked 
 | 02 | [Google Calendar client](issues/02-calendar-client.md) | Nothing (the file format is P1) |
 | 03 | [The `calendar` tool](issues/03-calendar-tool.md) | 02, and 01 done by Darren for its Pi check |
 | 04 | [The Calendar Panel](issues/04-calendar-panel.md) (Opus agent) | Nothing for the Panel; 03 to use it |
-| 05 | Adding events with approval (Q7); written after 03 is in daily use | 03 |
+| 05 | [A follow-up does not remember the calendar](issues/05-follow-ups.md) | 03 |
+| 06 | Adding events with approval (Q7); written after 03 is in daily use | 03 |
 
 ## Needs from Darren
 
