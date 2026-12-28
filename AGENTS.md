@@ -65,6 +65,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | --- | --- |
 | `src/main.rs` | Tokio runtime, config load, `App`, bounded shutdown. Nothing else. |
 | `src/app.rs` | Assembling clients and services; startup. No parsing, REPL flow, or domain logic. |
+| `src/error_chain.rs` | One function: an error and its causes as one line, for warnings. |
 | `src/config/` | Environment parsing, one file per settings section (`local_llm.rs`, `tts.rs`, ...). Every path is resolved to absolute once, here. |
 | `src/clients/` | Provider construction and transport (`local_llm`, `remote_embeddings`) and the shared `local_endpoint` guard. |
 | `src/tools/` | Rig tools and `ALLOWED_TOOLS`. |

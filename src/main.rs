@@ -1,6 +1,7 @@
 mod app;
 mod clients;
 mod config;
+mod error_chain;
 mod features;
 mod interfaces;
 mod storage;

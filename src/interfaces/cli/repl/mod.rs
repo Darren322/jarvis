@@ -2,6 +2,7 @@ use std::{future::Future, io, mem, pin::Pin, time::Duration};
 
 use tokio::io::AsyncBufRead;
 
+use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, CacheWarmup, ToolUse},
     control::{
@@ -14,7 +15,7 @@ use crate::features::{
     state::AssistantState,
     timers::{TimerEvent, TimerLink},
 };
-use crate::interfaces::cli::diagnostics::{error_chain, format_first_audio, print_notices};
+use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
 

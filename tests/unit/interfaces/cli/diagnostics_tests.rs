@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::features::assistant::{CallUsage, ModelStage};
 
-use super::{error_chain, format_first_audio, format_model_stage};
+use super::{format_first_audio, format_model_stage};
 
 fn stage(first_text: Option<Duration>) -> ModelStage {
     ModelStage {
@@ -40,30 +40,4 @@ fn first_audio_line_distinguishes_a_measurement_from_unavailable() {
         format_first_audio(None),
         "Speech diagnostics (previous answer): time_to_first_audio=unavailable"
     );
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Outer {
-    #[error("speech synthesis failed")]
-    Synthesis(#[source] Inner),
-    #[error("speech is unavailable")]
-    Plain,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("tts synthesis timed out")]
-struct Inner;
-
-#[test]
-fn a_warning_names_every_cause_in_the_error_chain() {
-    let cases = [
-        (
-            Outer::Synthesis(Inner),
-            "speech synthesis failed: tts synthesis timed out",
-        ),
-        (Outer::Plain, "speech is unavailable"),
-    ];
-    for (error, expected) in cases {
-        assert_eq!(error_chain(&error), expected);
-    }
 }

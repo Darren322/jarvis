@@ -13,6 +13,7 @@ use crate::clients::{
 use crate::config::{
     AppConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig, PanelConfig, TtsConfig,
 };
+use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE},
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
@@ -29,7 +30,6 @@ use crate::features::{
     },
 };
 use crate::interfaces::cli::{
-    diagnostics::error_chain,
     input::{Announcements, Taps},
     presentation::{StatePublishing, TerminalPresenter},
     repl::run_input_loop,

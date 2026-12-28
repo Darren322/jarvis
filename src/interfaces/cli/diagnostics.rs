@@ -1,18 +1,8 @@
-use std::{error::Error, time::Duration};
+use std::time::Duration;
 
 use crate::features::assistant::{AssistantError, CallUsage, ModelStage, RunReport};
 use crate::features::control::Notice;
 use crate::storage::MemorySaveState;
-
-/// Joins an error and every `source()` beneath it with `: `, so a warning
-/// names the underlying cause (e.g. `speech synthesis failed: tts synthesis
-/// timed out`) rather than only the outermost message.
-pub(crate) fn error_chain(error: &(dyn Error + 'static)) -> String {
-    std::iter::successors(Some(error), |&error| error.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
-}
 
 pub(super) fn print_notices(notices: &[Notice]) {
     for notice in notices {

@@ -1,7 +1,7 @@
 use tokio::task::JoinHandle;
 
+use crate::error_chain::error_chain;
 use crate::features::assistant::{Assistant, CacheWarmup};
-use crate::interfaces::cli::diagnostics::error_chain;
 
 /// The cache warm-up in flight, if any.
 ///

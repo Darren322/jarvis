@@ -8,6 +8,7 @@ mod types;
 use std::{path::Path, time::Duration};
 
 use crate::clients::remote_embeddings::RemoteEmbeddings;
+use crate::error_chain::error_chain;
 use crate::storage::{
     ForgetReceipt, ImportReceipt, MemoryId, MemoryRepository, MemorySummary, SourceId,
 };
@@ -65,7 +66,10 @@ impl MemoryService {
         {
             Ok(vector) => Some(vector),
             Err(error) => {
-                warning = Some(format!("memory recall is keyword-only because {error}"));
+                warning = Some(format!(
+                    "memory recall is keyword-only because {}",
+                    error_chain(&error)
+                ));
                 None
             }
         };
@@ -82,6 +86,7 @@ impl MemoryService {
                 source_ids,
                 warning,
             },
+            // A storage error's message already contains its causes.
             Err(error) => RecallSnapshot::unavailable(format!("memory recall failed: {error}")),
         }
     }

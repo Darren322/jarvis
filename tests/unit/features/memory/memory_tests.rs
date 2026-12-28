@@ -47,10 +47,10 @@ async fn embedding_server(embeddings_status: u16) -> MockServer {
     server
 }
 
-/// Archives one remembered turn and opens memory against `server`.
+/// Archives one remembered turn and opens memory against the server at `server_uri`.
 async fn open_with_one_memory(
     label: &str,
-    server: &MockServer,
+    server_uri: &str,
 ) -> (PathBuf, ConversationArchive, MemoryService, SourceId) {
     let path = database_path(label);
     let archive = ConversationArchive::open(&path)
@@ -67,7 +67,7 @@ async fn open_with_one_memory(
         .expect("turn is archived");
     let cat = receipt.source_id.expect("eligible turn has a source");
     let embeddings = RemoteEmbeddings::new(&EmbeddingConfig {
-        base_url: format!("{}/v1", server.uri()),
+        base_url: format!("{server_uri}/v1"),
         model: "bge-test".to_owned(),
     })
     .expect("a localhost URL is allowed");
@@ -79,7 +79,8 @@ async fn open_with_one_memory(
 #[tokio::test]
 async fn recall_falls_back_to_keywords_when_the_embedder_is_unavailable() {
     let server = embedding_server(503).await;
-    let (path, archive, memory, cat) = open_with_one_memory("keyword-fallback", &server).await;
+    let (path, archive, memory, cat) =
+        open_with_one_memory("keyword-fallback", &server.uri()).await;
     assert_eq!(
         memory.status().await.expect("status").embedder,
         EmbedderState::Unavailable
@@ -112,9 +113,38 @@ async fn recall_falls_back_to_keywords_when_the_embedder_is_unavailable() {
 }
 
 #[tokio::test]
+async fn a_keyword_only_warning_names_why_the_connection_failed() {
+    // Bind to get a free port, then close it. Wiremock pools its servers, so
+    // dropping one does not guarantee the port is closed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("bound address");
+    drop(listener);
+    let (path, archive, memory, _) =
+        open_with_one_memory("refused-connection", &format!("http://{address}")).await;
+
+    let warning = memory
+        .recall("What is my cat called?", &[])
+        .await
+        .warning
+        .expect("degraded recall warns");
+    assert!(
+        warning.starts_with(
+            "memory recall is keyword-only because the embedding server is unavailable: "
+        ),
+        "{warning}"
+    );
+    assert!(warning.contains("Connection refused"), "{warning}");
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn a_recall_search_never_returns_a_fact() {
     let server = embedding_server(503).await;
-    let (path, archive, memory, cat) = open_with_one_memory("facts-not-recalled", &server).await;
+    let (path, archive, memory, cat) =
+        open_with_one_memory("facts-not-recalled", &server.uri()).await;
     archive
         .facts_repository()
         .insert("My dog is called Rex.", FactOrigin::Stated)
@@ -137,7 +167,7 @@ async fn a_recall_search_never_returns_a_fact() {
 #[tokio::test]
 async fn a_successful_recall_marks_the_server_ready_and_resumes_idle_embedding() {
     let server = embedding_server(200).await;
-    let (path, archive, memory, cat) = open_with_one_memory("server-recovers", &server).await;
+    let (path, archive, memory, cat) = open_with_one_memory("server-recovers", &server.uri()).await;
     assert_eq!(
         memory.status().await.expect("status").embedder,
         EmbedderState::Unavailable

@@ -115,6 +115,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/memories" => return Command::Memory(MemoryCommand::List(None)),
+        "/forget" => return Command::Usage(FORGET_USAGE),
         "/memory facts" => return Command::Memory(MemoryCommand::Facts),
         "/memory forget" => return Command::Usage(FORGET_FACT_USAGE),
         "/memory status" => return Command::Memory(MemoryCommand::Status),
@@ -145,7 +146,7 @@ pub(crate) fn parse(input: String) -> Command {
     if let Some(id) = trimmed.strip_prefix("/forget ") {
         return match id.trim().parse::<i64>() {
             Ok(id) => Command::Memory(MemoryCommand::Forget(MemoryId(id))),
-            Err(_) => Command::Usage("Use /forget followed by a numeric memory ID."),
+            Err(_) => Command::Usage(FORGET_USAGE),
         };
     }
     if let Some(number) = trimmed.strip_prefix("/memory forget ") {
@@ -188,6 +189,9 @@ pub(crate) fn parse(input: String) -> Command {
 
     Command::Prompt(input)
 }
+
+/// Shown for `/forget` with no ID or one that is not a number.
+const FORGET_USAGE: &str = "Use /forget followed by a numeric memory ID.";
 
 /// Shown for `/memory forget` with no number or one that is not a number. Memories use
 /// `/forget <id>`; facts have their own numbers, from `/memory facts`.

@@ -11,8 +11,8 @@ use tokio::sync::{
     oneshot,
 };
 
+use crate::error_chain::error_chain;
 use crate::features::speech::{Cue, SpeechChunker, SpeechError, SpeechOutput};
-use crate::interfaces::cli::diagnostics::error_chain;
 use crate::interfaces::cli::input::InputLine;
 
 /// Finished chunks that may wait for the speech side while it synthesizes and plays.

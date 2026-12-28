@@ -103,6 +103,8 @@ fn parses_each_command_and_its_nearest_non_command() {
         // Memories keep their own command and ids.
         ("/forget 7", memory(MemoryCommand::Forget(MemoryId(7)))),
         ("/forget cat", Command::Usage("Use /forget followed by a numeric memory ID.")),
+        ("/forget", Command::Usage("Use /forget followed by a numeric memory ID.")),
+        ("  /forget  ", Command::Usage("Use /forget followed by a numeric memory ID.")),
         // The import path keeps its inner spaces.
         ("/import notes from 2024.md", memory(MemoryCommand::Import("notes from 2024.md".into()))),
         // /recall runs the question as a prompt with a search; without one it shows a hint.

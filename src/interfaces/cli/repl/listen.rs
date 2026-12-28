@@ -11,12 +11,12 @@ use std::io;
 use tokio::{io::AsyncBufRead, sync::oneshot};
 
 use crate::clients::speech_to_text::SpeechToTextError;
+use crate::error_chain::error_chain;
 use crate::features::{
     control::{self, Command, TapAction, tap_action},
     listening::{Heard, ListenError, Listener, speech_ended},
     state::AssistantState,
 };
-use crate::interfaces::cli::diagnostics::error_chain;
 use crate::interfaces::cli::input::{
     InputLine, InputReader, InputRejection, Taps, read_input_line,
 };
