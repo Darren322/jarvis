@@ -94,6 +94,19 @@ const PI_STATUS_QUESTIONS: &[&str] = &[
     "your cpu load",
 ];
 
+/// Questions about the timers that do not name them, in the same form. With one
+/// running, Gemma answered "how long is left" with "I do not have any timers set".
+const TIMER_QUESTIONS: &[&str] = &[
+    "how long is left",
+    "how long left",
+    "how much time is left",
+    "how much time left",
+    "how long do i have left",
+    "how much time do i have left",
+    "how long have i got left",
+    "how much time have i got left",
+];
+
 /// Words that may follow a question without changing it. Anything else does
 /// change it: "what time is it in Tokyo" is not for the Pi's clock. "Tomorrow" is not
 /// one of these, because only the date questions can be asked about it.
@@ -335,7 +348,7 @@ enum TimeTo {
 /// Whether `prompt` asks for something only a tool can answer or do.
 pub(crate) fn must_call_tool(prompt: &str) -> bool {
     mentions_timer(prompt)
-        || prompt.split(['.', '?', '!']).any(asks_the_clock_or_the_pi)
+        || prompt.split(['.', '?', '!']).any(asks_clock_pi_or_timers)
         || time_to(prompt) == Some(TimeTo::AtAGivenTime)
 }
 
@@ -630,7 +643,7 @@ fn mentions_timer(text: &str) -> bool {
 /// Whether `sentence` ends with one of the questions, give or take
 /// [`TRAILING_WORDS`]. What comes before is free ("do you know what time it is"):
 /// speech-to-text often mishears "Jarvis".
-fn asks_the_clock_or_the_pi(sentence: &str) -> bool {
+fn asks_clock_pi_or_timers(sentence: &str) -> bool {
     let words: Vec<String> = words(sentence)
         .into_iter()
         .filter(|word| word != "raspberry")
@@ -640,6 +653,7 @@ fn asks_the_clock_or_the_pi(sentence: &str) -> bool {
         if CLOCK_QUESTIONS
             .iter()
             .chain(PI_STATUS_QUESTIONS)
+            .chain(TIMER_QUESTIONS)
             .any(|question| ends_with(rest, question))
         {
             return true;

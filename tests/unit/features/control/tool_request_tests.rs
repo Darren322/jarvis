@@ -60,6 +60,9 @@ fn a_question_only_a_tool_can_answer_must_call_one() {
         // Timers.
         "Set a timer for 11 pm, time to sleep",
         "What time is my timer ending?",
+        "how long is left",
+        "Jarvis, how much time is left?",
+        "How long do I have left now?",
         // A reminder after a length of time, without the word "timer".
         "In 25 minutes, time to do work",
         "in 25 minutes time to do work",
@@ -96,6 +99,8 @@ fn any_other_prompt_leaves_the_choice_to_the_model() {
         "What does uptime mean?",
         "How much RAM do I need for a game?",
         "How much memory is left in my phone?",
+        "How long is left in the game?",
+        "How long is the film?",
         "What time is it in Tokyo?",
         "What time does the sun set?",
         "What time is it going to rain?",
