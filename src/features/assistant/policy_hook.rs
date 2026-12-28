@@ -1,6 +1,6 @@
 use crate::features::assistant::ToolUse;
 use crate::features::assistant::policy::{PolicyTurn, validate_turn};
-use crate::tools::ALLOWED_TOOLS;
+use crate::tools::offered_tools;
 use rig_agent::agent::{
     CompletionCallAction, InvalidToolCallAction, ModelTurnAction, RequestPatch, hook::AgentHook,
 };
@@ -8,6 +8,8 @@ use rig_core::message::ToolChoice;
 
 pub(super) struct JarvisPolicyHook {
     pub(super) tools: ToolUse,
+    /// Whether the agent has the `calendar` tool.
+    pub(super) has_calendar: bool,
 }
 
 impl AgentHook for JarvisPolicyHook {
@@ -32,7 +34,7 @@ impl AgentHook for JarvisPolicyHook {
                     ToolUse::Forbidden => ToolChoice::None,
                 };
                 let patch = RequestPatch::new()
-                    .active_tools(ALLOWED_TOOLS.iter().map(|rule| rule.name))
+                    .active_tools(offered_tools(self.has_calendar))
                     .tool_choice(choice);
                 CompletionCallAction::patch(patch)
             }
@@ -43,7 +45,7 @@ impl AgentHook for JarvisPolicyHook {
             // conversation, about 10 s). `ToolChoice::None` is what forbids a call.
             2 => {
                 let patch = RequestPatch::new()
-                    .active_tools(ALLOWED_TOOLS.iter().map(|rule| rule.name))
+                    .active_tools(offered_tools(self.has_calendar))
                     .tool_choice(ToolChoice::None);
                 CompletionCallAction::patch(patch)
             }

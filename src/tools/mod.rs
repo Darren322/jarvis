@@ -1,4 +1,5 @@
 pub mod build_panel;
+pub mod calendar;
 pub mod close_panel;
 pub mod current_time;
 pub mod show_panel;
@@ -15,6 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::features::{panel::PanelHandle, stats::machine::SystemMachine, timers::TimersHandle};
 use build_panel::BuildPanelTool;
+use calendar::{CalendarAccess, CalendarTool};
 use close_panel::ClosePanelTool;
 use current_time::CurrentTimeTool;
 use show_panel::ShowPanelTool;
@@ -89,7 +91,7 @@ where
 // `ALLOWED_TOOLS` below. `registered_tools_match_the_allowed_list` fails if
 // the two lists drift apart.
 
-/// Registers every Jarvis tool with Rig, making it executable.
+/// Registers every Jarvis tool that is always there, making it executable.
 pub(crate) fn register(
     builder: AgentBuilder<NoToolConfig>,
     panels: PanelHandle,
@@ -106,7 +108,18 @@ pub(crate) fn register(
         .tool(ListTimersTool::new(timers))
 }
 
-/// Every tool the policy offers to the model and accepts calls for.
+/// Adds the `calendar` tool, only when a Calendar login is configured. It goes
+/// last, so the tools before it start the prompt as they do without it.
+pub(crate) fn register_calendar(
+    builder: AgentBuilder<WithBuilderTools>,
+    access: CalendarAccess,
+    panels: PanelHandle,
+) -> AgentBuilder<WithBuilderTools> {
+    builder.tool(CalendarTool::new(access, panels))
+}
+
+/// Every tool the policy offers to the model and accepts calls for. `calendar`
+/// is offered only when it is registered.
 pub(crate) const ALLOWED_TOOLS: &[ToolRule] = &[
     ToolRule::for_tool::<SystemStatusTool<SystemMachine>>(),
     ToolRule::for_tool::<ShowPanelTool>(),
@@ -116,7 +129,17 @@ pub(crate) const ALLOWED_TOOLS: &[ToolRule] = &[
     ToolRule::for_tool::<SetTimerTool>().needing_approval(),
     ToolRule::for_tool::<CancelTimerTool>(),
     ToolRule::for_tool::<ListTimersTool>(),
+    ToolRule::for_tool::<CalendarTool>(),
 ];
+
+/// The names a request offers. Rig refuses a whole request that names a tool it
+/// does not have, so `calendar` is left out unless it is registered.
+pub(crate) fn offered_tools(has_calendar: bool) -> impl Iterator<Item = &'static str> {
+    ALLOWED_TOOLS
+        .iter()
+        .map(|rule| rule.name)
+        .filter(move |name| has_calendar || *name != CalendarTool::NAME)
+}
 
 pub(crate) fn allowed_tool(name: &str) -> Option<&'static ToolRule> {
     ALLOWED_TOOLS.iter().find(|rule| rule.name == name)

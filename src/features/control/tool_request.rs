@@ -103,6 +103,122 @@ const LENGTH_UNITS: &[&str] = &["minute", "minutes", "hour", "hours"];
 /// Words of a clock time beside its number.
 const CLOCK_WORDS: &[&str] = &["am", "pm", "noon", "midnight", "oclock", "o'clock"];
 
+/// Words that may come before a question about the calendar without changing it.
+const QUESTION_OPENERS: &[&str] = &[
+    "jarvis", "hey", "hi", "ok", "okay", "so", "and", "oh", "um", "well", "right", "alright",
+    "please",
+];
+
+/// Ways of asking that lead into the question proper.
+const QUESTION_LEADS: &[&str] = &[
+    "can you tell me",
+    "could you tell me",
+    "do you know",
+    "tell me",
+];
+
+/// How a question that names the calendar itself may start.
+const CALENDAR_STARTS: &[&str] = &[
+    "what", "when", "where", "anything", "is", "are", "am", "do", "does", "how", "show", "read",
+    "check", "any",
+];
+
+/// What the calendar may be called, after "my" or "the".
+const CALENDAR_NAMES: &[&str] = &["calendar", "schedule", "diary", "agenda"];
+
+/// Questions that are about the calendar when only a time follows them: "what's
+/// on tonight", not "what's on TV tonight".
+const BEFORE_A_TIME: &[&str] = &[
+    "what on",
+    "what is on",
+    "anything on",
+    "is there anything on",
+    "do i have anything",
+    "have i got anything",
+    "what do i have",
+    "what have i got",
+    "what am i doing",
+    "am i doing anything",
+    "do i have plans",
+    "do i have any plans",
+    "have i got any plans",
+    "what are my plans",
+    "what my plans",
+];
+
+/// Questions that are about the calendar when a time is named anywhere after them.
+const FREE_OR_BUSY: &[&str] = &["am i free", "am i busy"];
+
+/// Questions that are about the calendar when an event is named after them.
+const BEFORE_AN_EVENT: &[&str] = &[
+    "when",
+    "where",
+    "what time",
+    "what day",
+    "do i have a",
+    "do i have an",
+    "do i have any",
+    "have i got a",
+    "have i got any",
+    "when do i have",
+    "what is my next",
+    "what my next",
+];
+
+/// Words of a time `calendar` cannot read: the past, a month or a year. A forced
+/// call is not held to the schema, and a `when` outside it fails the whole run.
+const UNREADABLE_TIMES: &[&str] = &["was", "were", "did", "yesterday", "month", "year"];
+
+/// Words for one event. A meal is not one by itself (see [`MEALS`]).
+const EVENT_NOUNS: &[&str] = &[
+    "meeting",
+    "meetings",
+    "appointment",
+    "appointments",
+    "event",
+    "events",
+    "flight",
+    "flights",
+    "interview",
+    "haircut",
+    "reservation",
+    "booking",
+    "class",
+    "lesson",
+    "lecture",
+    "exam",
+    "party",
+    "wedding",
+    "concert",
+];
+
+/// A meal is an event after "next" or "birthday": "mum's birthday dinner".
+const MEALS: &[&str] = &["breakfast", "brunch", "lunch", "dinner"];
+
+/// Words that name a day or a part of one.
+const TIMES: &[&str] = &[
+    "today",
+    "tonight",
+    "tomorrow",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "morning",
+    "afternoon",
+    "evening",
+    "week",
+    "weekend",
+];
+
+/// Words that may stand beside [`TIMES`] in a phrase that says only when.
+const TIME_JOINERS: &[&str] = &[
+    "this", "next", "on", "in", "the", "at", "for", "coming", "later", "now", "please", "jarvis",
+];
+
 /// What a prompt built around "time to ..." or "time for ..." is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TimeTo {
@@ -118,6 +234,123 @@ pub(crate) fn must_call_tool(prompt: &str) -> bool {
     mentions_timer(prompt)
         || prompt.split(['.', '?', '!']).any(asks_the_clock_or_the_pi)
         || time_to(prompt) == Some(TimeTo::AtAGivenTime)
+}
+
+/// Whether `prompt` asks what is on the calendar. Gemma answers some of these
+/// with "I do not have access to your personal calendar" (calendar 03).
+///
+/// A sentence counts by how it starts, so "did I tell you when my dentist
+/// appointment is" does not. It forces nothing by itself: the caller also checks
+/// that the tool is there and that the prompt searches no memory.
+pub(crate) fn asks_the_calendar(prompt: &str) -> bool {
+    !mentions_timer(prompt) && prompt.split(['.', '?', '!']).any(is_a_calendar_question)
+}
+
+fn is_a_calendar_question(sentence: &str) -> bool {
+    let words: Vec<String> = words(sentence)
+        .into_iter()
+        .map(|word| match word.as_str() {
+            "whats" => "what".to_owned(),
+            "whens" => "when".to_owned(),
+            "wheres" => "where".to_owned(),
+            _ => word,
+        })
+        .collect();
+    let mut question = words.as_slice();
+    loop {
+        if let Some(rest) = QUESTION_LEADS.iter().find_map(|lead| after(question, lead)) {
+            question = rest;
+        } else if let Some((first, rest)) = question.split_first()
+            && QUESTION_OPENERS.contains(&first.as_str())
+        {
+            question = rest;
+        } else {
+            break;
+        }
+    }
+    if asks_beyond_the_calendar(question) {
+        return false;
+    }
+    names_the_calendar(question)
+        || BEFORE_A_TIME
+            .iter()
+            .filter_map(|opening| after(question, opening))
+            .any(says_only_when)
+        || FREE_OR_BUSY
+            .iter()
+            .filter_map(|opening| after(question, opening))
+            .any(names_a_day)
+        || BEFORE_AN_EVENT
+            .iter()
+            .filter_map(|opening| after(question, opening))
+            .any(names_an_event)
+        || asks_how_it_looks(question)
+}
+
+fn asks_beyond_the_calendar(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|word| UNREADABLE_TIMES.contains(&word.as_str()))
+        || words
+            .windows(2)
+            .any(|pair| pair[0] == "last" && pair[1] == "week")
+}
+
+/// The words after `opening`, when `words` start with it.
+fn after<'a>(words: &'a [String], opening: &str) -> Option<&'a [String]> {
+    let mut rest = words;
+    for expected in opening.split(' ') {
+        let (first, after) = rest.split_first()?;
+        if first != expected {
+            return None;
+        }
+        rest = after;
+    }
+    Some(rest)
+}
+
+/// "What's in my diary", "is there anything on the calendar".
+fn names_the_calendar(words: &[String]) -> bool {
+    words
+        .first()
+        .is_some_and(|first| CALENDAR_STARTS.contains(&first.as_str()))
+        && words.windows(2).any(|pair| {
+            (pair[0] == "my" || pair[0] == "the") && CALENDAR_NAMES.contains(&pair[1].as_str())
+        })
+}
+
+fn names_a_day(words: &[String]) -> bool {
+    words.iter().any(|word| TIMES.contains(&word.as_str()))
+}
+
+fn says_only_when(words: &[String]) -> bool {
+    names_a_day(words)
+        && words
+            .iter()
+            .all(|word| TIMES.contains(&word.as_str()) || TIME_JOINERS.contains(&word.as_str()))
+}
+
+fn names_an_event(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|word| EVENT_NOUNS.contains(&word.as_str()))
+        || words.windows(2).any(|pair| {
+            (pair[0] == "next" || pair[0] == "birthday") && MEALS.contains(&pair[1].as_str())
+        })
+}
+
+/// "What does my week look like", "what's my day like".
+fn asks_how_it_looks(words: &[String]) -> bool {
+    let asks = words
+        .first()
+        .is_some_and(|first| first == "what" || first == "how");
+    let about_my_time = words
+        .windows(2)
+        .any(|pair| pair[0] == "my" && (pair[1] == "day" || TIMES.contains(&pair[1].as_str())));
+    let like = words
+        .iter()
+        .any(|word| matches!(word.as_str(), "look" | "looks" | "looking" | "like"));
+    asks && about_my_time && like
 }
 
 /// Whether `prompt` only says that it is time for something, and asks for nothing.

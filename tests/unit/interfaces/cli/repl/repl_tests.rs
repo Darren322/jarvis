@@ -37,7 +37,7 @@ use crate::{
     clients::{remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText},
     config::{EmbeddingConfig, SpeechToTextConfig},
     features::{
-        assistant::{Assistant, CacheWarmup},
+        assistant::{Assistant, CacheWarmup, ToolUse},
         control::{Command, MemoryControl},
         conversation::ConversationSession,
         listening::{Listener, Recorder},
@@ -51,7 +51,7 @@ use super::super::input::{Announcements, Taps};
 use super::super::presentation::{AssistantPresenter, TerminalPresenter};
 use super::{
     QUIET_BEFORE_NEW_CONVERSATION, listen::NOT_CONFIGURED, recall_mode, reset_conversation,
-    run_input_loop, speech::SpeechControl, warmup::WarmupTask,
+    run_input_loop, speech::SpeechControl, tool_use, warmup::WarmupTask,
 };
 use crate::features::control::{Notice, Tap};
 
@@ -2934,7 +2934,10 @@ async fn a_timer_that_ends_while_idle_gets_a_reminder_run_with_no_tools() {
     let requests = harness.model.requests();
     assert_eq!(requests.len(), 1);
     // Every tool listed, none callable (timers D20).
-    assert_eq!(requests[0].tools.len(), crate::tools::ALLOWED_TOOLS.len());
+    assert_eq!(
+        requests[0].tools.len(),
+        crate::tools::offered_tools(false).count()
+    );
     assert_eq!(
         requests[0].tool_choice,
         Some(rig_core::message::ToolChoice::None)
@@ -3403,4 +3406,67 @@ fn a_command_says_whose_words_its_run_searches() {
     for (command, mode) in cases {
         assert_eq!(recall_mode(&command), mode, "{command:?}");
     }
+}
+
+/// Calendar 03: a calendar question forces a call only when there is a calendar
+/// tool, and never when the run searches memory.
+#[test]
+fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
+    let searching = RecallMode::Search(Speaker::Darren);
+    for (prompt, recall, has_calendar, expected) in [
+        (
+            "What's on today?",
+            RecallMode::Skip,
+            true,
+            ToolUse::Required,
+        ),
+        (
+            "What's on today?",
+            RecallMode::Skip,
+            false,
+            ToolUse::Offered,
+        ),
+        ("What's on today?", searching, true, ToolUse::Offered),
+        (
+            "What's the date?",
+            RecallMode::Skip,
+            false,
+            ToolUse::Required,
+        ),
+        ("Tell me a joke", RecallMode::Skip, true, ToolUse::Offered),
+        ("Time to sleep", RecallMode::Skip, true, ToolUse::Remark),
+    ] {
+        assert_eq!(
+            tool_use(prompt, recall, has_calendar),
+            expected,
+            "{prompt} {recall:?} {has_calendar}"
+        );
+    }
+    // Darren's sentences ask for no memory search, so each one forces the call.
+    for prompt in [
+        "What's on my calendar today?",
+        "Do I have anything tomorrow morning?",
+        "When is my next meeting?",
+        "What does my week look like?",
+        "Am I free on Friday afternoon?",
+        "Where is my dentist appointment?",
+        "Anything on tonight?",
+        "What am I doing next week?",
+        "When is mum's birthday dinner?",
+        "What time is my flight?",
+        "Do I have a haircut this week?",
+        "What's on this weekend?",
+    ] {
+        assert_eq!(
+            tool_use(prompt, RecallMode::for_prompt(prompt), true),
+            ToolUse::Required,
+            "{prompt}"
+        );
+    }
+    // M3: the question the memory search is for.
+    let prompt = "Did I tell you when my dentist appointment is?";
+    assert_eq!(
+        tool_use(prompt, RecallMode::for_prompt(prompt), true),
+        ToolUse::Offered
+    );
 }

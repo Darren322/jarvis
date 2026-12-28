@@ -59,6 +59,13 @@ fn date(text: &str) -> Date {
     text.parse().expect("a date")
 }
 
+impl GoogleCalendar {
+    /// The production client against a fake server, for the tool's tests.
+    pub(crate) fn against(server: &MockServer) -> Self {
+        calendar(server)
+    }
+}
+
 async fn read(calendar: &GoogleCalendar) -> Result<CalendarEvents, CalendarError> {
     calendar
         .events(time("2026-12-29T00:00:00Z"), time("2026-12-30T00:00:00Z"))
@@ -510,11 +517,12 @@ async fn a_second_401_means_signing_in_again() {
 
 /// (status, body, signing in again is needed)
 #[tokio::test]
-async fn only_invalid_grant_from_the_token_endpoint_means_signing_in_again() {
+async fn only_an_ended_login_or_app_means_signing_in_again() {
     let cases = [
         (400, r#"{"error": "invalid_grant"}"#, true),
         (400, r#"{"error": "invalid_request"}"#, false),
-        (401, r#"{"error": "invalid_client"}"#, false),
+        (401, r#"{"error": "invalid_client"}"#, true),
+        (401, r#"{"error": "deleted_client"}"#, true),
         (500, "<html>invalid_grant</html>", false),
         (503, "", false),
     ];
@@ -655,6 +663,79 @@ async fn a_reply_that_is_not_the_expected_json_is_refused_without_quoting_it() {
         );
         assert!(!everything_printed(&error).contains(TITLE), "{error:?}");
         assert!(!error.needs_sign_in());
+    }
+}
+
+#[tokio::test]
+async fn a_search_asks_for_100_events_and_sends_nothing_else_new() {
+    let server = server_listing(&[]).await;
+    let calendar = calendar(&server);
+
+    read(&calendar).await.expect("a listing");
+    calendar
+        .events_to_search(time("2026-12-29T00:00:00Z"), time("2026-12-30T00:00:00Z"))
+        .await
+        .expect("a search");
+
+    let requests = server.received_requests().await.expect("recording is on");
+    let queries: Vec<String> = requests
+        .iter()
+        .filter(|request| request.url.path() == EVENTS_PATH)
+        .map(|request| request.url.query().expect("a query").to_owned())
+        .collect();
+    let [listing, search] = queries.as_slice() else {
+        panic!("expected two reads, got {queries:?}");
+    };
+    assert!(listing.contains("maxResults=9&"), "{listing}");
+    assert_eq!(*search, listing.replace("maxResults=9&", "maxResults=100&"));
+}
+
+#[tokio::test]
+async fn a_search_returns_at_most_100_events_and_an_incomplete_list_is_reported() {
+    let events: Vec<Value> = (0..101).map(|n| timed(&format!("event {n}"))).collect();
+    for (count, page_token, returned, has_more) in [
+        (100, false, 100, false),
+        (101, false, 100, true),
+        (3, true, 3, true),
+    ] {
+        let mut body = json!({ "items": events[..count] });
+        if page_token {
+            body["nextPageToken"] = json!("next");
+        }
+        let server = server_answering(
+            token_reply(FIRST_TOKEN, 3600),
+            ResponseTemplate::new(200).set_body_json(body),
+        )
+        .await;
+
+        let read = calendar(&server)
+            .events_to_search(time("2026-12-29T00:00:00Z"), time("2026-12-30T00:00:00Z"))
+            .await
+            .expect("events");
+
+        assert_eq!(
+            (read.events.len(), read.has_more),
+            (returned, has_more),
+            "{count} events"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_search_reply_may_be_at_most_524288_bytes() {
+    let events = json!({"items": []});
+
+    for (bytes, accepted) in [(524_288, true), (524_289, false)] {
+        let server = server_answering(token_reply(FIRST_TOKEN, 3600), padded(&events, bytes)).await;
+
+        let read = calendar(&server)
+            .events_to_search(time("2026-12-29T00:00:00Z"), time("2026-12-30T00:00:00Z"))
+            .await;
+
+        match (accepted, read) {
+            (true, Ok(_)) | (false, Err(CalendarError::TooLarge)) => {}
+            (_, other) => panic!("{bytes} bytes gave {other:?}"),
+        }
     }
 }
 

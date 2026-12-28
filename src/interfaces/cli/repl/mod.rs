@@ -437,13 +437,7 @@ where
                                 recall,
                                 filler: next_filler(recall, &mut filler_position),
                                 timers: timers.as_ref().map(|link| &link.handle),
-                                tools: if control::must_call_tool(&prompt) {
-                                    ToolUse::Required
-                                } else if control::is_time_remark(&prompt) {
-                                    ToolUse::Remark
-                                } else {
-                                    ToolUse::Offered
-                                },
+                                tools: tool_use(&prompt, recall, assistant.has_calendar()),
                             },
                         )
                         .await?;
@@ -580,6 +574,22 @@ async fn reset_conversation(
         eprintln!("Warning: local archiving is unavailable: {error}");
     }
     memory_control.clear();
+}
+
+/// What a prompt from Darren may do with tools. A calendar question forces a call
+/// only when there is a calendar tool to call, and never when the run searches
+/// memory: "did I tell you when my dentist appointment is?" is answered from
+/// that (calendar 03).
+fn tool_use(prompt: &str, recall: RecallMode, has_calendar: bool) -> ToolUse {
+    let asks_the_calendar =
+        has_calendar && matches!(recall, RecallMode::Skip) && control::asks_the_calendar(prompt);
+    if asks_the_calendar || control::must_call_tool(prompt) {
+        ToolUse::Required
+    } else if control::is_time_remark(prompt) {
+        ToolUse::Remark
+    } else {
+        ToolUse::Offered
+    }
 }
 
 /// Whether the run for `command` searches memory: `/recall` always does, and a

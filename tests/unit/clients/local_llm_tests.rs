@@ -12,6 +12,7 @@ use crate::{
     clients::local_llm::LocalLlm,
     config::LocalLlmConfig,
     features::assistant::{Assistant, CallUsage},
+    tools::calendar::{CalendarAccess, CalendarFailure},
 };
 
 async fn request_bodies(server: &MockServer) -> Vec<Value> {
@@ -317,4 +318,71 @@ async fn streams_a_tool_call_roundtrip_with_a_correlated_result() {
         .find_map(|content| content.as_json())
         .expect("transcript should retain structured status JSON");
     assert_eq!(transcript_status, &status_json);
+}
+
+/// The bodies of both model requests of one run that calls `list_timers`.
+async fn tool_run_bodies(with_calendar: bool) -> Vec<Value> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            chunk(
+                json!({"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call-1", "type": "function",
+                    "function": {"name": "list_timers", "arguments": "{}"}
+                }]}),
+                None,
+            ),
+            chunk(json!({}), Some("tool_calls")),
+            usage_chunk(),
+        ]))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(text_stream("No timers."))
+        .mount(&server)
+        .await;
+    let (local_llm, assistant) = local_assistant(&server.uri());
+    let assistant = if with_calendar {
+        let builder = crate::tools::register(
+            AgentBuilder::new(local_llm.model()),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+        );
+        let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
+        let builder =
+            crate::tools::register_calendar(builder, access, crate::features::panel::channel().0);
+        Assistant::new(builder.build()).with_calendar()
+    } else {
+        assistant
+    };
+
+    assistant
+        .respond("Which timers are running?", &[])
+        .await
+        .expect("the tool runs and the answer follows");
+
+    request_bodies(&server).await
+}
+
+/// Without a login file the request is what it was before there was a calendar,
+/// and with one only the list of tools gains an entry, at its end.
+#[tokio::test]
+async fn the_calendar_tool_only_adds_one_tool_at_the_end_of_the_request() {
+    let without = tool_run_bodies(false).await;
+    let with = tool_run_bodies(true).await;
+
+    assert_eq!((without.len(), with.len()), (2, 2));
+    for (without, mut with) in without.into_iter().zip(with) {
+        let added = with["tools"]
+            .as_array_mut()
+            .and_then(Vec::pop)
+            .expect("a list of tools");
+        assert_eq!(added["function"]["name"], "calendar");
+        assert_eq!(with, without);
+        assert_eq!(without["tools"].as_array().map(Vec::len), Some(8));
+        assert!(!without.to_string().contains("calendar"));
+    }
 }

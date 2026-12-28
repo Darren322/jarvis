@@ -31,12 +31,12 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
 10. **Forced calls:** Gemma answers "I do not have access to your personal calendar" to questions about a named event. `must_call_tool` also covers calendar questions, only when the tool is registered, and never for a prompt that asks for a memory search (M3, "Did I tell you when my dentist appointment is?").
 
 ## Acceptance criteria
-- [ ] The dates: a table over every `when` and `part`, at midnight, on a Sunday, over a month's end and over a change of clock.
-- [ ] C1 to C6 through the tool with a fake Google server, plus no events, whole-day events, more than 8, and a title that reads like an order.
-- [ ] A table of the forced questions, with near misses that are not forced ("I have a meeting at three, wish me luck", "Set a timer for my meeting", M3).
-- [ ] An answer that used the tool is archived and makes no memory and no fact.
-- [ ] With no login file, the tools and the whole request are byte for byte what they are today.
-- [ ] `scripts/verify.sh` passes.
+- [x] The dates: a table over every `when` and `part`, at midnight, on a Sunday, over a month's end and over a change of clock.
+- [x] C1 to C6 through the tool with a fake Google server, plus no events, whole-day events, more than 8, and a title that reads like an order.
+- [x] A table of the forced questions, with near misses that are not forced ("I have a meeting at three, wish me luck", "Set a timer for my meeting", M3).
+- [x] An answer that used the tool is archived and makes no memory and no fact.
+- [x] With no login file, the tools and the whole request are byte for byte what they are today.
+- [x] `scripts/verify.sh` passes.
 - [ ] On the Pi, with a fake calendar: C1 to C6 with Darren's facts and with an empty database, and the full model check with the ninth tool.
 - [ ] Darren asks C1 to C6 about his real calendar.
 
@@ -58,3 +58,9 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
   | With more said about `next_event` and "tonight" | 9 of 13 | 6 of 6 |
 
   C1 to C6 are right on both. C6 comes as `about: "dentist", when: "today"`, so the 60-day look ahead in point 2 is what answers it. Still wrong: "What time is my flight?", "Do I have a haircut this week?" and "When do I see the doctor?" leave out `about`, so Jarvis answers with the day or the next event in place of the one asked for.
+- 2026-12-29: built by a Sonnet agent, reviewed and moved to `dev` by Claude. All checks pass on the combined code. Known gaps:
+  - Gemma is told that the list is on the screen when the panel service takes it, also with no screen attached. `build_panel` does the same.
+  - A `when` that is not on the list, such as `yesterday`, fails the run. Forced questions about the past, a month or a year are left out for that reason.
+  - "Where is my next meeting?" gets no place, because it names no event.
+  - "When do I see the doctor?" and "When is the dentist?" are not forced.
+  - A follow-up that Gemma answers from the conversation, without the tool, is saved like any other turn (P4 covers only turns that used the tool).

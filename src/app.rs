@@ -7,11 +7,12 @@ use tokio::{
 };
 
 use crate::clients::{
-    health::HealthCheck, local_llm::LocalLlm, remote_embeddings::RemoteEmbeddings,
-    speech_to_text::SpeechToText,
+    google_calendar::GoogleCalendar, health::HealthCheck, local_llm::LocalLlm,
+    remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText,
 };
 use crate::config::{
-    AppConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig, PanelConfig, TtsConfig,
+    AppConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig, PanelConfig,
+    TtsConfig,
 };
 use crate::error_chain::error_chain;
 use crate::features::{
@@ -37,7 +38,7 @@ use crate::interfaces::cli::{
 use crate::interfaces::orb::{
     OrbFeeds, OrbHandle, OrbServer, TAP_QUEUE, TimerTaps, publish_timers,
 };
-use crate::tools;
+use crate::tools::{self, calendar::CalendarAccess};
 
 /// The ALSA recording program; tests substitute a fake script.
 const CAPTURE_PROGRAM: &str = "arecord";
@@ -92,13 +93,19 @@ impl App {
         // implementation for Rig dispatch.
         let (panels, panel_inbox) = panel::channel();
         let (timers, timers_inbox, timer_events) = timers::channel();
-        let agent = tools::register(
+        let builder = tools::register(
             AgentBuilder::new(local_llm.model()).preamble(SYSTEM_PREAMBLE),
             panels.clone(),
             timers.clone(),
-        )
-        .build();
-        let assistant = Assistant::new(agent);
+        );
+        let assistant = match &config.calendar {
+            Some(calendar) => {
+                let access = open_calendar(calendar);
+                let builder = tools::register_calendar(builder, access, panels.clone());
+                Assistant::new(builder.build()).with_calendar()
+            }
+            None => Assistant::new(builder.build()),
+        };
         let listener = match &config.speech_to_text {
             Some(stt) => Some(Listener::new(
                 Recorder::new(&stt.capture_device, CAPTURE_PROGRAM),
@@ -423,6 +430,21 @@ impl App {
                 "Warning: the speech-to-text server is not reachable; /listen will try again when used: {}",
                 error_chain(&error)
             );
+        }
+    }
+}
+
+/// The calendar is optional: a login that cannot be used is one warning, and the
+/// tool then says so when asked.
+fn open_calendar(config: &CalendarConfig) -> CalendarAccess {
+    match GoogleCalendar::new(config) {
+        Ok(client) => CalendarAccess::Ready(Box::new(client)),
+        Err(error) => {
+            eprintln!(
+                "Warning: Google Calendar is unavailable: {}",
+                error_chain(&error)
+            );
+            CalendarAccess::Unusable((&error).into())
         }
     }
 }

@@ -30,13 +30,22 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// An access token is replaced this long before Google says it ends.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
-/// The most events one read returns (calendar Q3).
+/// The most events a listing returns (calendar Q3).
 const MAX_EVENTS: usize = 8;
+/// The most events a search reads, to find one by its title here (calendar P5).
+const MAX_SEARCH_EVENTS: usize = 100;
 /// Any permission bit for the group or others.
 const OTHER_USERS_MODE: u32 = 0o077;
+/// The refusals that only a new login ends: it was revoked or unused for six
+/// months, or the app it belongs to is gone.
+const LOGIN_ENDED: &[&str] = &["invalid_grant", "invalid_client", "deleted_client"];
 /// A login file holds three short strings.
 const MAX_LOGIN_BYTES: usize = 4 * 1024;
+/// The token reply and a listing.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+/// A search reply holds up to [`MAX_SEARCH_EVENTS`] events, each with a title
+/// and a place that Google does not keep short.
+const MAX_SEARCH_RESPONSE_BYTES: usize = 512 * 1024;
 /// A longer title or place is cut at the last character boundary that fits.
 const MAX_TEXT_BYTES: usize = 200;
 /// Descriptions and guests are never asked for (calendar P3). The page token
@@ -69,7 +78,7 @@ pub(crate) enum CalendarError {
     Http(#[source] reqwest::Error),
     #[error("Google Calendar returned {0}")]
     Status(StatusCode),
-    #[error("Google Calendar reply was over {MAX_RESPONSE_BYTES} bytes")]
+    #[error("Google Calendar reply was too large")]
     TooLarge,
     /// The position only: a parse error would quote the reply.
     #[error("Google Calendar reply was not the expected JSON (line {line}, column {column})")]
@@ -81,7 +90,6 @@ pub(crate) enum CalendarError {
 impl CalendarError {
     /// True when only signing in again can help. Otherwise the calendar just
     /// could not be reached (calendar Q6).
-    #[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
     pub(crate) fn needs_sign_in(&self) -> bool {
         match self {
             Self::LoginUnreadable(_)
@@ -139,20 +147,18 @@ impl AccessToken {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
 #[derive(Debug)]
 pub(crate) struct CalendarEvents {
-    /// In order of start, at most `MAX_EVENTS`.
+    /// In order of start, at most as many as the read asks for.
     pub(crate) events: Vec<CalendarEvent>,
-    /// The range holds events that are not listed: there are more than
-    /// `MAX_EVENTS`, or Google cut its page short. An empty list with this set
-    /// does not mean the time is free.
+    /// The range holds events that are not listed: there are more than the read
+    /// asks for, or Google cut its page short. An empty list with this set does
+    /// not mean the time is free.
     pub(crate) has_more: bool,
 }
 
 /// `title` and `place` are untrusted: an invitation can come from a stranger
 /// (calendar Q5).
-#[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
 pub(crate) struct CalendarEvent {
     pub(crate) title: Option<String>,
     pub(crate) place: Option<String>,
@@ -167,7 +173,6 @@ impl fmt::Debug for CalendarEvent {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EventTime {
     Timed {
@@ -179,6 +184,39 @@ pub(crate) enum EventTime {
         first: Date,
         last: Date,
     },
+}
+
+/// How much one read asks for.
+#[derive(Clone, Copy)]
+enum ReadSize {
+    Listing,
+    Search,
+}
+
+impl ReadSize {
+    /// The most events returned.
+    fn max_events(self) -> usize {
+        match self {
+            Self::Listing => MAX_EVENTS,
+            Self::Search => MAX_SEARCH_EVENTS,
+        }
+    }
+
+    /// What Google is asked for. A listing asks for one more than it returns,
+    /// which shows that there are more. A search never reads past its limit.
+    fn requested_events(self) -> usize {
+        match self {
+            Self::Listing => MAX_EVENTS + 1,
+            Self::Search => MAX_SEARCH_EVENTS,
+        }
+    }
+
+    fn max_response_bytes(self) -> usize {
+        match self {
+            Self::Listing => MAX_RESPONSE_BYTES,
+            Self::Search => MAX_SEARCH_RESPONSE_BYTES,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -233,7 +271,6 @@ pub(crate) struct GoogleCalendar {
 impl GoogleCalendar {
     /// Reads the login file. An error here concerns Calendar only, and the
     /// caller must not let it stop Jarvis.
-    #[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
     pub(crate) fn new(config: &CalendarConfig) -> Result<Self, CalendarError> {
         let constant = |url| Url::parse(url).expect("a constant URL parses");
         Self::with_endpoints(config, constant(TOKEN_URL), constant(EVENTS_URL), true)
@@ -265,13 +302,31 @@ impl GoogleCalendar {
         })
     }
 
-    /// The events that overlap `from` to `to`, recurring ones expanded. The
-    /// times are sent in whole seconds.
-    #[cfg_attr(not(test), expect(dead_code, reason = "calendar 03 adds the caller"))]
+    /// The first events that overlap `from` to `to`, at most `MAX_EVENTS`,
+    /// recurring ones expanded. The times are sent in whole seconds.
     pub(crate) async fn events(
         &self,
         from: Timestamp,
         to: Timestamp,
+    ) -> Result<CalendarEvents, CalendarError> {
+        self.read_events(from, to, ReadSize::Listing).await
+    }
+
+    /// As [`Self::events`], but up to `MAX_SEARCH_EVENTS`, to search their
+    /// titles here. What is sent differs only in the limit (calendar P2).
+    pub(crate) async fn events_to_search(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<CalendarEvents, CalendarError> {
+        self.read_events(from, to, ReadSize::Search).await
+    }
+
+    async fn read_events(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        size: ReadSize,
     ) -> Result<CalendarEvents, CalendarError> {
         let mut url = self.events_url.clone();
         url.query_pairs_mut()
@@ -279,7 +334,7 @@ impl GoogleCalendar {
             .append_pair("timeMax", &format!("{to:.0}"))
             .append_pair("singleEvents", "true")
             .append_pair("orderBy", "startTime")
-            .append_pair("maxResults", &(MAX_EVENTS + 1).to_string())
+            .append_pair("maxResults", &size.requested_events().to_string())
             .append_pair("fields", EVENT_FIELDS);
 
         let token = match self.cached_token() {
@@ -297,7 +352,8 @@ impl GoogleCalendar {
         if !response.status().is_success() {
             return Err(CalendarError::Status(response.status()));
         }
-        listed(parsed(&bounded_body(response).await?)?)
+        let body = bounded_body(response, size.max_response_bytes()).await?;
+        listed(parsed(&body)?, size.max_events())
     }
 
     async fn read(&self, url: &Url, token: &Secret) -> Result<Response, CalendarError> {
@@ -331,10 +387,10 @@ impl GoogleCalendar {
         let requested_at = Instant::now();
         let response = send(request).await?;
         let status = response.status();
-        let body = bounded_body(response).await?;
+        let body = bounded_body(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             let ended = serde_json::from_slice::<TokenRefusal>(&body)
-                .is_ok_and(|refusal| refusal.error == "invalid_grant");
+                .is_ok_and(|refusal| LOGIN_ENDED.contains(&refusal.error.as_str()));
             return Err(if ended {
                 CalendarError::LoginExpired
             } else {
@@ -358,10 +414,10 @@ async fn send(request: RequestBuilder) -> Result<Response, CalendarError> {
 }
 
 /// Reads the body in chunks so a reply cannot be buffered without bound.
-async fn bounded_body(mut response: Response) -> Result<Vec<u8>, CalendarError> {
+async fn bounded_body(mut response: Response, limit: usize) -> Result<Vec<u8>, CalendarError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(CalendarError::http)? {
-        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+        if body.len() + chunk.len() > limit {
             return Err(CalendarError::TooLarge);
         }
         body.extend_from_slice(&chunk);
@@ -376,12 +432,12 @@ fn parsed<T: DeserializeOwned>(body: &[u8]) -> Result<T, CalendarError> {
     })
 }
 
-fn listed(reply: EventsReply) -> Result<CalendarEvents, CalendarError> {
-    let has_more = reply.items.len() > MAX_EVENTS || reply.next_page_token.is_some();
+fn listed(reply: EventsReply, max_events: usize) -> Result<CalendarEvents, CalendarError> {
+    let has_more = reply.items.len() > max_events || reply.next_page_token.is_some();
     let events = reply
         .items
         .into_iter()
-        .take(MAX_EVENTS)
+        .take(max_events)
         .map(|event| {
             Ok(CalendarEvent {
                 title: shortened(event.summary),

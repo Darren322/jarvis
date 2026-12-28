@@ -37,7 +37,6 @@ pub struct AppConfig {
     pub cues: CueConfig,
     pub panel: PanelConfig,
     /// `None` when no Calendar login file is named.
-    #[expect(dead_code, reason = "calendar 03 builds the client from it")]
     pub calendar: Option<CalendarConfig>,
 }
 

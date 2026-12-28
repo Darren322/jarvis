@@ -23,7 +23,9 @@ use wiremock::{
 };
 
 use crate::storage::Speaker;
+use crate::tools::calendar::{CalendarAccess, CalendarFailure};
 use crate::{
+    clients::google_calendar::GoogleCalendar,
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
@@ -984,6 +986,78 @@ async fn a_reminder_is_archived_and_joins_the_history_but_is_no_memory() {
 
     drop(connection);
     remove_archive(&path);
+}
+
+/// Calendar P4: the answer is kept in the archive and in this conversation, but
+/// an old appointment must never be recalled as current.
+#[tokio::test]
+async fn an_answer_from_the_calendar_is_archived_but_makes_no_memory_and_no_fact() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "token", "expires_in": 3600})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": []})))
+        .mount(&server)
+        .await;
+
+    // A call that succeeds and one that fails are treated alike.
+    for access in [
+        CalendarAccess::Ready(Box::new(GoogleCalendar::against(&server))),
+        CalendarAccess::Unusable(CalendarFailure::SignIn),
+    ] {
+        let model = MockCompletionModel::from_stream_turns([
+            vec![
+                MockStreamEvent::tool_call("call-1", "calendar", json!({"when": "today"})),
+                MockStreamEvent::final_response(Usage::new()),
+            ],
+            answer("You are free today."),
+        ]);
+        let builder = crate::tools::register(
+            AgentBuilder::new(model),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+        );
+        let builder =
+            crate::tools::register_calendar(builder, access, crate::features::panel::channel().0);
+        let assistant = Assistant::new(builder.build()).with_calendar();
+        let path = archive_path();
+        let mut session = ConversationSession::new(path.clone());
+        assert!(session.reset().await.is_ok());
+
+        let turn = session.respond(&assistant, "What's on today?").await;
+
+        assert!(turn.run.is_ok());
+        assert_eq!(turn.memory_state, Some(MemorySaveState::NotEligible));
+        assert_eq!(turn.current_source_id, None);
+        let facts = session.facts_repository().expect("archive is open");
+        assert_eq!(
+            facts
+                .next_unexamined_turn(&[])
+                .await
+                .expect("turns are readable"),
+            None
+        );
+
+        drop(facts);
+        drop(session);
+        let connection = Connection::open(&path).expect("archive database opens");
+        let count = |sql: &str| -> i64 {
+            connection
+                .query_row(sql, [], |row| row.get(0))
+                .expect("count query runs")
+        };
+        assert_eq!(count("SELECT COUNT(*) FROM turns"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM sources"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM memories"), 0);
+        drop(connection);
+        remove_archive(&path);
+    }
 }
 
 /// A reminder has no source to carry its links, so its place in the history has

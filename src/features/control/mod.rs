@@ -17,6 +17,7 @@ mod timer;
 mod tool_request;
 
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
+pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;
 pub(crate) use panel::{close_panel, show_panel};
 pub(crate) use report::show_report;
@@ -24,7 +25,7 @@ pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
     AnswerOutcome, TimerReaction, TimerTap, answer_tap, answer_timer, proposal_line, react_to,
 };
-pub(crate) use tool_request::{is_time_remark, must_call_tool};
+pub(crate) use tool_request::{asks_the_calendar, is_time_remark, must_call_tool};
 
 /// One user-facing line produced by a command.
 #[derive(Clone, Debug, Eq, PartialEq)]

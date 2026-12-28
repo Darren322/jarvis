@@ -1,4 +1,4 @@
-use super::{is_time_remark, mentions_timer, must_call_tool};
+use super::{asks_the_calendar, is_time_remark, mentions_timer, must_call_tool};
 
 /// Prompts whose answer Gemma made up while facts were saved, and their variants.
 #[test]
@@ -207,4 +207,83 @@ fn a_question_a_request_or_a_named_time_is_not_a_time_remark() {
 fn a_time_remark_may_come_with_two_other_words_but_not_three() {
     assert!(is_time_remark("good night, time to sleep"));
     assert!(!is_time_remark("good night Jarvis, time to sleep"));
+}
+
+#[test]
+fn a_question_about_the_calendar_is_one() {
+    for prompt in [
+        // Darren's example sentences (calendar C1 to C6).
+        "What's on my calendar today?",
+        "Do I have anything tomorrow morning?",
+        "When is my next meeting?",
+        "What does my week look like?",
+        "Am I free on Friday afternoon?",
+        "Where is my dentist appointment?",
+        // More of the same.
+        "Anything on tonight?",
+        "What am I doing next week?",
+        "When is mum's birthday dinner?",
+        "What time is my flight?",
+        "Do I have a haircut this week?",
+        "What's on this weekend?",
+        // As speech-to-text and a person may put them.
+        "Hey Jarvis, what's on today?",
+        "whats on tomorrow",
+        "When's my next appointment?",
+        "Wheres my dentist appointment",
+        "What is on on Friday?",
+        "Is there anything on Saturday evening?",
+        "What have I got on tomorrow?",
+        "What do I have today, Jarvis?",
+        "Am I busy this weekend?",
+        "Do I have any meetings?",
+        "Do you know when my dentist appointment is?",
+        "Can you tell me what's on my schedule?",
+        "Is there anything in my diary?",
+        "What's my day like?",
+        "When do I have my haircut?",
+        "What's my next meeting?",
+        "Good morning. What's on today?",
+    ] {
+        assert!(asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+#[test]
+fn a_prompt_that_only_sounds_like_one_is_not_a_calendar_question() {
+    for prompt in [
+        "I have a meeting at three, wish me luck",
+        "Set a timer for my meeting",
+        "When is my meeting timer ending?",
+        "What's the date?",
+        "What day is it tomorrow?",
+        "See you tomorrow",
+        "What's on the screen?",
+        "What's on TV tonight?",
+        "Did I tell you when my dentist appointment is?",
+        "Do you remember when my dentist appointment is?",
+        "What's the weather this week?",
+        "Am I tall?",
+        // Facts, not events.
+        "When is my birthday?",
+        "When is mum's birthday?",
+        "Where is my phone?",
+        "What time is dinner?",
+        "Do I have a dog?",
+        "What time is it?",
+        "Put dinner in my calendar",
+        "How is my day going to be",
+        "What's on your mind?",
+        "Do I have anything in the fridge?",
+        // Times the tool cannot read.
+        "When was my last meeting?",
+        "When did I mention the party?",
+        "What was on my calendar yesterday?",
+        "What was my week like?",
+        "What's on my calendar next month?",
+        "What's on my schedule last week?",
+        "Do I have any meetings next year?",
+    ] {
+        assert!(!asks_the_calendar(prompt), "{prompt}");
+    }
 }

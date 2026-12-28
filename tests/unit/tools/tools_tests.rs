@@ -7,7 +7,11 @@ use rig_core::{
     test_utils::{MockCompletionModel, MockStreamEvent},
 };
 
-use super::{ALLOWED_TOOLS, ToolAccess, register};
+use super::{
+    ALLOWED_TOOLS, ToolAccess,
+    calendar::{CalendarAccess, CalendarFailure},
+    offered_tools, register, register_calendar,
+};
 use crate::features::{panel, timers};
 
 /// Runs one turn with no Jarvis policy attached, so the request lists every
@@ -19,12 +23,13 @@ async fn registered_tools_match_the_allowed_list() {
         MockStreamEvent::final_response(Usage::new()),
     ]]);
     let handle = model.clone();
-    let agent = register(
+    let builder = register(
         AgentBuilder::new(model),
         panel::channel().0,
         timers::channel().0,
-    )
-    .build();
+    );
+    let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
+    let agent = register_calendar(builder, access, panel::channel().0).build();
 
     let mut stream = agent.runner("hello").stream().await;
     while let Some(item) = stream.next().await {
@@ -42,18 +47,28 @@ async fn registered_tools_match_the_allowed_list() {
         .collect();
     assert_eq!(
         registered, allowed,
-        "every tool must be both registered in `register` and listed in `ALLOWED_TOOLS`"
+        "every tool must be both registered and listed in `ALLOWED_TOOLS`"
     );
     assert_eq!(allowed.len(), ALLOWED_TOOLS.len(), "tool names are unique");
 }
 
 #[test]
-fn eight_tools_are_allowed() {
+fn only_calendar_is_left_out_without_a_calendar() {
+    let with: Vec<_> = offered_tools(true).collect();
+    let without: Vec<_> = offered_tools(false).collect();
+
+    assert_eq!(with.len(), ALLOWED_TOOLS.len());
+    assert_eq!(with.split_last(), Some((&"calendar", without.as_slice())));
+}
+
+#[test]
+fn nine_tools_are_allowed() {
     let names: BTreeSet<_> = ALLOWED_TOOLS.iter().map(|rule| rule.name).collect();
     assert_eq!(
         names,
         BTreeSet::from([
             "build_panel",
+            "calendar",
             "cancel_timer",
             "close_panel",
             "current_time",

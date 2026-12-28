@@ -136,11 +136,29 @@ impl ToolUse {
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
     agent: Agent,
+    /// Whether `agent` has the `calendar` tool, which only a configured
+    /// Calendar registers.
+    has_calendar: bool,
 }
 
 impl Assistant {
+    /// For an agent with the tools of `tools::register`.
     pub(crate) fn new(agent: Agent) -> Self {
-        Self { agent }
+        Self {
+            agent,
+            has_calendar: false,
+        }
+    }
+
+    /// Says that the agent also has the `calendar` tool
+    /// (`tools::register_calendar`).
+    pub(crate) fn with_calendar(mut self) -> Self {
+        self.has_calendar = true;
+        self
+    }
+
+    pub(crate) fn has_calendar(&self) -> bool {
+        self.has_calendar
     }
 
     /// Run Rig's native multi-turn stream and forward only visible text.
@@ -283,7 +301,10 @@ impl Assistant {
             .runner(prompt)
             .history(request_history)
             .add_hook(observer.clone())
-            .add_hook(JarvisPolicyHook { tools })
+            .add_hook(JarvisPolicyHook {
+                tools,
+                has_calendar: self.has_calendar,
+            })
             .max_turns(2)
             .tool_concurrency(1)
             .max_tokens(MAX_RESPONSE_TOKENS)

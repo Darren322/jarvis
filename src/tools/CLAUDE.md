@@ -1,6 +1,6 @@
 # Tools
 
-- **Adding a tool.** Everything lives in `src/tools/`; `App` calls `tools::register` once.
+- **Adding a tool.** Everything lives in `src/tools/`; `App` calls `tools::register` once, and `tools::register_calendar` when a Calendar login is configured.
   1. Implement `rig_agent::tool::Tool` with a typed `Args` struct carrying `#[serde(deny_unknown_fields)]`.
   2. Add `.tool(T)` to `tools::register`.
   3. Add `ToolRule::for_tool::<T>()` to `ALLOWED_TOOLS`. `registered_tools_match_the_allowed_list` fails if steps 2 and 3 disagree.

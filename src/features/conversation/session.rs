@@ -1,5 +1,6 @@
 use std::{path::PathBuf, time::Duration};
 
+use rig_agent::tool::Tool;
 use rig_core::message::Message;
 use tokio::{sync::mpsc, time::Instant};
 
@@ -14,6 +15,7 @@ use crate::storage::{
     MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository, ToolOutcome,
     ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
 };
+use crate::tools::calendar::CalendarTool;
 
 /// Stands in for the first prompt in the start-up warm-up: the server caches the
 /// request up to where this differs from what Darren will say.
@@ -168,10 +170,19 @@ impl ConversationSession {
             )
             .await;
 
+        let report = match &run {
+            Ok(run) => &run.report,
+            Err(error) => &error.report,
+        };
         // A run Jarvis starts itself (a timer's reminder) is archived, but its
-        // prompt is not Darren's, so it is no memory (memory-quality D2).
+        // prompt is not Darren's, so it is no memory (memory-quality D2). Nor is
+        // an answer from the calendar: an old appointment could be recalled as
+        // current (calendar P4).
         let completed_eligibility = match tools {
             ToolUse::Forbidden => MemoryEligibility::ArchiveOnly,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required if read_calendar(report) => {
+                MemoryEligibility::ArchiveOnly
+            }
             ToolUse::Offered | ToolUse::Remark | ToolUse::Required => MemoryEligibility::Eligible,
         };
         let (outcome, eligibility) = match &run {
@@ -185,10 +196,6 @@ impl ConversationSession {
             merge_source_dependencies(&excluded, &recall.source_ids)
         } else {
             Vec::new()
-        };
-        let report = match &run {
-            Ok(run) => &run.report,
-            Err(error) => &error.report,
         };
         let report = turn_report(report, tools, searched_memory);
         let (turn_id, current_source, archive_error, lineage_suppressed, memory_state) =
@@ -322,6 +329,14 @@ impl ConversationSession {
         }
         Ok(())
     }
+}
+
+/// Whether the run called `calendar`, however the call went.
+fn read_calendar(report: &RunReport) -> bool {
+    report
+        .tool_stages
+        .iter()
+        .any(|stage| stage.name == CalendarTool::NAME)
 }
 
 /// What is saved about a run with its turn (turn-reports D2 to D4). The only text

@@ -1,0 +1,204 @@
+//! The range a question asks about, worked out from the time now, so the model
+//! never does date arithmetic.
+
+use jiff::{
+    Timestamp, ToSpan, Zoned,
+    civil::{Date, Weekday},
+    tz::TimeZone,
+};
+use serde::Deserialize;
+
+/// How far `next_event` and a search by name look.
+pub(super) const DAYS_AHEAD: i64 = 60;
+/// The end of the morning.
+const NOON_HOUR: i8 = 12;
+/// The end of the afternoon, and the start of tonight.
+const EVENING_HOUR: i8 = 18;
+/// A day as it is said: `Friday 1 January`.
+pub(super) const DAY_FORMAT: &str = "%A %-d %B";
+
+/// The day or week the model may ask about, in the order the schema lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Today,
+    Tonight,
+    Tomorrow,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+    ThisWeekend,
+    ThisWeek,
+    NextWeek,
+    NextEvent,
+}
+
+/// A part of one day. A range of several days ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DayPart {
+    /// To noon.
+    Morning,
+    /// Noon to 18:00.
+    Afternoon,
+    /// From 18:00.
+    Evening,
+}
+
+/// From `from` up to `to`, which is always later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Range {
+    pub(super) from: Timestamp,
+    pub(super) to: Timestamp,
+}
+
+impl Range {
+    /// Whether naming the day of each event in this range would say nothing.
+    pub(super) fn covers_one_day(self, zone: &TimeZone) -> bool {
+        // `to` is the first instant outside the range.
+        let last = self.to.checked_sub(1.nanosecond()).unwrap_or(self.to);
+        self.from.to_zoned(zone.clone()).date() == last.to_zoned(zone.clone()).date()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) range: Range,
+    /// What was asked, in words: `Friday 1 January, afternoon`.
+    pub(super) words: String,
+}
+
+/// The range `when` and `part` mean at `now`, in the time zone of `now`.
+pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
+    let today = now.date();
+    let zone = now.time_zone();
+    let weekday = |target| {
+        let days = today.weekday().until(target);
+        one_day(None, later(today, days.into()), part, now)
+    };
+    match when {
+        When::Today => one_day(Some("today"), today, part, now),
+        When::Tonight => Asked {
+            range: Range {
+                from: at(today, EVENING_HOUR, zone),
+                to: at(later(today, 1), 0, zone),
+            },
+            words: format!("tonight, {}", day(today)),
+        },
+        When::Tomorrow => one_day(Some("tomorrow"), later(today, 1), part, now),
+        When::Monday => weekday(Weekday::Monday),
+        When::Tuesday => weekday(Weekday::Tuesday),
+        When::Wednesday => weekday(Weekday::Wednesday),
+        When::Thursday => weekday(Weekday::Thursday),
+        When::Friday => weekday(Weekday::Friday),
+        When::Saturday => weekday(Weekday::Saturday),
+        When::Sunday => weekday(Weekday::Sunday),
+        When::ThisWeekend => this_weekend(now),
+        When::ThisWeek => {
+            let sunday = later(today, today.weekday().until(Weekday::Sunday).into());
+            Asked {
+                range: Range {
+                    from: now.timestamp(),
+                    to: at(later(sunday, 1), 0, zone),
+                },
+                words: format!("this week, up to {}", day(sunday)),
+            }
+        }
+        When::NextWeek => {
+            // On a Monday, next week is the one after this one.
+            let days = match today.weekday().until(Weekday::Monday) {
+                0 => 7,
+                days => days,
+            };
+            let monday = later(today, days.into());
+            Asked {
+                range: Range {
+                    from: at(monday, 0, zone),
+                    to: at(later(monday, 7), 0, zone),
+                },
+                words: format!("next week, {} to {}", day(monday), day(later(monday, 6))),
+            }
+        }
+        When::NextEvent => Asked {
+            range: ahead(now),
+            words: "the next event".to_owned(),
+        },
+    }
+}
+
+/// From now to the end of the day [`DAYS_AHEAD`] days from today.
+pub(super) fn ahead(now: &Zoned) -> Range {
+    Range {
+        from: now.timestamp(),
+        to: at(later(now.date(), DAYS_AHEAD + 1), 0, now.time_zone()),
+    }
+}
+
+/// One day or one part of it. Only today without a part starts at `now`.
+fn one_day(name: Option<&str>, date: Date, part: Option<DayPart>, now: &Zoned) -> Asked {
+    let zone = now.time_zone();
+    let hour = |hour| at(date, hour, zone);
+    let midnight_after = at(later(date, 1), 0, zone);
+    let (from, to, part) = match part {
+        None if date == now.date() => (now.timestamp(), midnight_after, ""),
+        None => (hour(0), midnight_after, ""),
+        Some(DayPart::Morning) => (hour(0), hour(NOON_HOUR), ", morning"),
+        Some(DayPart::Afternoon) => (hour(NOON_HOUR), hour(EVENING_HOUR), ", afternoon"),
+        Some(DayPart::Evening) => (hour(EVENING_HOUR), midnight_after, ", evening"),
+    };
+    let words = match name {
+        Some(name) => format!("{name}, {}{part}", day(date)),
+        None => format!("{}{part}", day(date)),
+    };
+    Asked {
+        range: Range { from, to },
+        words,
+    }
+}
+
+/// Saturday and Sunday, or what is left of them.
+fn this_weekend(now: &Zoned) -> Asked {
+    let today = now.date();
+    let zone = now.time_zone();
+    let saturday = match today.weekday() {
+        Weekday::Sunday => today.saturating_sub(1.day()),
+        weekday => later(today, weekday.until(Weekday::Saturday).into()),
+    };
+    let sunday = later(saturday, 1);
+    let words = if today == sunday {
+        format!("this weekend, {}", day(sunday))
+    } else {
+        format!("this weekend, {} to {}", day(saturday), day(sunday))
+    };
+    Asked {
+        range: Range {
+            from: at(saturday, 0, zone).max(now.timestamp()),
+            to: at(later(sunday, 1), 0, zone),
+        },
+        words,
+    }
+}
+
+fn later(date: Date, days: i64) -> Date {
+    date.saturating_add(days.days())
+}
+
+fn day(date: Date) -> String {
+    date.strftime(DAY_FORMAT).to_string()
+}
+
+/// `hour` on `date` in `zone`. A time the clocks skip moves forward.
+fn at(date: Date, hour: i8, zone: &TimeZone) -> Timestamp {
+    // Only a date at the end of jiff's range has no instant.
+    date.at(hour, 0, 0, 0)
+        .to_zoned(zone.clone())
+        .map_or(Timestamp::MAX, |zoned| zoned.timestamp())
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/tools/calendar/dates_tests.rs"]
+mod tests;
