@@ -421,7 +421,7 @@ async fn a_success_between_failures_resets_the_failure_count() {
 }
 
 #[test]
-fn a_device_or_playback_failure_is_recoverable_and_the_next_answer_is_accepted() {
+fn a_playback_failure_is_recoverable_and_the_next_answer_is_accepted() {
     let mut speech = idle_speech();
 
     speech.count_failure_and_reset_player();
@@ -1072,4 +1072,68 @@ async fn an_opening_that_failed_while_nobody_waited_is_dropped_so_the_device_is_
     assert!(speech.player_initialization.is_none());
     assert!(speech.player.is_none());
     assert_eq!(speech.health, SpeechHealth::Ready);
+}
+
+/// A player on no device, whose device has already failed when `has_failed`.
+fn player_without_a_device(has_failed: bool) -> AudioPlayer {
+    let (mixer, _source) = mixer::mixer(
+        1.try_into().expect("nonzero channel count"),
+        rate(44_100).for_rodio(),
+    );
+    AudioPlayer::from_mixer(mixer, (), Arc::new(AtomicBool::new(has_failed)))
+}
+
+#[tokio::test]
+async fn a_missing_speaker_never_disables_speech_and_the_first_answer_after_it_is_back_is_heard() {
+    let mut speech = idle_speech();
+
+    for answer in 0..=MAX_CONSECUTIVE_SPEECH_FAILURES {
+        speech.player_initialization = Some(tokio::spawn(async {
+            Err(PlaybackError::RequestedDeviceNotFound("speaker".to_owned()))
+        }));
+        assert!(matches!(
+            speech.ensure_player().await,
+            Err(SpeechError::Playback(
+                PlaybackError::RequestedDeviceNotFound(_)
+            ))
+        ));
+        assert_eq!(speech.health, SpeechHealth::Ready, "answer {answer}");
+    }
+
+    speech.player_initialization = Some(tokio::spawn(async { Ok(player_without_a_device(false)) }));
+    speech.ensure_player().await.expect("the speaker is back");
+    assert!(speech.player.is_some());
+}
+
+#[tokio::test]
+async fn a_speaker_lost_mid_answer_ends_the_answer_but_is_not_counted() {
+    let mut speech = idle_speech();
+
+    for answer in 0..=MAX_CONSECUTIVE_SPEECH_FAILURES {
+        speech.player = Some(player_without_a_device(true));
+        assert!(matches!(
+            speech.check_playback(&PlaybackClock::new()),
+            Err(SpeechError::PlaybackDeviceFailed)
+        ));
+        assert!(speech.player.is_none(), "the device is opened again");
+        assert_eq!(speech.health, SpeechHealth::Ready, "answer {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_speaker_does_not_clear_the_failures_already_counted() {
+    let mut speech = idle_speech();
+    fail_one_answer(&mut speech).await;
+
+    speech.player = Some(player_without_a_device(true));
+    speech
+        .check_playback(&PlaybackClock::new())
+        .expect_err("the device failed");
+
+    assert_eq!(
+        speech.health,
+        SpeechHealth::Recovering {
+            consecutive_failures: 1
+        }
+    );
 }

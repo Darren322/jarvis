@@ -36,7 +36,7 @@ Jarvis starts speaking while Gemma is still generating. Synthesis and playback o
 | S1 | This spec comes before push-to-talk T2–T6. T0, T1 and T5 stay done. |
 | S2 | Measure first: R0 adds time to first text, time to first audio and the synthesis real-time factor; the latency target is fixed from that baseline. |
 | S3 | Keep Supertonic unless R0 shows it cannot synthesize faster than real time on the Pi. Only then compare Piper (R4). |
-| S4 | Recovery: show the real cause; restart the worker on the next answer; disable after 3 consecutive failures with a clear notice. State is an enum (`Ready`, `Recovering`, `Disabled`), not a bool. |
+| S4 | Recovery: show the real cause; restart the worker on the next answer; disable after 3 consecutive failures with a clear notice. A missing or lost speaker does not count (changed by Darren, 2026-12-28: Jarvis now runs as a service, and the USB speaker drops off and comes back). State is an enum (`Ready`, `Recovering`, `Disabled`), not a bool. |
 | S5 | Chunking: the first chunk is cut at the first sentence end or clause break (`,` `;` `:`) once at least about 40 characters have arrived; later chunks are whole sentences; anything longer than about 300 characters is force-split at a word boundary. |
 | S6 | Pipeline: text stream, then chunker, then a **bounded** queue, then one synthesis at a time on the single worker while the previous chunk plays, with no gaps. `/stop` and a new prompt clear the queue and the current playback. The 700 ms lead-in noise plays once per answer, not per chunk. |
 | S7 | Engineering practice per AGENTS.md: reuse rodio's queueing (`Sink`/`Player` append) rather than a hand-written mixer; no new crates without approval. |

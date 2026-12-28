@@ -25,7 +25,9 @@ use super::{
     tts_worker::{TtsWorker, WorkerError},
 };
 
-/// Worker failures in a row that disable speech for the session; a success resets the count.
+/// Failures in a row that disable speech for the session; a success resets the count.
+/// A missing or lost speaker is not counted (S4): the next answer opens it again, so
+/// the voice comes back with the speaker, however many answers it missed.
 const MAX_CONSECUTIVE_SPEECH_FAILURES: u8 = 3;
 /// Limit for one chunk of text, checked per chunk; an answer has no limit of its own.
 const MAX_SPEECH_TEXT_BYTES: usize = 4 * 1024;
@@ -346,11 +348,8 @@ impl SpeechOutput {
             // The device went away since the last answer: on the Pi the USB speaker
             // drops off the bus and comes back (8 times in 3 days, seen 2026-11-26).
             // Open it again now, so this answer is heard instead of lost; a device
-            // that is still gone fails here, and that counts as the one failure.
-            if let Some(player) = self.player.as_mut() {
-                player.stop();
-            }
-            self.player = None;
+            // that is still gone fails here, which is not counted.
+            self.reset_player();
             self.ensure_player().await?;
         }
 
@@ -406,7 +405,11 @@ impl SpeechOutput {
                 .append(validated.samples, validated.sample_rate)
             {
                 self.active = None;
-                self.count_failure_and_reset_player();
+                if matches!(error, PlaybackError::DeviceFailed) {
+                    self.reset_player();
+                } else {
+                    self.count_failure_and_reset_player();
+                }
                 return Err(SpeechError::Playback(error));
             }
             if let Some(started) = first_chunk {
@@ -556,16 +559,17 @@ impl SpeechOutput {
     /// Ends the answer with an error if the device failed or queued audio is overdue.
     fn check_playback(&mut self, clock: &PlaybackClock) -> Result<(), SpeechError> {
         let player = self.player.as_ref().expect("audio output initialized");
-        let failure = if player.has_device_failed() {
-            SpeechError::PlaybackDeviceFailed
-        } else if player.is_playing() && clock.is_overdue() {
-            SpeechError::PlaybackTimedOut
-        } else {
-            return Ok(());
-        };
-        self.active = None;
-        self.count_failure_and_reset_player();
-        Err(failure)
+        if player.has_device_failed() {
+            self.active = None;
+            self.reset_player();
+            return Err(SpeechError::PlaybackDeviceFailed);
+        }
+        if player.is_playing() && clock.is_overdue() {
+            self.active = None;
+            self.count_failure_and_reset_player();
+            return Err(SpeechError::PlaybackTimedOut);
+        }
+        Ok(())
     }
 
     fn is_playing(&self) -> bool {
@@ -700,8 +704,8 @@ impl SpeechOutput {
                 Ok(())
             }
             Ok(Ok(Err(error))) => {
+                // The speaker is not there; not counted, so the next answer tries again.
                 self.player_initialization = None;
-                self.health.record_failure();
                 Err(SpeechError::Playback(error))
             }
             Ok(Err(_)) => {
@@ -911,14 +915,19 @@ impl SpeechOutput {
         }
     }
 
-    /// Counts a failed answer and drops the audio player so the next answer opens the
-    /// device again; a USB device can glitch and recover.
+    /// Counts a failed answer and resets the player.
     fn count_failure_and_reset_player(&mut self) {
+        self.reset_player();
+        self.health.record_failure();
+    }
+
+    /// Drops the audio player so the next answer opens the device again; a USB device
+    /// can glitch and recover.
+    fn reset_player(&mut self) {
         if let Some(player) = self.player.as_mut() {
             player.stop();
         }
         self.player = None;
-        self.health.record_failure();
     }
 
     fn active_directory_path(&self) -> Option<PathBuf> {
