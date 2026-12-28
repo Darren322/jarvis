@@ -67,10 +67,6 @@ impl ConversationArchive {
     }
 
     /// How each turn went (turn-reports spec), on the same SQLite worker.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "turn-reports 02 writes first audio through it")
-    )]
     pub(crate) fn turn_reports_repository(&self) -> TurnReportsRepository {
         TurnReportsRepository {
             connection: self.connection.clone(),

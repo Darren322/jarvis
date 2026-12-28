@@ -175,10 +175,6 @@ impl TurnReportsRepository {
     /// Adds the time to first audio to `turn`'s report. It is written once: for a
     /// report that has one, or a turn without a report, this changes nothing and
     /// is not an error.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "turn-reports 02 calls it when speech settles")
-    )]
     pub(crate) async fn set_first_audio(
         &self,
         turn: TurnId,

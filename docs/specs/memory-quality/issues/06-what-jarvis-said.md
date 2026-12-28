@@ -1,9 +1,9 @@
 # 06: "What did you recommend?" finds Jarvis's own reply
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US5
 Blocked by: 03, 04 (04 edits the same `recall.rs`)
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/features/memory/{recall,mod}.rs`, `src/storage/memory_repository/{memories,types}.rs`, the `RecallMode` lines in `src/interfaces/cli/repl/mod.rs` and `src/features/conversation/session.rs`, and the tests that mirror them
 Traces to: D4, D5
 

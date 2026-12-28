@@ -6,12 +6,13 @@ use tokio::{sync::mpsc, time::Instant};
 use super::history::{History, Recorded, merge_source_dependencies};
 use crate::features::assistant::{
     Assistant, AssistantError, AssistantRun, AssistantRunError, AssistantTextDelta, CacheWarmup,
-    ToolUse,
+    CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
 use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_message};
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, FactsRepository, MemoryEligibility, MemoryRepository,
-    MemorySaveState, SourceId, StorageError, TimersRepository,
+    MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository, ToolOutcome,
+    ToolReport, TurnId, TurnKind, TurnReport,
 };
 
 /// Stands in for the first prompt in the start-up warm-up: the server caches the
@@ -41,6 +42,9 @@ pub(crate) struct ConversationTurn {
     pub(crate) archive_error: Option<StorageError>,
     pub(crate) memory_state: Option<MemorySaveState>,
     pub(crate) current_source_id: Option<SourceId>,
+    /// The archived turn, whether the run succeeded or not; `None` when nothing was
+    /// saved. First audio is added to its report later.
+    pub(crate) turn_id: Option<TurnId>,
     /// Set when this turn trimmed the history: the start of the next request, for
     /// the caller to send ahead with `Assistant::warm_cache`.
     pub(crate) cache_warmup: Option<CacheWarmup>,
@@ -125,6 +129,7 @@ impl ConversationSession {
         deltas: mpsc::Sender<AssistantTextDelta>,
     ) -> ConversationTurn {
         let excluded = self.history.source_ids();
+        let searched_memory = matches!((recall_mode, memory), (RecallMode::Search, Some(_)));
         let recall = match (recall_mode, memory) {
             (RecallMode::Skip, _) => RecallSnapshot::default(),
             (RecallMode::Search, Some(memory)) => memory.recall(prompt, &excluded).await,
@@ -172,21 +177,27 @@ impl ConversationSession {
         } else {
             Vec::new()
         };
-        let (current_source, archive_error, lineage_suppressed, memory_state) =
+        let report = match &run {
+            Ok(run) => &run.report,
+            Err(error) => &error.report,
+        };
+        let report = turn_report(report, tools, searched_memory);
+        let (turn_id, current_source, archive_error, lineage_suppressed, memory_state) =
             match self.archive.as_ref() {
                 Some(archive) => match archive
-                    .append_turn(prompt, outcome, eligibility, &dependencies, None)
+                    .append_turn(prompt, outcome, eligibility, &dependencies, Some(report))
                     .await
                 {
                     Ok(receipt) => (
+                        Some(receipt.turn_id),
                         receipt.source_id,
                         None,
                         receipt.memory == MemorySaveState::Suppressed,
                         Some(receipt.memory),
                     ),
-                    Err(error) => (None, Some(error), false, None),
+                    Err(error) => (None, None, Some(error), false, None),
                 },
-                None => (None, None, false, None),
+                None => (None, None, None, false, None),
             };
         let recorded = if lineage_suppressed {
             // The answer was generated against lineage SQLite rejected as stale;
@@ -226,6 +237,7 @@ impl ConversationSession {
             // Set for a suppressed turn too: Darren's words are saved, so "forget
             // that" has to reach them. Only a completed, eligible turn has one.
             current_source_id: current_source,
+            turn_id,
             cache_warmup,
         }
     }
@@ -269,7 +281,24 @@ impl ConversationSession {
         Some(CacheWarmup::new(earlier_history, prompt).with_facts(facts))
     }
 
-    /// Saves a safe, non-eligible outcome when terminal output fails mid-stream.
+    /// Adds the time to first audio to an archived turn's report, once its speech has
+    /// settled (turn-reports D6). With no archive there is nothing to add it to.
+    pub(crate) async fn record_first_audio(
+        &self,
+        turn: TurnId,
+        first_audio: Duration,
+    ) -> Result<(), StorageError> {
+        if let Some(archive) = self.archive.as_ref() {
+            archive
+                .turn_reports_repository()
+                .set_first_audio(turn, first_audio)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Saves a safe, non-eligible outcome when terminal output fails mid-stream. It
+    /// has no report: the run was cut off (turn-reports D1).
     pub(crate) async fn record_interrupted(&self, prompt: &str) -> Result<(), StorageError> {
         if let Some(archive) = self.archive.as_ref() {
             archive
@@ -283,6 +312,46 @@ impl ConversationSession {
                 .await?;
         }
         Ok(())
+    }
+}
+
+/// What is saved about a run with its turn (turn-reports D2 to D4). The only text
+/// copied is the tool's name, never its arguments, its result or any reasoning.
+fn turn_report(report: &RunReport, tools: ToolUse, searched_memory: bool) -> TurnReport {
+    TurnReport {
+        kind: match tools {
+            ToolUse::Forbidden => TurnKind::Reminder,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required => TurnKind::Prompt,
+        },
+        total: report.elapsed,
+        searched_memory,
+        // Policy allows one call, so a later stage could only be a refusal.
+        tool: report.tool_stages.first().map(|stage| ToolReport {
+            name: stage.name.clone(),
+            outcome: match stage.outcome {
+                ToolStageOutcome::Incomplete => ToolOutcome::Incomplete,
+                ToolStageOutcome::Success => ToolOutcome::Success,
+                ToolStageOutcome::Error => ToolOutcome::Error,
+                ToolStageOutcome::Refused => ToolOutcome::Refused,
+                ToolStageOutcome::Skipped => ToolOutcome::Skipped,
+            },
+            elapsed: stage.elapsed,
+        }),
+        stages: report.model_stages.iter().map(model_stage_report).collect(),
+    }
+}
+
+fn model_stage_report(stage: &ModelStage) -> ModelStageReport {
+    let usage = match &stage.usage {
+        CallUsage::Unavailable => None,
+        CallUsage::Normalized(usage) => Some(usage),
+    };
+    ModelStageReport {
+        elapsed: stage.elapsed,
+        first_text: stage.first_text,
+        input_tokens: usage.map(|usage| usage.input_tokens),
+        cached_input_tokens: usage.map(|usage| usage.cached_input_tokens),
+        output_tokens: usage.map(|usage| usage.output_tokens),
     }
 }
 

@@ -16,7 +16,7 @@ use crate::interfaces::cli::diagnostics::{
 };
 use crate::interfaces::cli::input::{InputLine, InputReader, Taps, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
-use crate::storage::{SourceId, TimerId, TimerState};
+use crate::storage::{SourceId, TimerId, TimerState, TurnId};
 
 use super::InputFuture;
 use super::speech::{
@@ -101,6 +101,9 @@ pub(super) struct PromptEnd {
     /// Whether the model run succeeded, so the turn can become the "forget that" focus.
     pub(super) succeeded: bool,
     pub(super) current_source_id: Option<SourceId>,
+    /// The archived turn, which its first audio is added to; `None` when nothing
+    /// was saved, as for a dropped answer.
+    pub(super) turn_id: Option<TurnId>,
     /// How speech ended; `None` when this answer was not spoken.
     pub(super) speech: Option<SpokenOutcome>,
     /// A tap ended this prompt, so the loop listens next. The state is left where it
@@ -373,31 +376,30 @@ where
                 let tapped = matches!(wait, SpeechWait::Tapped { .. });
                 spoken = Some(SpokenOutcome { wait, first_audio });
                 if tapped {
-                    let (succeeded, current_source_id) = match finished {
-                        Some(end) => (end.succeeded, end.current_source_id),
+                    let end = match finished {
+                        Some(end) => end,
                         None if text.is_storing() => {
-                            let end = text
-                                .land(
-                                    presenter,
-                                    &mut proposal,
-                                    Warming {
-                                        assistant,
-                                        task: &mut *warmup,
-                                    },
-                                )
-                                .await?;
-                            (end.succeeded, end.current_source_id)
+                            text.land(
+                                presenter,
+                                &mut proposal,
+                                Warming {
+                                    assistant,
+                                    task: &mut *warmup,
+                                },
+                            )
+                            .await?
                         }
                         // Still being written: dropped with the voice, never archived.
                         None => {
                             drop(text);
                             presenter.failed(ANSWER_DROPPED)?;
-                            (false, None)
+                            FinishedTurn::DROPPED
                         }
                     };
                     return Ok(PromptEnd {
-                        succeeded,
-                        current_source_id,
+                        succeeded: end.succeeded,
+                        current_source_id: end.current_source_id,
+                        turn_id: end.turn_id,
                         speech: spoken,
                         listen_next: true,
                         prompt_shown,
@@ -437,27 +439,26 @@ where
                 if !tap_ends_prompt(AssistantState::Thinking) {
                     continue;
                 }
-                let (succeeded, current_source_id) = if text.is_storing() {
-                    let end = text
-                        .land(
-                            presenter,
-                            &mut proposal,
-                            Warming {
-                                assistant,
-                                task: &mut *warmup,
-                            },
-                        )
-                        .await?;
-                    (end.succeeded, end.current_source_id)
+                let end = if text.is_storing() {
+                    text.land(
+                        presenter,
+                        &mut proposal,
+                        Warming {
+                            assistant,
+                            task: &mut *warmup,
+                        },
+                    )
+                    .await?
                 } else {
                     // Dropped mid-run: never archived, and the history is untouched.
                     drop(text);
                     presenter.failed(ANSWER_DROPPED)?;
-                    (false, None)
+                    FinishedTurn::DROPPED
                 };
                 return Ok(PromptEnd {
-                    succeeded,
-                    current_source_id,
+                    succeeded: end.succeeded,
+                    current_source_id: end.current_source_id,
+                    turn_id: end.turn_id,
                     speech: spoken,
                     listen_next: true,
                     prompt_shown: false,
@@ -511,6 +512,7 @@ where
     Ok(PromptEnd {
         succeeded: end.succeeded,
         current_source_id: end.current_source_id,
+        turn_id: end.turn_id,
         speech: spoken,
         listen_next: false,
         prompt_shown,
@@ -526,6 +528,16 @@ struct Warming<'a> {
 struct FinishedTurn {
     succeeded: bool,
     current_source_id: Option<SourceId>,
+    turn_id: Option<TurnId>,
+}
+
+impl FinishedTurn {
+    /// An answer dropped before it was archived: there is no turn (turn-reports P1).
+    const DROPPED: Self = Self {
+        succeeded: false,
+        current_source_id: None,
+        turn_id: None,
+    };
 }
 
 /// Handles the response completing: shows the text still buffered, tells speech the
@@ -564,6 +576,7 @@ where
         archive_error,
         memory_state,
         current_source_id,
+        turn_id,
         cache_warmup,
     } = turn;
     if let Some(cache_warmup) = cache_warmup {
@@ -600,6 +613,7 @@ where
     Ok(FinishedTurn {
         succeeded,
         current_source_id,
+        turn_id,
     })
 }
 

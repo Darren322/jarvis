@@ -24,7 +24,9 @@ use tokio::sync::mpsc;
 
 pub(crate) use error::AssistantError;
 pub(crate) use note_facts::FactExtractor;
-pub(crate) use run_report::{AssistantRun, AssistantRunError, CallUsage, ModelStage, RunReport};
+pub(crate) use run_report::{
+    AssistantRun, AssistantRunError, CallUsage, ModelStage, RunReport, ToolStageOutcome,
+};
 
 use policy_hook::JarvisPolicyHook;
 use run_observer::RunObserver;

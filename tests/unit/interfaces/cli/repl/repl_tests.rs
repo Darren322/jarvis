@@ -796,9 +796,9 @@ async fn run_with_sources(
 }
 
 /// `run_with_sources`, with a timer service as well (timers 06 and 08).
-async fn run_with_timers(
+async fn run_with_timers<S: SpeechControl>(
     harness: &mut Harness,
-    speech: &mut Option<FailingSpeech>,
+    speech: &mut Option<S>,
     taps: Taps,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
@@ -2896,7 +2896,7 @@ async fn a_timer_that_ends_while_idle_gets_a_reminder_run_with_no_tools() {
 
     let shown = run_with_timers(
         &mut harness,
-        &mut None,
+        &mut None::<FailingSpeech>,
         Taps::none(),
         no_announcements(),
         None,
@@ -2925,5 +2925,443 @@ async fn a_timer_that_ends_while_idle_gets_a_reminder_run_with_no_tools() {
     assert!(
         prompt.contains("My timer 'Time to sleep', set at ") && prompt.contains("has just ended"),
         "{prompt}"
+    );
+}
+
+// ---- time to first audio is saved with the turn (turn-reports 02) ----------------------
+
+/// A speech output that plays: playback starts with the first chunk. Once the text is
+/// complete it ends when `release` fires, or never without one.
+struct PlayedSpeech {
+    release: Option<oneshot::Receiver<()>>,
+}
+
+impl SpeechControl for PlayedSpeech {
+    type Error = std::io::Error;
+
+    fn is_disabled(&self) -> bool {
+        false
+    }
+
+    async fn speak(
+        &mut self,
+        mut chunks: mpsc::Receiver<String>,
+        playback_started: oneshot::Sender<()>,
+    ) -> Result<(), Self::Error> {
+        let mut playback_started = Some(playback_started);
+        while chunks.recv().await.is_some() {
+            if let Some(started) = playback_started.take() {
+                let _ = started.send(());
+            }
+        }
+        match self.release.take() {
+            Some(release) => release
+                .await
+                .map_err(|_| std::io::Error::other("test release sender dropped")),
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn cancel(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Speech that plays until something ends it.
+fn endless_speech() -> Option<PlayedSpeech> {
+    Some(PlayedSpeech { release: None })
+}
+
+/// The first sentence is spoken while the rest of the answer is still being written.
+fn two_sentence_answer() -> Vec<MockStreamEvent> {
+    vec![
+        MockStreamEvent::text("The first sentence is long enough to be spoken early. "),
+        MockStreamEvent::text("The second one ends the answer."),
+        MockStreamEvent::final_response(Usage::new()),
+    ]
+}
+
+/// `run_with_taps` for any speech double.
+async fn run_speaking<S: SpeechControl>(
+    harness: &mut Harness,
+    speech: &mut Option<S>,
+    taps: Taps,
+    script: impl AsyncFnOnce(&mut Driver),
+) -> Vec<Shown> {
+    run_with_timers(
+        harness,
+        speech,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        script,
+    )
+    .await
+}
+
+fn archive_file(harness: &Harness) -> PathBuf {
+    harness._archive_dir.path().join("conversation.sqlite3")
+}
+
+/// Holds the archive's write lock, so no turn and no report can be saved until the
+/// returned connection runs `ROLLBACK`. Reading still works.
+fn hold_archive_writes(archive: &Path) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open(archive).expect("the archive opens");
+    connection
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("the write lock is free");
+    connection
+}
+
+fn release_archive_writes(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch("ROLLBACK")
+        .expect("the lock is released");
+}
+
+#[derive(Debug, PartialEq)]
+struct SavedTurn {
+    prompt: String,
+    outcome: String,
+    /// `None` when the turn has no report.
+    kind: Option<String>,
+    /// Only whether it was saved: a mocked run can take under a millisecond.
+    has_first_audio: bool,
+}
+
+fn saved_turns(harness: &Harness) -> Vec<SavedTurn> {
+    let connection = rusqlite::Connection::open(archive_file(harness)).expect("the archive opens");
+    let mut statement = connection
+        .prepare(
+            "SELECT t.user_text, t.outcome, r.kind, r.first_audio_ms IS NOT NULL
+             FROM turns t LEFT JOIN turn_reports r ON r.turn_id = t.id ORDER BY t.id",
+        )
+        .expect("the query prepares");
+    statement
+        .query_map([], |row| {
+            Ok(SavedTurn {
+                prompt: row.get(0)?,
+                outcome: row.get(1)?,
+                kind: row.get(2)?,
+                has_first_audio: row.get(3)?,
+            })
+        })
+        .expect("the query runs")
+        .collect::<rusqlite::Result<_>>()
+        .expect("the rows are readable")
+}
+
+fn saved_prompt(prompt: &str, outcome: &str, has_first_audio: bool) -> SavedTurn {
+    SavedTurn {
+        prompt: prompt.to_owned(),
+        outcome: outcome.to_owned(),
+        kind: Some("prompt".to_owned()),
+        has_first_audio,
+    }
+}
+
+async fn wait_for_the_answer(driver: &mut Driver, answer: &str) {
+    let answer = Shown::Answer(answer.to_owned());
+    while !driver.screen.shown.borrow().contains(&answer) {
+        driver.screen.changed.notified().await;
+    }
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_after_speech_that_finished() {
+    let mut harness = harness().await;
+    let (release_sender, release) = oneshot::channel();
+    let mut speech = Some(PlayedSpeech {
+        release: Some(release),
+    });
+
+    run_speaking(&mut harness, &mut speech, Taps::none(), async |user| {
+        user.type_(b"hello\n").await;
+        user.wait_for(AssistantState::Speaking).await;
+        release_sender.send(()).expect("speech is still playing");
+        user.wait_for(AssistantState::Idle).await;
+    })
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", true)]
+    );
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_after_speech_stopped_while_the_text_was_still_being_saved() {
+    let mut harness = harness_answering(vec![two_sentence_answer()]).await;
+    let archive = archive_file(&harness);
+
+    run_speaking(
+        &mut harness,
+        &mut endless_speech(),
+        Taps::none(),
+        async |user| {
+            let lock = hold_archive_writes(&archive);
+            user.type_(b"hello\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            user.type_(b"/stop\n").await;
+            // Speech is over and the turn is not saved yet.
+            user.wait_for(AssistantState::Thinking).await;
+            release_archive_writes(&lock);
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", true)]
+    );
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_after_speech_interrupted_by_a_typed_line() {
+    let mut harness = harness_answering(vec![answer(), answer()]).await;
+
+    run_speaking(
+        &mut harness,
+        &mut endless_speech(),
+        Taps::none(),
+        async |user| {
+            user.type_(b"first\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            user.type_(b"second\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+        },
+    )
+    .await;
+
+    let saved = saved_turns(&harness);
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0], saved_prompt("first", "completed", true));
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_after_a_tap_ends_the_speech_of_a_complete_answer() {
+    let mut harness = harness().await;
+    let (tap, taps) = tap_queue();
+
+    run_speaking(&mut harness, &mut endless_speech(), taps, async |user| {
+        user.type_(b"hello\n").await;
+        user.wait_for(AssistantState::Speaking).await;
+        wait_for_the_answer(user, REPLY).await;
+        tap.send(Tap).await.expect("the loop reads taps");
+        user.wait_for_notice_containing(NOT_CONFIGURED).await;
+    })
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", true)]
+    );
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_when_the_tap_comes_while_the_turn_is_being_saved() {
+    let mut harness = harness_answering(vec![two_sentence_answer()]).await;
+    let archive = archive_file(&harness);
+    let (tap, taps) = tap_queue();
+
+    run_speaking(&mut harness, &mut endless_speech(), taps, async |user| {
+        let lock = hold_archive_writes(&archive);
+        user.type_(b"hello\n").await;
+        user.wait_for(AssistantState::Speaking).await;
+        // Queued before the lock is released, and a tap wins over the text.
+        tap.send(Tap).await.expect("the loop reads taps");
+        release_archive_writes(&lock);
+        user.wait_for_notice_containing(NOT_CONFIGURED).await;
+    })
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", true)]
+    );
+}
+
+#[tokio::test]
+async fn first_audio_is_saved_for_a_run_that_speaks_and_then_fails() {
+    let mut harness = harness_answering(vec![vec![
+        MockStreamEvent::text("The first sentence is long enough to be spoken early. "),
+        MockStreamEvent::error("injected midstream failure"),
+    ]])
+    .await;
+    let archive = archive_file(&harness);
+
+    run_speaking(
+        &mut harness,
+        &mut endless_speech(),
+        Taps::none(),
+        async |user| {
+            let lock = hold_archive_writes(&archive);
+            user.type_(b"hello\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            release_archive_writes(&lock);
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "prompt_failed", true)]
+    );
+}
+
+#[tokio::test]
+async fn the_first_audio_of_a_reminder_is_saved_on_its_reminder_report() {
+    let mut harness = harness().await;
+    let (link, service, _timers_directory) = timer_link().await;
+    let handle = link.handle.clone();
+    // A real timer on the real clock, ending a moment from now.
+    let proposed = handle
+        .propose(
+            Some("Time to sleep".to_owned()),
+            jiff::Timestamp::now().as_millisecond() + 300,
+        )
+        .await
+        .expect("proposed");
+    handle.confirm(proposed.id).await.expect("confirmed");
+    let (release_sender, release) = oneshot::channel();
+    let mut speech = Some(PlayedSpeech {
+        release: Some(release),
+    });
+
+    run_with_timers(
+        &mut harness,
+        &mut speech,
+        Taps::none(),
+        no_announcements(),
+        None,
+        Some(link),
+        async |user| {
+            user.wait_for(AssistantState::Speaking).await;
+            release_sender.send(()).expect("speech is still playing");
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+    service.abort();
+
+    let saved = saved_turns(&harness);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].kind.as_deref(), Some("reminder"));
+    assert!(saved[0].has_first_audio);
+}
+
+#[tokio::test]
+async fn with_speech_off_first_audio_stays_unobserved() {
+    let mut harness = harness().await;
+
+    run_script(&mut harness, async |user| {
+        user.type_(b"hello\n").await;
+        user.wait_for(AssistantState::Idle).await;
+    })
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", false)]
+    );
+}
+
+#[tokio::test]
+async fn a_dropped_answer_leaves_no_turn_and_no_report() {
+    let mut harness = harness().await;
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_taps(&mut harness, &mut None, taps, async |user| {
+        // Both are waiting when the loop looks: the line is read first and the tap
+        // arrives while its answer is being thought about.
+        tap.try_send(Tap).expect("the queue is empty");
+        user.type_(b"tell me a long story\n").await;
+        user.wait_for_notice_containing(NOT_CONFIGURED).await;
+    })
+    .await;
+
+    assert!(shown.contains(&Shown::Answer("Answer dropped.".to_owned())));
+    assert_eq!(saved_turns(&harness), []);
+    let reports: i64 = rusqlite::Connection::open(archive_file(&harness))
+        .expect("the archive opens")
+        .query_row("SELECT COUNT(*) FROM turn_reports", [], |row| row.get(0))
+        .expect("the reports can be counted");
+    assert_eq!(reports, 0);
+}
+
+#[tokio::test]
+async fn the_first_audio_of_speech_does_not_wait_for_the_report_to_be_saved() {
+    let mut harness = harness_answering(vec![two_sentence_answer()]).await;
+    let archive = archive_file(&harness);
+
+    run_speaking(
+        &mut harness,
+        &mut endless_speech(),
+        Taps::none(),
+        async |user| {
+            let lock = hold_archive_writes(&archive);
+            user.type_(b"hello\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            let saved: i64 = lock
+                .query_row("SELECT COUNT(*) FROM turn_reports", [], |row| row.get(0))
+                .expect("the reports can be counted");
+            assert_eq!(saved, 0, "audio started before any report was written");
+            release_archive_writes(&lock);
+            user.type_(b"/stop\n").await;
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_eq!(
+        saved_turns(&harness),
+        [saved_prompt("hello", "completed", true)]
+    );
+}
+
+#[tokio::test]
+async fn a_first_audio_that_cannot_be_saved_changes_nothing_else() {
+    let mut harness = harness_answering(vec![answer(), answer()]).await;
+    rusqlite::Connection::open(archive_file(&harness))
+        .expect("the archive opens")
+        .execute_batch(
+            "CREATE TRIGGER refuse_first_audio BEFORE UPDATE ON turn_reports
+             BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
+        )
+        .expect("the trigger is created");
+
+    let shown = run_speaking(
+        &mut harness,
+        &mut endless_speech(),
+        Taps::none(),
+        async |user| {
+            user.type_(b"first\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            user.type_(b"second\n").await;
+            user.wait_for(AssistantState::Speaking).await;
+            user.type_(b"/stop\n").await;
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    let answers = shown
+        .iter()
+        .filter(|shown| **shown == Shown::Answer(REPLY.to_owned()))
+        .count();
+    assert_eq!(answers, 2);
+    assert_eq!(
+        saved_turns(&harness),
+        [
+            saved_prompt("first", "completed", false),
+            saved_prompt("second", "completed", false)
+        ]
     );
 }

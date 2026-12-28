@@ -20,12 +20,9 @@ pub(crate) use noting::{Examination, TurnId};
 pub(crate) use timers::{Timer, TimerError, TimerId, TimerState, TimersRepository};
 #[cfg_attr(
     not(test),
-    expect(
-        unused_imports,
-        reason = "turn-reports 02 builds a report and 03 reads one"
-    )
+    expect(unused_imports, reason = "turn-reports 03 reads a report")
 )]
+pub(crate) use turn_reports::{AnswerAverages, Average, SavedReport};
 pub(crate) use turn_reports::{
-    AnswerAverages, Average, ModelStageReport, SavedReport, ToolOutcome, ToolReport, TurnKind,
+    ModelStageReport, ToolOutcome, ToolReport, TurnKind, TurnReport, TurnReportsRepository,
 };
-pub(crate) use turn_reports::{TurnReport, TurnReportsRepository};

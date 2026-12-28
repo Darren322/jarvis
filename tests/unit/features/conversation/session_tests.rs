@@ -4,13 +4,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rig_agent::AgentBuilder;
+use rig_agent::{
+    AgentBuilder,
+    prelude::{CompletionError, CompletionModel},
+};
 use rig_core::{
-    completion::Usage,
-    message::{Message, UserContent},
+    completion::{CompletionRequest, CompletionResponse, Usage},
+    message::{Message, ToolResultContent, UserContent},
+    streaming::StreamingCompletionResponse,
     test_utils::{MockCompletionModel, MockStreamEvent},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, types::Value};
+use serde_json::json;
 use tokio::sync::mpsc;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -24,7 +29,7 @@ use crate::{
         assistant::Assistant,
         memory::{MemoryService, RecallMode, facts_message},
     },
-    storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState},
+    storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
 };
 
 use super::{ConversationSession, ConversationTurn, merge_source_dependencies};
@@ -1054,5 +1059,348 @@ async fn a_suppressed_turn_clears_the_history_and_still_names_its_source() {
     );
 
     drop(session);
+    remove_archive(&path);
+}
+
+// ---- turn reports (turn-reports 02) ----------------------------------------------------
+
+/// Every row `sql` returns, column by column, with NULL spelled out.
+fn saved_rows(path: &std::path::Path, sql: &str) -> Vec<Vec<String>> {
+    let connection = Connection::open(path).expect("archive database opens");
+    let mut statement = connection.prepare(sql).expect("the query prepares");
+    let columns = statement.column_count();
+    statement
+        .query_map([], |row| {
+            (0..columns)
+                .map(|column| {
+                    Ok(match row.get::<_, Value>(column)? {
+                        Value::Null => "NULL".to_owned(),
+                        Value::Integer(number) => number.to_string(),
+                        Value::Real(number) => number.to_string(),
+                        Value::Text(text) => text,
+                        Value::Blob(bytes) => format!("{bytes:?}"),
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .expect("the query runs")
+        .collect::<rusqlite::Result<_>>()
+        .expect("the rows are readable")
+}
+
+/// The reports in turn order. Times are only whether they were saved: a mocked run
+/// can take under a millisecond.
+const REPORT_ROWS: &str = "SELECT t.outcome, r.kind, r.total_ms IS NOT NULL, r.searched_memory,
+        r.tool_name, r.tool_outcome, r.tool_ms IS NOT NULL, r.first_audio_ms
+     FROM turns t JOIN turn_reports r ON r.turn_id = t.id ORDER BY t.id";
+
+const STAGE_ROWS: &str = "SELECT turn_id, stage, elapsed_ms IS NOT NULL,
+        first_text_ms IS NOT NULL, input_tokens, cached_input_tokens, output_tokens
+     FROM turn_report_stages ORDER BY turn_id, stage";
+
+fn scripted_assistant<M>(model: M) -> Assistant
+where
+    M: CompletionModel + 'static,
+{
+    Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+        )
+        .build(),
+    )
+}
+
+async fn open_session() -> (ConversationSession, PathBuf) {
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    session.reset().await.expect("the archive opens");
+    (session, path)
+}
+
+/// The id of each archived turn, in order.
+fn turn_ids(path: &std::path::Path) -> Vec<Option<TurnId>> {
+    saved_rows(path, "SELECT id FROM turns ORDER BY id")
+        .iter()
+        .map(|row| Some(TurnId(row[0].parse().expect("an id is a number"))))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_answered_prompt_leaves_a_prompt_report_with_its_model_call() {
+    let usage = Usage {
+        input_tokens: 10,
+        output_tokens: 5,
+        total_tokens: 15,
+        cached_input_tokens: 3,
+        ..Usage::new()
+    };
+    let assistant = scripted_assistant(MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("the answer"),
+        MockStreamEvent::final_response(usage),
+    ]]));
+    let (mut session, path) = open_session().await;
+
+    let turn = session.respond(&assistant, "a question").await;
+    drop(session);
+
+    assert_eq!(turn_ids(&path), [turn.turn_id]);
+    assert_eq!(
+        saved_rows(&path, REPORT_ROWS),
+        [["completed", "prompt", "1", "0", "NULL", "NULL", "0", "NULL"]]
+    );
+    let id = turn.turn_id.expect("the turn was archived").0.to_string();
+    assert_eq!(
+        saved_rows(&path, STAGE_ROWS),
+        [[id.as_str(), "1", "1", "1", "10", "3", "5"]]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_failed_run_leaves_a_prompt_report_with_unobserved_values_as_null() {
+    let assistant = scripted_assistant(MockCompletionModel::from_stream_turns([failure(
+        "provider failed",
+    )]));
+    let (mut session, path) = open_session().await;
+
+    let turn = session.respond(&assistant, "a question").await;
+    drop(session);
+
+    assert!(turn.run.is_err());
+    assert_eq!(turn_ids(&path), [turn.turn_id]);
+    assert_eq!(
+        saved_rows(&path, REPORT_ROWS),
+        [[
+            "prompt_failed",
+            "prompt",
+            "1",
+            "0",
+            "NULL",
+            "NULL",
+            "0",
+            "NULL"
+        ]]
+    );
+    let id = turn.turn_id.expect("the turn was archived").0.to_string();
+    assert_eq!(
+        saved_rows(&path, STAGE_ROWS),
+        [[id.as_str(), "1", "0", "0", "NULL", "NULL", "NULL"]]
+    );
+    remove_archive(&path);
+}
+
+/// A provider that accepts the request and never streams.
+#[derive(Clone)]
+struct PendingModel;
+
+impl CompletionModel for PendingModel {
+    async fn completion(
+        &self,
+        _request: CompletionRequest,
+    ) -> Result<CompletionResponse, CompletionError> {
+        unreachable!("Assistant uses the streaming path")
+    }
+
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+    ) -> Result<StreamingCompletionResponse, CompletionError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_run_leaves_a_prompt_report() {
+    let assistant = scripted_assistant(PendingModel);
+    let (mut session, path) = open_session().await;
+
+    let turn = session.respond(&assistant, "a question").await;
+    drop(session);
+
+    assert_eq!(turn_ids(&path), [turn.turn_id]);
+    assert_eq!(
+        saved_rows(&path, REPORT_ROWS),
+        [["timed_out", "prompt", "1", "0", "NULL", "NULL", "0", "NULL"]]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_reminder_leaves_a_reminder_report() {
+    let assistant = scripted_assistant(MockCompletionModel::from_stream_turns([answer(
+        "Time to sleep.",
+    )]));
+    let (mut session, path) = open_session().await;
+
+    let turn = session.remind(&assistant, "a timer ended").await;
+    drop(session);
+
+    assert_eq!(turn_ids(&path), [turn.turn_id]);
+    assert_eq!(
+        saved_rows(&path, REPORT_ROWS),
+        [[
+            "completed",
+            "reminder",
+            "1",
+            "0",
+            "NULL",
+            "NULL",
+            "0",
+            "NULL"
+        ]]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_report_says_memory_was_searched_only_when_a_search_ran() {
+    let assistant = scripted_assistant(MockCompletionModel::from_stream_turns([
+        answer("skipped"),
+        answer("searched"),
+        answer("no memory to search"),
+    ]));
+    let (mut session, path, memory, _server) = session_with_cat_memory().await;
+
+    session
+        .respond_with_memory(&assistant, &memory, RecallMode::Skip, "hello")
+        .await;
+    session
+        .respond_with_memory(&assistant, &memory, RecallMode::Search, "my cat")
+        .await;
+    session
+        .respond_in_mode(&assistant, None, RecallMode::Search, "my cat")
+        .await;
+    drop(session);
+    drop(memory);
+
+    assert_eq!(
+        saved_rows(
+            &path,
+            "SELECT searched_memory FROM turn_reports ORDER BY turn_id"
+        ),
+        [["0"], ["1"], ["0"]]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_saved_report_holds_no_tool_arguments_result_or_reasoning() {
+    const REASONING: &str = "REASONING_SENTINEL";
+    const ARGUMENT: &str = "ARGUMENT_SENTINEL";
+    let call = |name, arguments| {
+        vec![
+            MockStreamEvent::reasoning_delta(REASONING),
+            MockStreamEvent::tool_call("call-1", name, arguments),
+            MockStreamEvent::final_response(Usage::new()),
+        ]
+    };
+    let model = MockCompletionModel::from_stream_turns([
+        call("system_status", json!({})),
+        answer("All good."),
+        // No screen is running here, so showing the panel fails.
+        call(
+            "build_panel",
+            json!({ "title": ARGUMENT, "items": [ARGUMENT] }),
+        ),
+        answer("That did not work."),
+    ]);
+    let model_handle = model.clone();
+    let assistant = scripted_assistant(model);
+    let (mut session, path) = open_session().await;
+
+    for prompt in ["how is the Pi", "and now"] {
+        let turn = session.respond(&assistant, prompt).await;
+        assert!(turn.run.is_ok(), "{prompt}");
+        session.clear_history();
+    }
+    drop(session);
+
+    // What the model was given back by each tool call.
+    let results: Vec<String> = model_handle
+        .requests()
+        .iter()
+        .flat_map(|request| request.chat_history.iter())
+        .filter_map(|message| match message {
+            Message::User { content } => Some(content),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|content| match content {
+            UserContent::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .flat_map(|result| result.content.iter())
+        .map(|content| match content {
+            ToolResultContent::Text(text) => text.text.clone(),
+            ToolResultContent::Json { value } => value.to_string(),
+            other => panic!("unexpected tool result: {other:?}"),
+        })
+        .collect();
+    assert_eq!(results.len(), 2, "{results:?}");
+
+    let saved = format!(
+        "{:?}{:?}",
+        saved_rows(&path, "SELECT * FROM turn_reports ORDER BY turn_id"),
+        saved_rows(
+            &path,
+            "SELECT * FROM turn_report_stages ORDER BY turn_id, stage"
+        ),
+    );
+    for secret in [REASONING, ARGUMENT]
+        .into_iter()
+        .chain(results.iter().map(String::as_str))
+    {
+        assert!(!saved.contains(secret), "{secret:?} in {saved}");
+    }
+    assert_eq!(
+        saved_rows(&path, REPORT_ROWS),
+        [
+            [
+                "completed",
+                "prompt",
+                "1",
+                "0",
+                "system_status",
+                "success",
+                "1",
+                "NULL"
+            ],
+            [
+                "completed",
+                "prompt",
+                "1",
+                "0",
+                "build_panel",
+                "error",
+                "1",
+                "NULL"
+            ],
+        ]
+    );
+    assert_eq!(
+        saved_rows(&path, STAGE_ROWS).len(),
+        4,
+        "two model calls each"
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_turn_recorded_as_interrupted_has_no_report() {
+    let (session, path) = open_session().await;
+
+    session
+        .record_interrupted("a question")
+        .await
+        .expect("the turn is saved");
+    drop(session);
+
+    assert_eq!(saved_rows(&path, "SELECT COUNT(*) FROM turns"), [["1"]]);
+    assert_eq!(
+        saved_rows(&path, "SELECT COUNT(*) FROM turn_reports"),
+        [["0"]]
+    );
     remove_archive(&path);
 }

@@ -18,6 +18,7 @@ use crate::features::{
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
+use crate::storage::TurnId;
 
 mod idle;
 mod listen;
@@ -301,6 +302,8 @@ where
                 if let Some(outcome) = end.speech {
                     settle_spoken(
                         outcome,
+                        end.turn_id,
+                        session,
                         speech,
                         presenter,
                         end.prompt_shown,
@@ -308,7 +311,8 @@ where
                         &mut prompt_is_visible,
                         &mut state_awaiting_idle,
                         &mut next_input,
-                    )?;
+                    )
+                    .await?;
                 }
                 idle_work_due = true;
             }
@@ -446,6 +450,8 @@ where
                         if let Some(outcome) = end.speech {
                             settle_spoken(
                                 outcome,
+                                end.turn_id,
+                                session,
                                 speech,
                                 presenter,
                                 end.prompt_shown,
@@ -453,7 +459,8 @@ where
                                 &mut prompt_is_visible,
                                 &mut state_awaiting_idle,
                                 &mut next_input,
-                            )?;
+                            )
+                            .await?;
                         }
                         idle_work_due = true;
                     }
@@ -481,14 +488,17 @@ async fn reset_after_quiet(
     }
 }
 
-/// After a spoken answer: reports the first audio and moves the loop on as the
-/// speech ended (finished, stopped, interrupted by a line, aborted or tapped).
+/// After a spoken answer: reports the first audio, moves the loop on as the speech
+/// ended (finished, stopped, interrupted by a line, aborted or tapped), and adds
+/// the first audio to the turn's report.
 #[expect(
     clippy::too_many_arguments,
     reason = "the loop's speech, prompt and input state move together"
 )]
-fn settle_spoken<S, P>(
+async fn settle_spoken<S, P>(
     outcome: SpokenOutcome,
+    turn_id: Option<TurnId>,
+    session: &ConversationSession,
     speech: &Option<S>,
     presenter: &mut P,
     prompt_shown: bool,
@@ -539,6 +549,14 @@ where
             }
             *prompt_is_visible = prompt_shown;
         }
+    }
+    // Only here, once the speech has settled: a write inside the prompt's `select!`
+    // loop would hold up the voice, the text and the user's input.
+    if let Some(turn_id) = turn_id
+        && let Some(first_audio) = first_audio
+        && let Err(error) = session.record_first_audio(turn_id, first_audio).await
+    {
+        eprintln!("Warning: this answer's time to first audio could not be saved: {error}");
     }
     Ok(())
 }
