@@ -4,8 +4,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-11-26 no spec is active. Every ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
+- As of 2026-12-28 no spec is active. Every ticket in fast-memory, jarvis-ui, timers, current-time, visual-jarvis and push-to-talk is done or wontfix; each spec's `Resume here:` lists its leftovers, and each ticket's `Status:` line is its progress record.
 - Next: Google Calendar, as its own spec, starting with a grilling (it needs an OAuth login and a cloud opt-in). The later roadmap steps (7 to 12) each start with a grilling too.
+- Found in the 2026-12-28 review, recommended before any Calendar code: speech recovery after the USB speaker drops (stuck cpal threads, speech off until a restart; the rodio 0.23.0 / cpal 0.18.2 upgrade needs Darren's approval), and the cache warm-up's 60 s deadline, which the 30 s HTTP timeout in `src/clients/local_llm.rs` cuts short.
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
 - At the end of every session, update the ticket `Status:` lines, the spec's `Resume here:` line and this section (and the roadmap if a step finished) so the next session starts from current facts.
@@ -14,7 +15,7 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 - **Don't reinvent the wheel.** Before writing a helper, check std, the pinned crates (their locked source in `~/.cargo/registry/src/`), existing modules in this repo, and standard tools (`arecord`, `systemd`, `nmcli`). Prefer them over custom code. Before each ticket, survey which existing crates, crate features, servers or frameworks would cut the most boilerplate, and propose them with trade-offs. A new crate or feature still needs Darren's approval.
 - **SOLID, applied with the rules below.** One responsibility per module (the Layout table). Extend by adding variants, tools and rows rather than editing unrelated code. Keep interfaces small, and depend on a trait only at a real seam with two implementations (e.g. production and test). "Add things when a concrete need exists" still wins over speculative abstraction.
-- **Pressman-style process.** Requirements live in a spec under `docs/specs/`. Each ticket traces to it and states acceptance criteria. Design before code; verify (the Verification list) and review every ticket before it counts as done; record the outcome in the spec's Status table.
+- **Pressman-style process.** Requirements live in a spec under `docs/specs/`. Each ticket traces to it and states acceptance criteria. Design before code; verify (the Verification list) and review every ticket before it counts as done; record the outcome in the ticket's `Status:` line and Comments.
 - **Skills to use.**
   - Implementing: `rust-skills` (rules index in `~/.claude/skills/rust-skills/`), `tdd` / `test-driven-development`, `incremental-implementation`, and `source-driven-development` for library APIs.
   - Reviewing: `code-review-and-quality`, plus `doubt-driven-development` for risky or irreversible steps.
@@ -50,15 +51,9 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 - Default learning workflow is hands-on Rust: explain one concept, offer one small patch with its rationale, then wait. Follow the requested scope; don't implement a whole phase when asked for a small change or guided learning, and don't start a phase just because it is documented.
 - **Branches.** All work happens on `dev`. `main` holds only stable releases that Darren cuts; never commit to it, merge into it or reset it. Agent worktrees must start from `dev`: check `git log --oneline -1` first and `git reset --hard dev` inside the worktree if it started elsewhere.
 - Preserve user changes. Don't commit, push, stage, or rewrite unrelated files unless asked. When asked to commit, make one commit per coherent step with a conventional prefix (`feat`, `fix`, `refactor`, `test`, `docs`, `build`, `chore`) and a body that says what changed and why. Commits are Darren's: use the repo's git identity as configured and add no `Co-Authored-By` or other assistant attribution line. Never push unless asked.
-- When delegating to sub-agents, give each explicit, non-overlapping file ownership, then integrate and review their work. Agents in worktrees build with `CARGO_TARGET_DIR=<main checkout>/target`, so dependency builds are shared rather than duplicated (about 2 GB per worktree otherwise). Remove each worktree once its changes are integrated. A build of another revision (to compare a flaky test before and after a change) uses its own worktree and `CARGO_TARGET_DIR`, both under the session scratchpad or `/tmp`, never in the repo root. Delete both once the comparison is done (`git worktree remove`, then remove the target directory). Each takes about 2 GB: `target-pre07/` was left in the repo root on 2026-11-22. If a delete is held, ask Darren and record what is left in the handoff. Run agents at `high` effort for very complicated features (concurrency, cancellation, streaming pipelines, multi-module wiring) and at default effort for simple, contained tickets.
-- **Delivering a ticket** (coordinator's loop; details in `docs/agents/issue-tracker.md`):
-  1. Take every frontier ticket (all blockers `done` or integrated) whose `Owns:` lists don't overlap, and run them in parallel. Set `Status: in-progress` and `Assignee:` in the main checkout; implementers don't edit ticket files.
-  2. Each brief carries the ticket text, the spec decisions it cites, the files the agent owns, and a pointer to `docs/agents/implementer-brief.md`, which holds the standing rules (stay inside `Owns:`, leave git alone, stop and report, verify, report facts).
-  3. Review before integrating: read the whole diff against the acceptance criteria, and run `scripts/verify.sh` yourself in the main checkout. An agent's "all green" is a claim, not evidence. A new test of a `select!` race, cancellation or timing passes review only after `scripts/verify.sh --repeat <pattern>` (20 runs): a race that passes once proves nothing.
-  4. Integrate uncommitted into `dev`, tick the verified criteria, add a dated Comment with the evidence, set `Status: in-review`, and remove the worktree. Darren commits; then the ticket is `done`. A ticket blocked only on in-review tickets may start from the integrated working tree.
-  5. Who implements: Haiku agents take pure reading and mechanical edits where the agent works out the text itself (surveys, renames across files); the coordinator applies ticket and doc bookkeeping directly when it already has the exact text, since dictating it to an agent costs more than the edit; Sonnet agents take contained tickets; the coordinator implements a ticket itself, in the main checkout, when it is hard (concurrency, cancellation, cross-module wiring), when it is visual work judged by eye (the orb's look), or when an agent is blocked or has failed a review round. The same review and Verification steps apply either way.
-  6. Batch what needs Darren (approvals, Pi changes, his voice or eyes) into one clear list instead of stopping at each one; keep working on everything that doesn't need him.
-- The repo is a Cargo workspace (root `jarvis` crate plus `crates/*`). Run the Verification commands with `--workspace` (and `cargo fmt --all --check`) so member crates are covered. Scratch crates outside `crates/` (such as `notes/*-spike/`) carry their own empty `[workspace]` table so the root workspace ignores them.
+- When delegating to sub-agents, give each explicit, non-overlapping file ownership, then integrate and review their work. Agents in worktrees build with `CARGO_TARGET_DIR=<main checkout>/target`, so dependency builds are shared rather than duplicated (about 2 GB per worktree otherwise). Remove each worktree once its changes are integrated. A build of another revision (to compare a flaky test before and after a change) uses its own worktree and `CARGO_TARGET_DIR`, both under the session scratchpad or `/tmp`, never in the repo root. Delete both once the comparison is done (`git worktree remove`, then remove the target directory). Each takes about 2 GB. If a delete is held, ask Darren and record what is left in the handoff. Run agents at `high` effort for very complicated features (concurrency, cancellation, streaming pipelines, multi-module wiring) and at default effort for simple, contained tickets.
+- **Delivering a ticket:** before delegating, reviewing or integrating one, read the coordinator's loop in `docs/agents/issue-tracker.md` ("Delivering a ticket").
+- The repo is a Cargo workspace (root `jarvis` crate plus `crates/*`). Run cargo commands with `--workspace` (and `cargo fmt --all --check`) so member crates are covered. Scratch crates outside `crates/` (such as `notes/*-spike/`) carry their own empty `[workspace]` table so the root workspace ignores them.
 - Copy commit hashes, test counts and timings into a report from command output in the same turn; run the command again for any value not in front of you.
 - Near a usage limit, write a factual handoff under `notes/`: completed work vs. proposals, changed files, decisions, verification evidence, source revision, and the exact next small action.
 
@@ -73,10 +68,16 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/tools/` | Rig tools and `ALLOWED_TOOLS`. |
 | `src/features/assistant/` | One bounded Rig run: `Assistant`, policy, policy hook, run observer and report. |
 | `src/features/control/` | Interface-neutral commands: `parse`, the `COMMANDS` help table, and `MemoryControl` (memory commands and the "forget that" focus) returning `Notice`s. |
+| `src/features/camera/` | The camera Panel's picture. |
 | `src/features/conversation/` | Session history and archive coordination. |
+| `src/features/listening/` | Push-to-talk: microphone capture through `arecord`, input level and end-of-speech detection. |
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
+| `src/features/panel/` | Which panel the screen shows, and when it goes away. |
 | `src/features/speech/` | Synthesis worker, playback, cleanup. |
+| `src/features/stats/` | The stats Dashboard's data: this Pi's readings and the 16 GB Pi's health checks. |
+| `src/features/timers/` | Proposing, confirming, ending and cancelling timers. |
 | `src/interfaces/cli/` | Terminal input, the REPL loop, streaming display, speech control, printing notices. No command logic. |
+| `src/interfaces/orb/` | The screen's side door: a WebSocket on `127.0.0.1` that sends state, panels and timers to the UI and reads taps, plus the `/camera` route. |
 | `src/storage/` | SQLite schema, migrations, chunking, and every SQL statement. Each storage module keeps its own types (`archive.rs`, `memory_repository/types.rs`); `storage/mod.rs` re-exports them. |
 
 - Dependencies point one way: `interfaces` → `features` → `storage` / `clients` / `tools`. Storage and features never import `App` or the CLI; the CLI never depends on `App`.
@@ -94,10 +95,9 @@ Split or add structure when one of these triggers is hit, and not before:
 | `src/tools/` | About 8 tools, or measured wrong tool choices | Reached 2026-11-22 (8 tools with the timers). Group by domain in the source tree (`src/tools/timers/` is the first) but keep one flat `ALLOWED_TOOLS`, and offer every tool on every request: changing the tool list changes the start of the prompt and empties Gemma's prompt cache (fast-memory 10: 9.6 s vs 0.8 s). Narrow per request with `RequestPatch::active_tools` only if wrong tool choices are measured, accepting the cold cache then. |
 | Tool permissions | The first tool that writes or acts (roadmap 8B) | Done 2026-11-22 (timers 04): `ToolRule` has `ToolAccess::{NoApproval, NeedsApproval}`; `set_timer` is the only `NeedsApproval` and only proposes. The approval prompt belongs to the interface, not the tool (timers 06). |
 | Tool clients | A tool needs the network | Transport in `src/clients/` with the `local_endpoint.rs` protections; a thin `Tool` wrapper in `src/tools/`. Secrets come from config, never from tool arguments. |
-| `src/storage/schema.rs` | About six schema versions | Move each migration's SQL into `storage/migrations/vN.sql`, loaded with `include_str!`. |
 | New storage domain | Calendar cache, observations, enrollment | Its own `storage/<domain>/` module with its own types and SQL; the schema stays in `schema.rs`. |
 | `src/app.rs` | `App::run` does more than wiring | Extract named startup helpers (`open_memory`, `start_speech`); `App` stays the composition root. |
-| Second interface | Push-to-talk (roadmap 15A) | `src/interfaces/voice/` produces text for `control::parse` and renders `Notice`s; it shares nothing with the terminal module except `features/`. |
+| Another interface | Input or output beyond the CLI and the orb | Its own `src/interfaces/<name>/`. It produces text for `control::parse`, renders `Notice`s, and shares nothing with the other interfaces except `features/`. |
 
 ## Rust conventions
 
@@ -118,7 +118,7 @@ Split or add structure when one of these triggers is hit, and not before:
 - For narrowing numeric conversions, prefer `try_from` or saturating arithmetic. Use `as` only where the range is already proven, and say why.
 
 ### Naming
-- `snake_case` for modules, functions, fields and variables; `UpperCamelCase` for types and variants; `SCREAMING_SNAKE_CASE` for constants. Treat acronyms as words: `LocalLlm`, `TtsConfig`.
+- Treat acronyms as words: `LocalLlm`, `TtsConfig`.
 - Use `is_`, `has_`, `can_`, or `should_` for boolean queries; `as_` for cheap borrows; `to_` for conversions that allocate; `into_` for conversions that consume. No `get_` on plain getters.
 - Name things for what they do now. Don't encode the parameter list in a method name (`append_turn`, not `append_turn_with_memory_and_sources`). Rename leftover vocabulary when a design changes (there are no "jobs" any more).
 - Name a limit constant for its unit and meaning (`MAX_CHUNK_BYTES`, `RECALL_QUEUE_WAIT`). No magic numbers inline.
@@ -150,22 +150,12 @@ Split or add structure when one of these triggers is hit, and not before:
 
 ## UI (TypeScript)
 
-- The screen UI is a React, TypeScript and Vite app in `ui/` (spec: `docs/specs/jarvis-ui/spec.md`, ADR 0001). It holds no logic: it renders what Jarvis sends and reports taps.
-- Run from `ui/`: `npm run build` (typecheck, Vite build to `ui/dist/`, then a check that `dist/index.html` has no root-absolute `src`/`href`), `npm run typecheck`, `npm run lint`, `npm test` (Vitest, tests in `ui/tests/`). `scripts/verify.sh` runs the last three; it runs `npm ci` only if `ui/node_modules` is missing.
-- Every npm package needs Darren's approval and an exact version (no `^` or `~`; `ui/.npmrc` sets `save-exact`). Commit `package-lock.json`. `ui/dist/` and `ui/node_modules/` are git-ignored.
-- Node runs on the Mac only. The Pi gets only the built `ui/dist/`.
+Read `ui/CLAUDE.md` before working in `ui/`. Every npm package needs Darren's approval and an exact version.
 
 ## Domain rules
 
 - **Policy.** `JarvisPolicyHook` enforces two model turns at most, one tool call at most, tool calls only on the first turn, and stops on truncated or unknown finish reasons. The second request still lists the tools, with tool choice `none`: dropping the list changes the start of the prompt and empties the server's prompt cache (fast-memory 10). Model request limits and tool attempt limits are separate; keep both.
-- **Adding a tool.** Everything lives in `src/tools/`; `App` calls `tools::register` once.
-  1. Implement `rig_agent::tool::Tool` with a typed `Args` struct carrying `#[serde(deny_unknown_fields)]`.
-  2. Add `.tool(T)` to `tools::register`.
-  3. Add `ToolRule::for_tool::<T>()` to `ALLOWED_TOOLS`. `registered_tools_match_the_allowed_list` fails if steps 2 and 3 disagree.
-  4. A tool that writes or acts gets `.needing_approval()` and only proposes; Darren's "yes" or a tap carries it out (timers D4, `set_timer`).
-  5. Write the description as when to call the tool and how to fill each argument, opening like `current_time`'s ("Use it for any question about ..."). What to say after the call goes in the tool's result. Gemma follows a "say ..." line in a description in place of calling the tool.
-  6. Override `map_error` when an error's message tells the model what to say or fix. Rig 0.42's default sends the model a bare "failed", and Gemma then claims success.
-  7. Run the model check (Verification) with Darren's example sentences.
+- **Adding or changing a tool.** Read `src/tools/CLAUDE.md` first: the steps, the approval rule and how to write a description.
 - **Trust.** Model text, tool arguments, recalled memory, and recognition results are untrusted observations. They never grant permission or establish identity.
 - **Privacy.** Keep host and private data on the LAN. A cloud request needs explicit opt-in covering everything sent, including history and tool results. Never log or archive raw reasoning or tool-call JSON.
 - **History.** Keep whole native Rig message batches. Append a batch only after a successful run, and evict whole batches. Never split a call from its result.
@@ -207,16 +197,7 @@ Split or add structure when one of these triggers is hit, and not before:
 
 ## Verification
 
-While iterating, run the smallest relevant tests. Before saying a coherent change is done, run `scripts/verify.sh`, which runs this list for the whole workspace plus a check for banned patterns (`unwrap()`, `unsafe` outside `storage/sqlite_vec.rs`, drawn text):
-
-```sh
-cargo fmt --check
-cargo check --locked --offline --all-targets
-cargo test --locked --offline
-cargo clippy --locked --offline --all-targets -- -D warnings
-git diff --check
-python3 -B tests/unit/features/speech/supertonic_worker/test_supertonic_worker.py  # if speech changed
-```
+While iterating, run the smallest relevant tests. Before saying a coherent change is done, run `scripts/verify.sh`, which runs every check for the whole workspace, including banned patterns (`unwrap()`, `unsafe` outside `storage/sqlite_vec.rs`, drawn text). If speech changed, also run the Python test it prints at the end.
 
 Clippy stays at `-D warnings`. Report any check you skipped or couldn't run; never claim verification that didn't happen. Local tests do not prove Pi behaviour; say so when it matters.
 

@@ -69,7 +69,7 @@ Read the file at the referenced path. Darren will normally pass the path or the 
 
 - The integration branch is `dev`. Never branch from, merge into, or open PRs against `main`.
 - Implementer worktrees start from `dev` (check `git log --oneline -1`; `git reset --hard dev` if not) and build with `CARGO_TARGET_DIR=<main checkout>/target`.
-- Implementers set `Status: in-progress` and their `Assignee:` when they start, and `Status: in-review` when the AGENTS.md Verification list passes.
+- The coordinator sets `Status:` and `Assignee:` in the main checkout; implementers don't edit ticket files. A ticket becomes `in-review` only after the coordinator has reviewed it and run `scripts/verify.sh` (see "Delivering a ticket").
 - **Implementers never commit.** They leave changes uncommitted in their worktree. Claude reviews and integrates the change into the `dev` working tree uncommitted; Darren reviews and commits it, then the ticket becomes `done`.
 
 ## Wayfinding operations
@@ -82,3 +82,14 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Frontier**: scan `docs/specs/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
 - **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+
+## Delivering a ticket
+
+The coordinator's loop:
+
+1. Take every frontier ticket (all blockers `done` or integrated) whose `Owns:` lists don't overlap, and run them in parallel. Set `Status: in-progress` and `Assignee:` in the main checkout; implementers don't edit ticket files.
+2. Each brief carries the ticket text, the spec decisions it cites, the files the agent owns, and a pointer to `docs/agents/implementer-brief.md`, which holds the standing rules (stay inside `Owns:`, leave git alone, stop and report, verify, report facts).
+3. Review before integrating: read the whole diff against the acceptance criteria, and run `scripts/verify.sh` yourself in the main checkout. An agent's "all green" is a claim, not evidence. A new test of a `select!` race, cancellation or timing passes review only after `scripts/verify.sh --repeat <pattern>` (20 runs): a race that passes once proves nothing.
+4. Integrate uncommitted into `dev`, tick the verified criteria, add a dated Comment with the evidence, set `Status: in-review`, and remove the worktree. Darren commits; then the ticket is `done`. A ticket blocked only on in-review tickets may start from the integrated working tree.
+5. Who implements: Haiku agents take pure reading and mechanical edits where the agent works out the text itself (surveys, renames across files); the coordinator applies ticket and doc bookkeeping directly when it already has the exact text, since dictating it to an agent costs more than the edit; Sonnet agents take contained tickets; Opus agents take UI and visual work, with the UI skills named in the brief; the coordinator implements a ticket itself, in the main checkout, when it is hard (concurrency, cancellation, cross-module wiring) or when an agent is blocked or has failed a review round. The same review and Verification steps apply either way.
+6. Batch what needs Darren (approvals, Pi changes, his voice or eyes) into one clear list instead of stopping at each one; keep working on everything that doesn't need him.
