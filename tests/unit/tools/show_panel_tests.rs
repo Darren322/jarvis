@@ -76,7 +76,14 @@ async fn calling_the_tool_shows_the_panel_and_tells_the_model() {
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -110,7 +117,14 @@ async fn showing_the_camera_tells_the_model_it_stays_and_cannot_be_seen() {
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -180,7 +194,14 @@ async fn run(turns: Vec<Vec<MockStreamEvent>>) -> (bool, Vec<ToOrb>) {
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
     let model = MockCompletionModel::from_stream_turns(turns);
@@ -228,4 +249,23 @@ async fn a_second_tool_call_is_still_rejected() {
     assert!(!succeeded);
     // The first call ran; the second never did.
     assert_eq!(sent.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_screen_the_model_is_told_that_no_panel_is_shown() {
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+    let tool = ShowPanelTool::new(panels);
+
+    for panel in [PanelName::Stats, PanelName::Camera] {
+        let output = tool
+            .call(&mut ToolContext::new(), ShowPanelArgs { panel })
+            .await
+            .expect("the panel task is running");
+        assert_eq!(
+            output,
+            "No screen is connected, so no panel is shown. Tell the user no screen is connected."
+        );
+    }
+    task.abort();
 }

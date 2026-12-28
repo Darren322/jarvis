@@ -103,7 +103,7 @@ async fn run_with(turns: Vec<Vec<MockStreamEvent>>, should_fail: bool, tools: To
     let (deltas, mut receiver) = tokio::sync::mpsc::channel(16);
     let drain = async { while receiver.recv().await.is_some() {} };
     let (result, ()) = tokio::join!(
-        assistant.respond_stream(PROMPT, tools, None, &[], &[], &[], deltas),
+        assistant.respond_stream(PROMPT, tools, None, None, &[], &[], &[], deltas),
         drain
     );
     Outcome {

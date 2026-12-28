@@ -102,7 +102,14 @@ fn panel_service() -> (PanelHandle, mpsc::Receiver<ToOrb>, JoinHandle<()>) {
     let task = tokio::spawn(async move {
         let _from_orb_sender = from_orb_sender;
         inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await;
     });
     (panels, shown, task)
@@ -386,6 +393,29 @@ async fn a_list_that_cannot_be_shown_is_not_said_to_be_on_the_screen() {
 
     assert!(answer.contains("2 events"), "{answer}");
     assert!(!answer.contains("screen"), "{answer}");
+}
+
+#[tokio::test]
+async fn with_no_screen_the_list_is_not_said_to_be_on_one() {
+    let events = vec![
+        timed("One", "2026-12-29T10:00", "2026-12-29T11:00"),
+        timed("Two", "2026-12-29T12:00", "2026-12-29T13:00"),
+    ];
+    let server = google(&[events]).await;
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move {
+        inbox.run(None, PANEL_TIMEOUT).await;
+    });
+    let tool = CalendarTool::new(ready(&server), panels);
+
+    let answer = tool
+        .answer_at(&now(), from_value(json!({"when": "today"})).expect("args"))
+        .await
+        .expect("the call still answers");
+
+    assert!(answer.contains("2 events"), "{answer}");
+    assert!(!answer.contains("screen"), "{answer}");
+    task.abort();
 }
 
 #[tokio::test]

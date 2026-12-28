@@ -32,8 +32,10 @@ fn texts(notices: &[Notice]) -> Vec<&str> {
 
 /// The list shown for `switched_on`, as printed.
 async fn listed(switched_on: SwitchedOn) -> Vec<String> {
-    let (panels, _inbox) = channel();
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
     let abilities = show_abilities(&panels, switched_on).await;
+    task.abort();
     texts(&abilities.listed)
         .into_iter()
         .map(str::to_owned)
@@ -73,7 +75,14 @@ async fn the_screen_gets_the_list_that_is_printed() {
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -159,4 +168,28 @@ async fn the_examples_do_what_the_list_says() {
         assert!(matches!(parse(line.to_owned()), Command::Show(_)), "{line}");
     }
     assert_eq!(parse("/listen".to_owned()), Command::Listen);
+}
+
+#[tokio::test]
+async fn with_no_screen_the_list_is_only_printed_and_nothing_is_wrong() {
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+
+    let abilities = show_abilities(&panels, EVERYTHING).await;
+
+    assert_eq!(
+        texts(&abilities.said),
+        [
+            "I tell the time, run timers and remember what you tell me, master.",
+            "Ask away, and try not to look so impressed.",
+        ]
+    );
+    assert_eq!(abilities.listed.len(), 8);
+    assert!(
+        abilities
+            .listed
+            .iter()
+            .all(|line| matches!(line, Notice::Info(_)))
+    );
+    task.abort();
 }

@@ -16,8 +16,15 @@ Traces to: Q2
 - It stands beside `REMARK_NOTE` and the recall notes, in a fixed order.
 
 ## Acceptance criteria
-- [ ] Each kind of Panel gives its note, no Panel gives none, and a Panel that closes during the run changes nothing.
-- [ ] With no screen connected there is no note, and no tool and no answer says that something is on the screen.
-- [ ] The conversation keeps the prompt as it was said.
+- [x] Each kind of Panel gives its note, no Panel gives none, and a Panel that closes during the run changes nothing.
+- [x] With no screen connected there is no note, and no tool and no answer says that something is on the screen.
+- [x] The conversation keeps the prompt as it was said.
 - [ ] On the Pi: "What's on the screen?" is right for the stats, the camera and a built Panel, and the full model check passes with a Panel open and without.
-- [ ] `scripts/verify.sh` passes.
+- [x] `scripts/verify.sh` passes.
+
+## Comments
+- 2026-12-29: built by a Sonnet agent, reviewed and moved to `dev` by Claude. Not yet measured on the Pi.
+  - The orb server counts its connected screens, and the panel state asks that count before it opens anything. With no screen nothing opens, the camera does not film, and whoever asked is told (`Showing::NoScreen`).
+  - The note goes on the first request of a run only. A tool may have closed or replaced the Panel by the second.
+  - Two other wordings to measure if this one makes Jarvis talk about the Panel unasked: "(Your screen shows the stats right now.)" and "(The stats are on your screen now. Mention them only if asked.)"
+  - Left as they are: `set_timer`'s "puts a timer on the screen", "tap Set" and the system prompt's "You also have a screen" still assume one. With two screens connected, one leaving closes the Panel in Jarvis's mind while the other may still show it.

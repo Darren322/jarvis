@@ -292,6 +292,7 @@ where
                         filler: None,
                         timers: None,
                         tools: ToolUse::Forbidden,
+                        panels,
                     },
                 )
                 .await?;
@@ -457,6 +458,7 @@ where
                                 filler: next_filler(recall, &mut filler_position),
                                 timers: timers.as_ref().map(|link| &link.handle),
                                 tools: tool_use(&prompt, recall, assistant.has_calendar()),
+                                panels,
                             },
                         )
                         .await?;

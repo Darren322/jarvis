@@ -10,6 +10,7 @@ use crate::features::assistant::{
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
 use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_message};
+use crate::features::panel::PanelHandle;
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, FactsRepository, MemoryEligibility, MemoryRepository,
     MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository, ToolOutcome,
@@ -128,12 +129,17 @@ impl ConversationSession {
     ///
     /// Every request starts with the facts list, read from storage now, so a fact
     /// added or removed since the last turn shows in this request.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one turn's services, its rules, its prompt and where the text goes"
+    )]
     pub(crate) async fn respond_stream(
         &mut self,
         assistant: &Assistant,
         memory: Option<&MemoryService>,
         recall_mode: RecallMode,
         tools: ToolUse,
+        panels: &PanelHandle,
         prompt: &str,
         deltas: mpsc::Sender<AssistantTextDelta>,
     ) -> ConversationTurn {
@@ -151,6 +157,8 @@ impl ConversationSession {
         let (facts, facts_warning) = self.facts_for_request().await;
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
+        // Read last, after the slow reads, so that it is true when it is sent.
+        let screen = panels.on_screen();
 
         // LEARNING: These Documents are request context, not Message history.
         // The assistant sends them as one message between the earlier history and
@@ -162,6 +170,7 @@ impl ConversationSession {
             .respond_stream(
                 prompt,
                 tools,
+                screen.as_ref(),
                 facts.as_ref(),
                 &earlier_history,
                 &latest_exchange,

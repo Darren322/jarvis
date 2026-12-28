@@ -8,6 +8,7 @@ use crate::features::{
     control::{TapAction, proposal_line, tap_action},
     conversation::{ConversationSession, ConversationTurn},
     memory::{MemoryService, RecallMode},
+    panel::PanelHandle,
     state::AssistantState,
     timers::TimersHandle,
 };
@@ -47,6 +48,8 @@ pub(super) struct PromptRequest<'a> {
     pub(super) timers: Option<&'a TimersHandle>,
     /// Whether the model may call a tool: Darren's prompts may, a reminder may not.
     pub(super) tools: ToolUse,
+    /// What is on the screen as the run starts, for the model to be told.
+    pub(super) panels: &'a PanelHandle,
 }
 
 /// Notices a timer proposed during one run (timers D16). From then on the model's
@@ -231,6 +234,7 @@ where
         filler,
         timers,
         tools,
+        panels,
     } = request;
     let mut proposal = Proposal::new(timers);
     let prompt_started = Instant::now();
@@ -244,7 +248,7 @@ where
     let (sender, deltas) = mpsc::channel(TEXT_DELTA_QUEUE);
     let mut text = TextStream {
         response: Box::pin(
-            session.respond_stream(assistant, memory, recall, tools, prompt, sender),
+            session.respond_stream(assistant, memory, recall, tools, panels, prompt, sender),
         ),
         deltas,
         deltas_open: true,

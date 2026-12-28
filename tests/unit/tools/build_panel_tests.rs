@@ -188,7 +188,14 @@ fn panel_service() -> (PanelHandle, mpsc::Receiver<ToOrb>, JoinHandle<()>) {
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
     (panels, shown_to_orb, task)
@@ -380,4 +387,22 @@ async fn arguments_of_the_wrong_shape_are_stopped_by_the_argument_rule() {
 
     assert_eq!(run.answer, None);
     assert!(run.sent.is_empty(), "{:?}", run.sent);
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_screen_the_model_is_told_that_no_panel_is_shown() {
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+    let args: BuildPanelArgs = from_value(facts_arguments()).expect("valid arguments");
+
+    let output = BuildPanelTool::new(panels)
+        .call(&mut ToolContext::new(), args)
+        .await
+        .expect("the panel is within the limits");
+
+    assert_eq!(
+        output,
+        "No screen is connected, so no panel is shown. Tell the user no screen is connected."
+    );
+    task.abort();
 }

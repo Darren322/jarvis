@@ -62,12 +62,14 @@ impl ConversationSession {
     async fn remind(&mut self, assistant: &Assistant, prompt: &str) -> ConversationTurn {
         let (deltas, mut receiver) = mpsc::channel(16);
         let drain = async { while receiver.recv().await.is_some() {} };
+        let panels = crate::features::panel::channel().0;
         let (turn, ()) = tokio::join!(
             self.respond_stream(
                 assistant,
                 None,
                 RecallMode::Skip,
                 ToolUse::Forbidden,
+                &panels,
                 prompt,
                 deltas
             ),
@@ -85,8 +87,17 @@ impl ConversationSession {
     ) -> ConversationTurn {
         let (deltas, mut receiver) = mpsc::channel(16);
         let drain = async { while receiver.recv().await.is_some() {} };
+        let panels = crate::features::panel::channel().0;
         let (turn, ()) = tokio::join!(
-            self.respond_stream(assistant, memory, mode, ToolUse::Offered, prompt, deltas),
+            self.respond_stream(
+                assistant,
+                memory,
+                mode,
+                ToolUse::Offered,
+                &panels,
+                prompt,
+                deltas
+            ),
             drain
         );
         turn
@@ -901,6 +912,7 @@ async fn a_remark_is_archived_without_the_note_the_model_was_sent() {
     );
     let (deltas, mut receiver) = mpsc::channel(16);
     let drain = async { while receiver.recv().await.is_some() {} };
+    let panels = crate::features::panel::channel().0;
 
     let (turn, ()) = tokio::join!(
         session.respond_stream(
@@ -908,6 +920,7 @@ async fn a_remark_is_archived_without_the_note_the_model_was_sent() {
             None,
             RecallMode::Skip,
             ToolUse::Remark,
+            &panels,
             "Time to sleep",
             deltas
         ),
@@ -1503,5 +1516,80 @@ async fn a_turn_recorded_as_interrupted_has_no_report() {
         saved_rows(&path, "SELECT COUNT(*) FROM turn_reports"),
         [["0"]]
     );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn the_model_is_told_what_is_on_screen_and_the_conversation_is_not() {
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, _shown_to_orb) = mpsc::channel(16);
+    let (_events, from_orb) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
+    let service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call("call_close", "close_panel", json!({})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        answer("Closed."),
+        answer("Nothing is."),
+    ]);
+    let model_handle = model.clone();
+    let assistant = Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            panels.clone(),
+            crate::features::timers::channel().0,
+            Default::default(),
+        )
+        .build(),
+    );
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+    let showing = panels.show(orb_protocol::PanelName::Stats).await;
+    assert!(showing.is_ok());
+
+    for prompt in ["Close that.", "What is on the screen?"] {
+        let (deltas, mut receiver) = mpsc::channel(16);
+        let drain = async { while receiver.recv().await.is_some() {} };
+        let (turn, ()) = tokio::join!(
+            session.respond_stream(
+                &assistant,
+                None,
+                RecallMode::Skip,
+                ToolUse::Offered,
+                &panels,
+                prompt,
+                deltas
+            ),
+            drain
+        );
+        assert!(turn.run.is_ok(), "{prompt}");
+    }
+
+    let requests = model_handle.requests();
+    let last_of = |index: usize| requests[index].chat_history.iter().last().cloned();
+    assert_eq!(
+        last_of(0),
+        Some(Message::user(
+            "Close that.\n\n(On your screen now: the stats.)"
+        ))
+    );
+    // The panel closed during the first run, and the next one says nothing of it.
+    assert_eq!(panels.shown(), None);
+    let next: Vec<Message> = requests[2].chat_history.to_vec();
+    assert_eq!(next[0], Message::user("Close that."));
+    assert_eq!(last_of(2), Some(Message::user("What is on the screen?")));
+    service.abort();
+    drop(session);
     remove_archive(&path);
 }

@@ -106,6 +106,9 @@ pub(crate) struct OrbHandle {
     pub(crate) to_orb: mpsc::Sender<ToOrb>,
     /// What the orbs send that is not a tap. Dropped when full, never waited for.
     pub(crate) from_orb: mpsc::Receiver<FromOrb>,
+    /// How many screens are connected now. A screen counts from the moment what
+    /// is sent starts to queue for it until its connection has ended.
+    pub(crate) screens: watch::Receiver<usize>,
 }
 
 /// Where what an orb sends goes: taps, timer messages, and everything else.
@@ -144,6 +147,9 @@ impl Inbox {
 /// connection and frees the port.
 pub(crate) struct OrbServer {
     websocket: WebSocketEndpoint,
+    /// Made with the server, not in [`OrbServer::serve`], so that
+    /// [`OrbHandle::screens`] can be handed out before it serves.
+    hub: Hub,
     /// The origins the WebSocket accepts (see `OrbConfig::allowed_origins`).
     allowed_origins: Vec<String>,
     /// The other end of [`OrbHandle::to_orb`].
@@ -169,8 +175,11 @@ impl OrbServer {
         let (to_orb, messages) = mpsc::channel(TO_ORB_QUEUE);
         let (events, from_orb) = mpsc::channel(FROM_ORB_QUEUE);
         let (timers, timer_taps) = mpsc::channel(TIMER_QUEUE);
+        let hub = Hub::new(OrbState::Idle);
+        let screens = hub.screens();
         let server = Self {
             websocket,
+            hub,
             allowed_origins,
             messages,
             events,
@@ -178,7 +187,11 @@ impl OrbServer {
         };
         (
             server,
-            OrbHandle { to_orb, from_orb },
+            OrbHandle {
+                to_orb,
+                from_orb,
+                screens,
+            },
             TimerTaps::new(timer_taps),
         )
     }
@@ -191,13 +204,16 @@ impl OrbServer {
     pub(crate) async fn serve(self, feeds: OrbFeeds<'_>) -> Infallible {
         let Self {
             websocket,
+            hub,
             allowed_origins,
             messages,
             events,
             timers,
         } = self;
         let states = feeds.states.observe();
-        let hub = Hub::new(orb_state(states.current()));
+        hub.publish(ToOrb::State {
+            state: orb_state(states.current()),
+        });
         let inbox = Inbox {
             taps: feeds.taps.clone(),
             timers,

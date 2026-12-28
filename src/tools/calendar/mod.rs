@@ -13,14 +13,14 @@ use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
 use crate::clients::google_calendar::{CalendarError, GoogleCalendar};
-use crate::features::panel::PanelHandle;
+use crate::features::panel::{PanelHandle, Showing};
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
 
 /// The longest one call waits in all, over every read it makes. The client's own
 /// limits are per request, and add up to far more than a spoken answer can wait.
 const CALL_DEADLINE: Duration = Duration::from_secs(12);
-/// Added to the answer once the panel service has taken the events.
+/// Added to the answer once the events are on a connected screen.
 const SCREEN_NOTE: &str = "The list is on the screen.";
 
 #[derive(Debug, serde::Deserialize)]
@@ -127,12 +127,12 @@ impl CalendarTool {
         .await
     }
 
-    /// Shows the events, and says so only when the panel service took them. A
-    /// panel that cannot be shown does not fail the call.
+    /// Shows the events, and says so only when they are on a screen. A panel
+    /// that cannot be shown does not fail the call.
     async fn with_screen(&self, answer: Answer) -> String {
         let Answer { mut text, screen } = answer;
         if let Some(calendar) = screen
-            && self.panels.show_calendar(calendar).await.is_ok()
+            && let Ok(Showing::OnScreen) = self.panels.show_calendar(calendar).await
         {
             text.push('\n');
             text.push_str(SCREEN_NOTE);

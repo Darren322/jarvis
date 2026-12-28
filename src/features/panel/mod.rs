@@ -6,6 +6,13 @@
 //! `ShowBuiltPanel`, `ShowCalendar` and `HidePanel` through the orb handle,
 //! hears `PanelClosed` from the orb and hides a panel whose time is up.
 //!
+//! A panel shows only on a connected screen. With none connected nothing is
+//! opened, and whoever asked is told so ([`Showing::NoScreen`]); a screen is
+//! never sent a panel that was asked for before it connected. A screen that
+//! leaves sends `PanelClosed`, which closes the panel. Should that message be
+//! dropped, the panel still goes once no screen is left. So a shown panel is one
+//! somebody can see, and nothing else has to check.
+//!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
 
@@ -14,7 +21,7 @@ use std::{convert::Infallible, future, time::Duration};
 use orb_protocol::{BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
 use thiserror::Error;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, sleep_until},
 };
 
@@ -50,12 +57,48 @@ pub(crate) enum PanelError {
     CalendarByName,
 }
 
+/// The panel on the screen, with the name it goes by when it has one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ShownPanel {
+    Stats,
+    Camera,
+    /// The title as whoever built the Panel wrote it: untrusted text.
+    Built {
+        title: String,
+    },
+    /// The title may hold words the model wrote: untrusted text.
+    Calendar {
+        title: String,
+    },
+}
+
+impl ShownPanel {
+    pub(crate) const fn name(&self) -> PanelName {
+        match self {
+            Self::Stats => PanelName::Stats,
+            Self::Camera => PanelName::Camera,
+            Self::Built { .. } => PanelName::Built,
+            Self::Calendar { .. } => PanelName::Calendar,
+        }
+    }
+}
+
+/// Whether a panel that was asked for is on a screen.
+#[must_use]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Showing {
+    OnScreen,
+    /// No screen is connected, so nothing was opened.
+    NoScreen,
+}
+
 #[derive(Debug)]
 enum Request {
     /// Show `panel` by sending `message`, which opens it on the orb.
     Show {
-        panel: PanelName,
+        panel: ShownPanel,
         message: ToOrb,
+        answer: oneshot::Sender<Showing>,
     },
     Close,
 }
@@ -64,48 +107,59 @@ enum Request {
 #[derive(Clone)]
 pub(crate) struct PanelHandle {
     requests: mpsc::Sender<Request>,
-    shown: watch::Receiver<Option<PanelName>>,
+    shown: watch::Receiver<Option<ShownPanel>>,
 }
 
 impl PanelHandle {
     /// Shows `panel`, replacing the one already shown. The built Panel and the
     /// calendar have no content to show by name, so asking for one is
     /// [`PanelError::BuiltByName`] or [`PanelError::CalendarByName`].
-    pub(crate) async fn show(&self, panel: PanelName) -> Result<(), PanelError> {
-        match panel {
-            PanelName::Stats | PanelName::Camera => {
-                self.send(Request::Show {
-                    panel,
-                    message: ToOrb::ShowPanel { panel },
-                })
-                .await
-            }
-            PanelName::Built => Err(PanelError::BuiltByName),
-            PanelName::Calendar => Err(PanelError::CalendarByName),
-        }
+    pub(crate) async fn show(&self, panel: PanelName) -> Result<Showing, PanelError> {
+        let shown = match panel {
+            PanelName::Stats => ShownPanel::Stats,
+            PanelName::Camera => ShownPanel::Camera,
+            PanelName::Built => return Err(PanelError::BuiltByName),
+            PanelName::Calendar => return Err(PanelError::CalendarByName),
+        };
+        self.open(shown, ToOrb::ShowPanel { panel }).await
     }
 
     /// Shows `built`, replacing the panel already shown, with the stats timeout.
-    pub(crate) async fn show_built(&self, built: BuiltPanel) -> Result<(), PanelError> {
-        self.send(Request::Show {
-            panel: PanelName::Built,
-            message: ToOrb::ShowBuiltPanel(built),
-        })
-        .await
+    pub(crate) async fn show_built(&self, built: BuiltPanel) -> Result<Showing, PanelError> {
+        let title = built.title().to_owned();
+        self.open(ShownPanel::Built { title }, ToOrb::ShowBuiltPanel(built))
+            .await
     }
 
     /// Shows `calendar`, replacing the panel already shown, with the stats timeout.
-    pub(crate) async fn show_calendar(&self, calendar: CalendarPanel) -> Result<(), PanelError> {
-        self.send(Request::Show {
-            panel: PanelName::Calendar,
-            message: ToOrb::ShowCalendar(calendar),
-        })
+    pub(crate) async fn show_calendar(
+        &self,
+        calendar: CalendarPanel,
+    ) -> Result<Showing, PanelError> {
+        let title = calendar.title().to_owned();
+        self.open(
+            ShownPanel::Calendar { title },
+            ToOrb::ShowCalendar(calendar),
+        )
         .await
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
     pub(crate) async fn close(&self) -> Result<(), PanelError> {
         self.send(Request::Close).await
+    }
+
+    /// Asks the panel state to open `panel` and waits for its answer, so that
+    /// what a caller says comes from the state that opened it, or did not.
+    async fn open(&self, panel: ShownPanel, message: ToOrb) -> Result<Showing, PanelError> {
+        let (answer, showing) = oneshot::channel();
+        self.send(Request::Show {
+            panel,
+            message,
+            answer,
+        })
+        .await?;
+        showing.await.map_err(|_| PanelError::Unavailable)
     }
 
     async fn send(&self, request: Request) -> Result<(), PanelError> {
@@ -117,13 +171,18 @@ impl PanelHandle {
 
     /// The panel shown now, as far as the panel state has got.
     pub(crate) fn shown(&self) -> Option<PanelName> {
-        *self.shown.borrow()
+        self.shown.borrow().as_ref().map(ShownPanel::name)
+    }
+
+    /// What [`PanelHandle::shown`] names, with its title.
+    pub(crate) fn on_screen(&self) -> Option<ShownPanel> {
+        self.shown.borrow().clone()
     }
 
     /// Follows the shown panel, so a feature that only cares about one kind of
     /// panel (the stats source) learns of every change without the panel state
     /// knowing it exists.
-    pub(crate) fn watch_shown(&self) -> watch::Receiver<Option<PanelName>> {
+    pub(crate) fn watch_shown(&self) -> watch::Receiver<Option<ShownPanel>> {
         self.shown.clone()
     }
 }
@@ -131,7 +190,7 @@ impl PanelHandle {
 /// The panel state, waiting to be run beside the orb server.
 pub(crate) struct PanelInbox {
     requests: mpsc::Receiver<Request>,
-    shown: watch::Sender<Option<PanelName>>,
+    shown: watch::Sender<Option<ShownPanel>>,
 }
 
 /// A handle for features and the inbox that serves it.
@@ -149,7 +208,7 @@ pub(crate) fn channel() -> (PanelHandle, PanelInbox) {
 
 impl PanelInbox {
     /// Serves requests until dropped. `orb` is `None` when no orb screen could be
-    /// opened: panels are then shown to nobody, and the state still follows.
+    /// opened: no screen can connect then, so nothing is ever shown.
     ///
     /// Safe to drop at any `.await`: the only state is the shown panel and its
     /// deadline, and both die with it.
@@ -158,13 +217,17 @@ impl PanelInbox {
         orb: Option<OrbHandle>,
         dashboard_timeout: Duration,
     ) -> Infallible {
-        // Without an orb, sends fail at once and nothing is ever heard.
-        let (to_orb, mut from_orb, _quiet) = match orb {
-            Some(OrbHandle { to_orb, from_orb }) => (to_orb, from_orb, None),
+        // Without an orb no screen ever connects and nothing is ever heard.
+        let (to_orb, mut from_orb, mut screens, _quiet) = match orb {
+            Some(OrbHandle {
+                to_orb,
+                from_orb,
+                screens,
+            }) => (to_orb, from_orb, screens, None),
             None => {
                 let (to_orb, _gone) = mpsc::channel(1);
                 let (quiet, from_orb) = mpsc::channel(1);
-                (to_orb, from_orb, Some(quiet))
+                (to_orb, from_orb, watch::channel(0).1, Some(quiet))
             }
         };
         let mut deadline: Option<Instant> = None;
@@ -179,12 +242,17 @@ impl PanelInbox {
                 biased;
                 // `None` means every handle is gone; the branch then stays off.
                 Some(request) = self.requests.recv() => match request {
-                    Request::Show { panel, message } => {
+                    Request::Show { panel, message, answer } => {
+                        if *screens.borrow() == 0 {
+                            let _ = answer.send(Showing::NoScreen);
+                            continue;
+                        }
                         // State first: a send that waits must not leave the old deadline.
                         // A timeout too long to add to the clock never fires.
-                        deadline = timeout_for(panel, dashboard_timeout)
+                        deadline = timeout_for(panel.name(), dashboard_timeout)
                             .and_then(|timeout| Instant::now().checked_add(timeout));
                         self.shown.send_replace(Some(panel));
+                        let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;
                     }
                     Request::Close => {
@@ -194,6 +262,13 @@ impl PanelInbox {
                         }
                     }
                 },
+                // The last screen left, whether or not its `PanelClosed` got through.
+                Ok(()) = screens.changed() => {
+                    if *screens.borrow_and_update() == 0 {
+                        self.shown.send_replace(None);
+                        deadline = None;
+                    }
+                }
                 // The orb closed it itself, so there is nothing to send back.
                 Some(FromOrb::PanelClosed {}) = from_orb.recv() => {
                     self.shown.send_replace(None);

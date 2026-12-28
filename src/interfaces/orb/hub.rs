@@ -23,7 +23,10 @@ use std::{
 };
 
 use orb_protocol::{OrbState, ToOrb};
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{
+    broadcast::{self, error::RecvError},
+    watch,
+};
 
 /// Events one orb may have waiting before it is cut off. A power of two, which
 /// is what the queue holds (the channel rounds up).
@@ -42,6 +45,8 @@ struct Shared {
     timers: Option<ToOrb>,
     events: broadcast::Sender<ToOrb>,
     levels: broadcast::Sender<ToOrb>,
+    /// How many outboxes are alive, which is how many screens are connected.
+    screens: watch::Sender<usize>,
 }
 
 /// Owned by the server. Dropping it ends every [`Outbox`].
@@ -70,8 +75,14 @@ impl Hub {
                 timers: None,
                 events: broadcast::channel(EVENT_QUEUE).0,
                 levels: broadcast::channel(LEVEL_QUEUE).0,
+                screens: watch::channel(0).0,
             })),
         }
+    }
+
+    /// How many screens are connected: the outboxes that are alive now.
+    pub(super) fn screens(&self) -> watch::Receiver<usize> {
+        lock(&self.shared).screens.subscribe()
     }
 
     pub(super) fn handle(&self) -> HubHandle {
@@ -124,6 +135,23 @@ pub(super) struct Outbox {
     first: VecDeque<ToOrb>,
     events: broadcast::Receiver<ToOrb>,
     levels: broadcast::Receiver<ToOrb>,
+    _counted: CountedScreen,
+}
+
+/// Counts one connected screen for as long as it lives.
+struct CountedScreen(watch::Sender<usize>);
+
+impl CountedScreen {
+    fn new(screens: &watch::Sender<usize>) -> Self {
+        screens.send_modify(|count| *count += 1);
+        Self(screens.clone())
+    }
+}
+
+impl Drop for CountedScreen {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
+    }
 }
 
 impl Outbox {
@@ -137,6 +165,7 @@ impl Outbox {
             first,
             events: shared.events.subscribe(),
             levels: shared.levels.subscribe(),
+            _counted: CountedScreen::new(&shared.screens),
         }
     }
 

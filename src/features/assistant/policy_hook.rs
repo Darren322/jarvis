@@ -4,12 +4,16 @@ use crate::tools::offered_tools;
 use rig_agent::agent::{
     CompletionCallAction, InvalidToolCallAction, ModelTurnAction, RequestPatch, hook::AgentHook,
 };
-use rig_core::message::ToolChoice;
+use rig_core::message::{Message, ToolChoice};
 
 pub(super) struct JarvisPolicyHook {
     pub(super) tools: ToolUse,
     /// Whether the agent has the `calendar` tool.
     pub(super) has_calendar: bool,
+    /// Set when the prompt carries the screen note: the prompt as the second
+    /// request sends it instead, and its place in that request's history. The
+    /// run may have closed or replaced the Panel by then.
+    pub(super) later_prompt: Option<(usize, Message)>,
 }
 
 impl AgentHook for JarvisPolicyHook {
@@ -19,7 +23,7 @@ impl AgentHook for JarvisPolicyHook {
     fn on_completion_call(
         &self,
         ctx: &rig_agent::prelude::HookContext,
-        _event: rig_agent::agent::CompletionCallEvent<'_>,
+        event: rig_agent::agent::CompletionCallEvent<'_>,
     ) -> impl Future<Output = rig_agent::agent::CompletionCallAction>
     + rig_core::wasm_compat::WasmCompatSend {
         let turn = ctx.turn();
@@ -44,9 +48,17 @@ impl AgentHook for JarvisPolicyHook {
             // (fast-memory 10: without the list, every tool run re-read the whole
             // conversation, about 10 s). `ToolChoice::None` is what forbids a call.
             2 => {
-                let patch = RequestPatch::new()
+                let mut patch = RequestPatch::new()
                     .active_tools(offered_tools(self.has_calendar))
                     .tool_choice(ToolChoice::None);
+                if let Some((at, prompt)) = &self.later_prompt {
+                    let mut history = event.history.to_vec();
+                    if let Some(asked) = history.get_mut(*at) {
+                        asked.clone_from(prompt);
+                    }
+                    // For this request only; the run keeps what it has.
+                    patch = patch.history(history);
+                }
                 CompletionCallAction::patch(patch)
             }
 

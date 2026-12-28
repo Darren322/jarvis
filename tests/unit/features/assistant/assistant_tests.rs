@@ -31,13 +31,13 @@ use crate::{
             AssistantRun, AssistantRunError, CallUsage, ModelStage, RunOutcome, ToolStageOutcome,
         },
     },
-    features::stats::machine::SystemMachine,
+    features::{panel::ShownPanel, stats::machine::SystemMachine},
     tools::system_status_tool::SystemStatusTool,
 };
 
 use super::{
-    MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, ToolUse, consume_stream,
-    send_text_deltas,
+    MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, REMARK_NOTE, ToolUse, consume_stream,
+    screen_note, send_text_deltas,
 };
 
 impl Assistant {
@@ -79,6 +79,7 @@ impl Assistant {
             self.respond_stream(
                 prompt,
                 ToolUse::Offered,
+                None,
                 facts,
                 earlier_history,
                 latest_exchange,
@@ -223,7 +224,16 @@ async fn streaming_run_times_out_while_waiting_for_the_provider_stream() {
     let (delta_tx, _delta_rx) = mpsc::channel(2);
 
     let error = assistant
-        .respond_stream("Hello", ToolUse::Offered, None, &[], &[], &[], delta_tx)
+        .respond_stream(
+            "Hello",
+            ToolUse::Offered,
+            None,
+            None,
+            &[],
+            &[],
+            &[],
+            delta_tx,
+        )
         .await
         .expect_err("pending provider stream should hit the Assistant deadline");
 
@@ -440,6 +450,7 @@ async fn assistant_stream_keeps_documents_out_of_history_and_preserves_tool_repo
             "Check the system status.",
             ToolUse::Offered,
             None,
+            None,
             &earlier_history,
             &latest_exchange,
             std::slice::from_ref(&document),
@@ -583,6 +594,7 @@ async fn streaming_policy_rejection_still_records_the_completed_model_call() {
             "Call status twice",
             ToolUse::Offered,
             None,
+            None,
             &[],
             &[],
             &[],
@@ -622,7 +634,16 @@ async fn midstream_provider_failure_returns_stream_error_and_partial_text_only()
     let (delta_tx, mut delta_rx) = mpsc::channel(4);
 
     let error = assistant
-        .respond_stream("Hello", ToolUse::Offered, None, &[], &[], &[], delta_tx)
+        .respond_stream(
+            "Hello",
+            ToolUse::Offered,
+            None,
+            None,
+            &[],
+            &[],
+            &[],
+            delta_tx,
+        )
         .await
         .expect_err("midstream provider failure must not produce success");
 
@@ -901,6 +922,7 @@ async fn a_remark_sent_with_a_memory_keeps_only_its_own_note_in_the_conversation
         .respond_stream(
             "Time to sleep",
             ToolUse::Remark,
+            None,
             None,
             &[],
             &[],
@@ -1320,4 +1342,207 @@ fn the_model_request_timeout_outlasts_every_deadline_that_relies_on_it() {
 
     assert!(backstop > super::WARMUP_DEADLINE);
     assert!(backstop > super::RUN_DEADLINE);
+}
+
+/// One run with `screen` on the screen: the finished run and what the model was
+/// sent. The model is scripted to answer `turns`.
+async fn run_with_screen(
+    prompt: &str,
+    tools: ToolUse,
+    screen: Option<&ShownPanel>,
+    documents: &[Document],
+    turns: Vec<Vec<MockStreamEvent>>,
+) -> (AssistantRun, Vec<CompletionRequest>) {
+    let model = MockCompletionModel::from_stream_turns(turns);
+    let model_handle = model.clone();
+    let assistant = Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+            Default::default(),
+        )
+        .build(),
+    );
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let drain = async { while receiver.recv().await.is_some() {} };
+    let (run, ()) = tokio::join!(
+        assistant.respond_stream(prompt, tools, screen, None, &[], &[], documents, deltas),
+        drain
+    );
+    (run.expect("the run succeeds"), model_handle.requests())
+}
+
+fn built(title: &str) -> ShownPanel {
+    ShownPanel::Built {
+        title: title.to_owned(),
+    }
+}
+
+fn calendar(title: &str) -> ShownPanel {
+    ShownPanel::Calendar {
+        title: title.to_owned(),
+    }
+}
+
+/// The messages of a request, as a list.
+fn messages(request: &CompletionRequest) -> Vec<Message> {
+    request.chat_history.to_vec()
+}
+
+#[tokio::test]
+async fn each_panel_is_named_after_the_prompt_and_no_panel_adds_nothing() {
+    let cases = [
+        (None, "Hello"),
+        (
+            Some(ShownPanel::Stats),
+            "Hello\n\n(On your screen now: the stats.)",
+        ),
+        (
+            Some(ShownPanel::Camera),
+            "Hello\n\n(On your screen now: the camera.)",
+        ),
+        (
+            Some(built("Shopping")),
+            "Hello\n\n(On your screen now: a panel called Shopping.)",
+        ),
+        (
+            Some(calendar("This week")),
+            "Hello\n\n(On your screen now: the calendar, This week.)",
+        ),
+    ];
+    for (screen, sent) in cases {
+        let (run, requests) = run_with_screen(
+            "Hello",
+            ToolUse::Offered,
+            screen.as_ref(),
+            &[],
+            vec![streamed_text("Hi.", Usage::new())],
+        )
+        .await;
+
+        assert_eq!(messages(&requests[0]), [Message::user(sent)], "{screen:?}");
+        let kept = run.response.messages().expect("the run's messages");
+        assert_eq!(kept[0], Message::user("Hello"), "{screen:?}");
+    }
+}
+
+#[test]
+fn a_title_in_the_note_is_one_line_of_at_most_40_characters() {
+    let forty = "a".repeat(40);
+    let accented = "\u{e9}".repeat(40);
+    let cases = [
+        (forty.clone(), forty.clone()),
+        (format!("{forty}b"), forty.clone()),
+        (format!("{accented}b"), accented.clone()),
+        // A cut that ends on a space leaves none behind.
+        (format!("{} bc", "a".repeat(39)), "a".repeat(39)),
+        (
+            "Milk\r\n\tand\u{2028}eggs\u{1b}[2J".to_owned(),
+            "Milk and eggs [2J".to_owned(),
+        ),
+    ];
+    for (title, named) in cases {
+        assert_eq!(
+            screen_note(&built(&title)),
+            format!("\n\n(On your screen now: a panel called {named}.)"),
+            "{title:?}"
+        );
+        assert_eq!(
+            screen_note(&calendar(&title)),
+            format!("\n\n(On your screen now: the calendar, {named}.)"),
+            "{title:?}"
+        );
+    }
+    // A title with nothing to read is left out.
+    assert_eq!(
+        screen_note(&built(" \n\u{7} ")),
+        "\n\n(On your screen now: a panel.)"
+    );
+    assert_eq!(
+        screen_note(&calendar("")),
+        "\n\n(On your screen now: the calendar.)"
+    );
+}
+
+#[tokio::test]
+async fn only_the_first_request_of_a_run_names_the_panel() {
+    let turns = vec![
+        vec![
+            MockStreamEvent::tool_call("call_close", "close_panel", json!({})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        streamed_text("Done.", Usage::new()),
+    ];
+    let (run, requests) = run_with_screen(
+        "Close that.",
+        ToolUse::Offered,
+        Some(&ShownPanel::Stats),
+        &[],
+        turns,
+    )
+    .await;
+
+    let noted = Message::user("Close that.\n\n(On your screen now: the stats.)");
+    assert_eq!(messages(&requests[0]), [noted]);
+    let second = messages(&requests[1]);
+    assert_eq!(second.len(), 3);
+    assert_eq!(second[0], Message::user("Close that."));
+    let kept = run.response.messages().expect("the run's messages");
+    assert_eq!(kept[0], Message::user("Close that."));
+    assert_eq!(kept[1..3], second[1..]);
+}
+
+#[tokio::test]
+async fn the_screen_note_stands_between_the_remark_and_the_recall_note() {
+    let document = Document {
+        id: "memory".to_owned(),
+        text: "Darren likes tea".to_owned(),
+        additional_props: HashMap::new(),
+    };
+    let turns = vec![
+        vec![
+            MockStreamEvent::tool_call("call_time", "current_time", json!({})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        streamed_text("Night.", Usage::new()),
+    ];
+    let (run, requests) = run_with_screen(
+        "Time to sleep",
+        ToolUse::Remark,
+        Some(&ShownPanel::Camera),
+        std::slice::from_ref(&document),
+        turns,
+    )
+    .await;
+
+    let screen = "\n\n(On your screen now: the camera.)";
+    let sent = format!("Time to sleep{REMARK_NOTE}{screen}{RECALL_NOTE_FOR_ONE}");
+    assert_eq!(messages(&requests[0])[1], Message::user(sent));
+    // The second request keeps the other notes, so only this one is read again.
+    let again = format!("Time to sleep{REMARK_NOTE}{RECALL_NOTE_FOR_ONE}");
+    assert_eq!(messages(&requests[1])[1], Message::user(again));
+    assert_eq!(messages(&requests[1])[0], messages(&requests[0])[0]);
+    let kept = run.response.messages().expect("the run's messages");
+    assert_eq!(
+        kept[0],
+        Message::user(format!("Time to sleep{REMARK_NOTE}"))
+    );
+}
+
+#[tokio::test]
+async fn a_run_jarvis_starts_itself_is_told_nothing_about_the_screen() {
+    let (_run, requests) = run_with_screen(
+        "Remind the user about the tea.",
+        ToolUse::Forbidden,
+        Some(&ShownPanel::Stats),
+        &[],
+        vec![streamed_text("Your tea.", Usage::new())],
+    )
+    .await;
+
+    assert_eq!(
+        messages(&requests[0]),
+        [Message::user("Remind the user about the tea.")]
+    );
 }

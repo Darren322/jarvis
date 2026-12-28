@@ -2205,14 +2205,18 @@ async fn close_it_hides_the_panel_that_is_shown_and_makes_no_model_request() {
     let (panels, inbox) = crate::features::panel::channel();
     let (to_orb, mut shown_to_orb) = mpsc::channel(16);
     let (_events, from_orb) = mpsc::channel(16);
-    let orb = crate::interfaces::orb::OrbHandle { to_orb, from_orb };
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
     let service = tokio::spawn(async move {
         match inbox
             .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
             .await {}
     });
     harness.panels = panels.clone();
-    panels
+    let _ = panels
         .show(orb_protocol::PanelName::Stats)
         .await
         .expect("the panel service is running");
@@ -2241,8 +2245,20 @@ async fn close_it_hides_the_panel_that_is_shown_and_makes_no_model_request() {
 #[tokio::test]
 async fn what_can_you_do_is_printed_and_said_with_no_model_request() {
     let mut harness = harness().await;
-    // The inbox is kept, so the panel is taken.
-    let (panels, _inbox) = crate::features::panel::channel();
+    // A screen is connected, so the panel is taken.
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, _shown_to_orb) = mpsc::channel(16);
+    let (_events, from_orb) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
+    let service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
     harness.panels = panels;
     let (release, released) = oneshot::channel();
     release.send(()).expect("the receiver is held");
@@ -2270,6 +2286,7 @@ async fn what_can_you_do_is_printed_and_said_with_no_model_request() {
         "no model run, so no state change"
     );
     assert!(harness.model.requests().is_empty());
+    service.abort();
 }
 
 #[tokio::test]

@@ -22,6 +22,8 @@ use rig_core::{
 };
 use tokio::sync::mpsc;
 
+use crate::features::panel::ShownPanel;
+
 pub(crate) use error::AssistantError;
 pub(crate) use note_facts::FactExtractor;
 pub(crate) use run_report::{
@@ -52,6 +54,43 @@ const RECALL_NOTE: &str = "\n\n(The files above are what you remember, oldest fi
 
 /// The same for a single memory: told that two may disagree, Gemma denied the one.
 const RECALL_NOTE_FOR_ONE: &str = "\n\n(The file above is what you remember. Answer from it.)";
+
+/// The most of a Panel's title the screen note repeats.
+const MAX_NOTE_TITLE_CHARS: usize = 40;
+
+/// Follows a prompt while a Panel is on the screen, so that "close that" and
+/// "what am I looking at?" make sense. It goes on the first request of the run
+/// only and is never kept: later it could name a Panel that has closed.
+///
+/// At the end of the first request it costs no cached prompt. Leaving it out
+/// afterwards does: the server reads a second request, or the next turn, again
+/// from where the note was.
+fn screen_note(panel: &ShownPanel) -> String {
+    let what = match panel {
+        ShownPanel::Stats => "the stats".to_owned(),
+        ShownPanel::Camera => "the camera".to_owned(),
+        ShownPanel::Built { title } => match note_title(title) {
+            title if title.is_empty() => "a panel".to_owned(),
+            title => format!("a panel called {title}"),
+        },
+        ShownPanel::Calendar { title } => match note_title(title) {
+            title if title.is_empty() => "the calendar".to_owned(),
+            title => format!("the calendar, {title}"),
+        },
+    };
+    format!("\n\n(On your screen now: {what}.)")
+}
+
+/// A title as the note may repeat it. Someone else may have written it, so it is
+/// one line, without control characters, and at most [`MAX_NOTE_TITLE_CHARS`].
+fn note_title(title: &str) -> String {
+    let words: Vec<&str> = title
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let line: String = words.join(" ").chars().take(MAX_NOTE_TITLE_CHARS).collect();
+    line.trim_end().to_owned()
+}
 
 const RUN_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_TEXT_DELTA_BYTES: usize = 1024;
@@ -163,6 +202,8 @@ impl Assistant {
 
     /// Run Rig's native multi-turn stream and forward only visible text.
     ///
+    /// `screen` is the Panel on the screen as the run starts (see
+    /// [`screen_note`]); a run Jarvis starts itself is told nothing of it.
     /// `facts` is the facts message (`None` for an empty list). It starts the
     /// request, directly after the system prompt. `earlier_history` and
     /// `latest_exchange` are the stored conversation split before its last whole
@@ -172,12 +213,13 @@ impl Assistant {
     /// either side cannot leave a detached producer running in the background.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one request's prompt, tool rule, facts, history parts and recall"
+        reason = "one request's prompt, tool rule, screen, facts, history parts and recall"
     )]
     pub(crate) async fn respond_stream(
         &self,
         prompt: &str,
         tools: ToolUse,
+        screen: Option<&ShownPanel>,
         facts: Option<&Message>,
         earlier_history: &[Message],
         latest_exchange: &[Message],
@@ -186,6 +228,7 @@ impl Assistant {
     ) -> Result<AssistantRun, Box<AssistantRunError>> {
         let observer = RunObserver::default();
         let started_at = Instant::now();
+        let screen = screen.filter(|_| tools != ToolUse::Forbidden);
 
         // LEARNING: the deadline wraps both stream setup and every `next()`;
         // otherwise a provider can keep the foreground run alive forever after
@@ -195,6 +238,7 @@ impl Assistant {
                 .configured_runner(
                     prompt,
                     tools,
+                    screen,
                     facts,
                     earlier_history,
                     latest_exchange,
@@ -211,7 +255,8 @@ impl Assistant {
             Ok(Ok(mut response)) => {
                 // The next request will not hold these memories, so its history must
                 // not point to them. They already end the cached prompt before here.
-                if !documents.is_empty()
+                // Nor may it say what was on the screen.
+                if (!documents.is_empty() || screen.is_some())
                     && let Some(asked) = response.messages.as_mut().and_then(|m| m.first_mut())
                 {
                     *asked = Message::user(tools.prompt_for_model(prompt));
@@ -271,12 +316,13 @@ impl Assistant {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "one request's prompt, tool rule, facts, history parts and recall"
+        reason = "one request's prompt, tool rule, screen, facts, history parts and recall"
     )]
     fn configured_runner(
         &self,
         prompt: &str,
         tools: ToolUse,
+        screen: Option<&ShownPanel>,
         facts: Option<&Message>,
         earlier_history: &[Message],
         latest_exchange: &[Message],
@@ -291,12 +337,24 @@ impl Assistant {
         // recall messages ride inside that input history, so they are structurally
         // absent from the batch the session replays, without inspecting text.
         let request_history = request_history(facts, earlier_history, documents, latest_exchange);
-        let mut prompt = tools.prompt_for_model(prompt);
-        prompt.push_str(match documents.len() {
+        // The notes, in order: the remark's, the screen's, the recall's.
+        let asked = tools.prompt_for_model(prompt);
+        let recall_note = match documents.len() {
             0 => "",
             1 => RECALL_NOTE_FOR_ONE,
             _ => RECALL_NOTE,
-        });
+        };
+        let (prompt, later_prompt) = match screen {
+            Some(panel) => {
+                let without = Message::user(format!("{asked}{recall_note}"));
+                let note = screen_note(panel);
+                (
+                    format!("{asked}{note}{recall_note}"),
+                    Some((request_history.len(), without)),
+                )
+            }
+            None => (format!("{asked}{recall_note}"), None),
+        };
         self.agent
             .runner(prompt)
             .history(request_history)
@@ -304,6 +362,7 @@ impl Assistant {
             .add_hook(JarvisPolicyHook {
                 tools,
                 has_calendar: self.has_calendar,
+                later_prompt,
             })
             .max_turns(2)
             .tool_concurrency(1)

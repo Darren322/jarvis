@@ -4,7 +4,7 @@
 use orb_protocol::PanelName;
 
 use super::Notice;
-use crate::features::panel::PanelHandle;
+use crate::features::panel::{PanelHandle, Showing};
 
 /// Runs `Command::Close`: closes the shown panel, if any, and says what happened.
 /// No model is involved.
@@ -22,7 +22,8 @@ pub(crate) async fn close_panel(panels: &PanelHandle) -> Notice {
 /// restarts its timeout) and says what happened. No model is involved.
 pub(crate) async fn show_panel(panels: &PanelHandle, panel: PanelName) -> Notice {
     match panels.show(panel).await {
-        Ok(()) => Notice::Info(match panel {
+        Ok(Showing::NoScreen) => Notice::Info("No screen is connected to show it on.".to_owned()),
+        Ok(Showing::OnScreen) => Notice::Info(match panel {
             PanelName::Stats => "Showing the stats.".to_owned(),
             PanelName::Camera => "Showing the camera.".to_owned(),
             // Never reached: `show` refuses both by name, and no phrase names them.

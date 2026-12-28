@@ -53,7 +53,14 @@ async fn beside_a_panel_service<T>(body: impl AsyncFnOnce(PanelHandle) -> T) -> 
     let (_events, from_orb) = mpsc::channel(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
     let result = body(panels).await;
@@ -72,7 +79,7 @@ async fn beside_a_panel_service<T>(body: impl AsyncFnOnce(PanelHandle) -> T) -> 
 
 /// Shows the stats panel and waits until the panel state has it.
 async fn show_stats(panels: &PanelHandle) {
-    panels
+    let _ = panels
         .show(PanelName::Stats)
         .await
         .expect("the panel task is running");

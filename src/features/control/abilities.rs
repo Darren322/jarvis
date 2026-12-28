@@ -4,7 +4,7 @@
 use orb_protocol::{BuiltPanel, PanelPart};
 
 use super::Notice;
-use crate::features::panel::PanelHandle;
+use crate::features::panel::{PanelHandle, Showing};
 
 /// The parts of Jarvis that exist only when they are configured.
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +75,9 @@ pub(crate) async fn show_abilities(panels: &PanelHandle, switched_on: SwitchedOn
     )
     .expect("the table is within the Panel's limits, as its tests check");
     let second = match panels.show_built(panel).await {
-        Ok(()) => ON_SCREEN,
+        Ok(Showing::OnScreen) => ON_SCREEN,
+        // Normal for a terminal session, so nothing is wrong and nothing is warned.
+        Ok(Showing::NoScreen) => NO_SCREEN,
         Err(error) => {
             listed.push(Notice::Warning(format!(
                 "could not show the list on the screen: {error}"

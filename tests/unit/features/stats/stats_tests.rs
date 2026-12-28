@@ -301,7 +301,11 @@ impl Panels {
         let (panels, inbox) = crate::features::panel::channel();
         let (to_orb, hide_messages) = mpsc::channel(16);
         let (closed_by_orb, from_orb) = mpsc::channel(16);
-        let orb = crate::interfaces::orb::OrbHandle { to_orb, from_orb };
+        let orb = crate::interfaces::orb::OrbHandle {
+            to_orb,
+            from_orb,
+            screens: tokio::sync::watch::channel(1).1,
+        };
         let (visibility_sender, visibility) = watch::channel(StatsVisibility::Hidden);
         tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIME).await {} });
         tokio::spawn(mirror_panel(panels.watch_shown(), visibility_sender));
@@ -320,7 +324,8 @@ impl Panels {
     }
 
     async fn show_stats(&self) {
-        self.panels
+        let _ = self
+            .panels
             .show(PanelName::Stats)
             .await
             .expect("the panel state is running");
@@ -379,7 +384,8 @@ async fn stats_flow_while_a_built_panel_is_shown_and_stop_when_it_closes() {
     rig.settle().await;
     assert!(messages.try_recv().is_err());
 
-    rig.panels
+    let _ = rig
+        .panels
         .show_built(a_built_panel())
         .await
         .expect("the panel state is running");

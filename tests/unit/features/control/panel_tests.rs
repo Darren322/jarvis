@@ -1,5 +1,8 @@
 use orb_protocol::{FromOrb, PanelName, ToOrb};
-use tokio::{sync::mpsc, task::yield_now};
+use tokio::{
+    sync::{mpsc, watch},
+    task::yield_now,
+};
 
 use rig_core::test_utils::MockCompletionModel;
 
@@ -23,7 +26,14 @@ async fn closing_hides_a_shown_panel_and_says_so() {
     let (_events, from_orb) = mpsc::channel::<FromOrb>(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -32,7 +42,7 @@ async fn closing_hides_a_shown_panel_and_says_so() {
         Notice::Info("No panel is open.".to_owned())
     );
 
-    panels
+    let _ = panels
         .show(PanelName::Stats)
         .await
         .expect("the panel task is running");
@@ -55,8 +65,15 @@ async fn closing_hides_a_shown_panel_and_says_so() {
 #[tokio::test(start_paused = true)]
 async fn a_stopped_panel_service_is_a_warning_not_a_crash() {
     let (panels, inbox) = channel();
-    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
-    panels
+    let (to_orb, _shown_to_orb) = mpsc::channel(16);
+    let (_events, from_orb) = mpsc::channel::<FromOrb>(16);
+    let orb = OrbHandle {
+        to_orb,
+        from_orb,
+        screens: watch::channel(1).1,
+    };
+    let task = tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
+    let _ = panels
         .show(PanelName::Stats)
         .await
         .expect("the panel task is running");
@@ -92,7 +109,14 @@ async fn a_show_phrase_shows_the_stats_without_a_model_call() {
     let (_events, from_orb) = mpsc::channel::<FromOrb>(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -125,7 +149,14 @@ async fn a_show_phrase_shows_the_camera_without_a_model_call() {
     let (_events, from_orb) = mpsc::channel::<FromOrb>(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
 
@@ -166,7 +197,14 @@ async fn close_it_closes_a_built_panel() {
     let (_events, from_orb) = mpsc::channel::<FromOrb>(16);
     let task = tokio::spawn(async move {
         match inbox
-            .run(Some(OrbHandle { to_orb, from_orb }), PANEL_TIMEOUT)
+            .run(
+                Some(OrbHandle {
+                    to_orb,
+                    from_orb,
+                    screens: tokio::sync::watch::channel(1).1,
+                }),
+                PANEL_TIMEOUT,
+            )
             .await {}
     });
     let built = orb_protocol::BuiltPanel::new(
@@ -177,7 +215,7 @@ async fn close_it_closes_a_built_panel() {
         }],
     )
     .expect("within the limits");
-    panels
+    let _ = panels
         .show_built(built.clone())
         .await
         .expect("the panel task is running");
@@ -195,5 +233,21 @@ async fn close_it_closes_a_built_panel() {
     );
     assert_eq!(shown_to_orb.recv().await, Some(ToOrb::HidePanel {}));
     assert_eq!(panels.shown(), None);
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_show_phrase_with_no_screen_says_so_and_close_finds_no_panel() {
+    let (panels, inbox) = channel();
+    let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+
+    assert_eq!(
+        show_panel(&panels, PanelName::Camera).await,
+        Notice::Info("No screen is connected to show it on.".to_owned())
+    );
+    assert_eq!(
+        close_panel(&panels).await,
+        Notice::Info("No panel is open.".to_owned())
+    );
     task.abort();
 }

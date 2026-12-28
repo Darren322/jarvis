@@ -14,7 +14,7 @@ use crate::{features::control::TimerTap, storage::TimerId};
 /// waiting it out costs nothing.
 pub(super) const WAIT: Duration = Duration::from_secs(2);
 /// Times the browser waits `WAIT` for a frame before it counts as not coming.
-const READ_ATTEMPTS: usize = 3;
+pub(super) const READ_ATTEMPTS: usize = 3;
 /// Levels sent while one client is not reading: enough to overfill its socket buffer.
 pub(super) const PILED_UP_LEVELS: usize = 20_000;
 

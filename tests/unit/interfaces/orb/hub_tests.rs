@@ -202,3 +202,19 @@ async fn an_orb_that_left_costs_the_others_nothing_when_the_timers_change() {
     hub.publish(timers(&[7]));
     assert_eq!(staying.next().await, Ok(timers(&[7])));
 }
+
+#[test]
+fn a_screen_is_counted_from_its_subscription_until_its_outbox_is_dropped() {
+    let hub = Hub::new(OrbState::Idle);
+    let screens = hub.screens();
+    assert_eq!(*screens.borrow(), 0);
+
+    let first = hub.handle().subscribe().unwrap();
+    let second = hub.handle().subscribe().unwrap();
+    assert_eq!(*screens.borrow(), 2);
+
+    drop(first);
+    assert_eq!(*screens.borrow(), 1);
+    drop(second);
+    assert_eq!(*screens.borrow(), 0);
+}

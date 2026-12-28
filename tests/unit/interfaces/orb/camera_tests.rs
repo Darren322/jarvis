@@ -14,7 +14,10 @@ use crate::features::{
     camera::{Camera, FAILURE_QUEUE},
     panel::{PANEL_TIMEOUT, PanelHandle, channel},
 };
-use crate::interfaces::orb::tests::{serving, serving_with};
+use crate::interfaces::orb::{
+    OrbHandle,
+    tests::{serving, serving_with},
+};
 
 /// Long enough for a shell script to start and write, on a busy machine.
 const WAIT: Duration = Duration::from_secs(5);
@@ -49,7 +52,8 @@ async fn read_until(stream: &mut TcpStream, read: &mut Vec<u8>, wanted: &[u8]) {
     }
 }
 
-/// The real panel state (with no orb) and a camera running `body` as its program.
+/// The real panel state (with one screen, which reads nothing) and a camera
+/// running `body` as its program.
 struct Filming {
     panels: PanelHandle,
     _dir: TempDir,
@@ -63,7 +67,15 @@ impl Filming {
         fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let (panels, inbox) = channel();
-        let panel_task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+        let (to_orb, _no_screen_reads) = mpsc::channel(1);
+        let (_no_screen_sends, from_orb) = mpsc::channel(1);
+        let orb = OrbHandle {
+            to_orb,
+            from_orb,
+            screens: tokio::sync::watch::channel(1).1,
+        };
+        let panel_task =
+            tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
         let (camera, feed) = Camera::new(program.display().to_string(), panels.clone());
         let (failures, _) = mpsc::channel(FAILURE_QUEUE);
         let camera_task = tokio::spawn(camera.run(failures));
@@ -76,7 +88,7 @@ impl Filming {
     }
 
     async fn show(&self, panel: PanelName) {
-        self.panels.show(panel).await.unwrap();
+        let _ = self.panels.show(panel).await.unwrap();
         let deadline = Instant::now() + WAIT;
         while self.panels.shown() != Some(panel) {
             assert!(

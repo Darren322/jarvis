@@ -4,7 +4,7 @@ use orb_protocol::OrbState;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpSocket,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use tokio_tungstenite::tungstenite::Message;
 
@@ -13,7 +13,10 @@ use crate::{
     features::{control::Tap, state::AssistantState},
     interfaces::orb::{
         orb_state,
-        tests::{ALLOWED_ORIGIN, Browser, PILED_UP_LEVELS, Read, WAIT, padded_tap, serving, state},
+        tests::{
+            ALLOWED_ORIGIN, Browser, PILED_UP_LEVELS, READ_ATTEMPTS, Read, WAIT, padded_tap,
+            serving, state,
+        },
     },
 };
 
@@ -345,6 +348,33 @@ async fn a_refused_origin_does_not_use_up_a_connection_slot() {
         for _ in 0..MAX_CONNECTIONS {
             browsers.push(Browser::connect(served.address).await);
         }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_handle_counts_the_screens_that_are_connected_and_no_refused_page() {
+    serving(async |served| {
+        let mut screens = served.handle.screens.clone();
+        let refused = refusal(served.address, Some("http://evil.example")).await;
+        assert_eq!(refused, Some(403));
+        assert_eq!(*screens.borrow(), 0);
+
+        let mut browser = Browser::connect(served.address).await;
+        assert_eq!(browser.read().await, state(OrbState::Idle));
+        assert_eq!(*screens.borrow(), 1);
+
+        drop(browser);
+        // Asked again for the same reason as a frame is (see `next_frame`).
+        for _ in 0..READ_ATTEMPTS {
+            if timeout(WAIT, screens.wait_for(|count| *count == 0))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+        }
+        assert_eq!(*screens.borrow(), 0);
     })
     .await;
 }

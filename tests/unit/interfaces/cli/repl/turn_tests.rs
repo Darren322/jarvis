@@ -296,6 +296,7 @@ async fn run_request(
             filler,
             timers: None,
             tools: ToolUse::Offered,
+            panels: &crate::features::panel::channel().0,
         },
     )
     .await
@@ -661,6 +662,7 @@ async fn a_terminal_failure_mid_stream_cancels_speech_and_stops_the_run() {
             filler: None,
             timers: None,
             tools: ToolUse::Offered,
+            panels: &crate::features::panel::channel().0,
         },
     )
     .await;
@@ -971,6 +973,7 @@ async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_s
                 filler: None,
                 timers: None,
                 tools: ToolUse::Offered,
+                panels: &crate::features::panel::channel().0,
             },
         )
         .await

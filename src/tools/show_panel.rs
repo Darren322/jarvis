@@ -2,7 +2,11 @@ use orb_protocol::PanelName;
 use rig_agent::tool::{Tool, ToolContext};
 use rig_core::serde_json::json;
 
-use crate::features::panel::{PanelError, PanelHandle};
+use crate::features::panel::{PanelError, PanelHandle, Showing};
+
+/// What the model is told when there is no screen to show a panel on.
+pub(super) const NO_SCREEN_RESULT: &str =
+    "No screen is connected, so no panel is shown. Tell the user no screen is connected.";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,7 +68,9 @@ impl Tool for ShowPanelTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        self.panels.show(args.panel).await?;
+        if self.panels.show(args.panel).await? == Showing::NoScreen {
+            return Ok(NO_SCREEN_RESULT.to_owned());
+        }
         Ok(match args.panel {
             PanelName::Stats => {
                 "The stats panel is now shown on the screen. It will close by itself.".to_owned()

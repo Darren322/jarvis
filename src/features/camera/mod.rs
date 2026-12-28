@@ -19,7 +19,6 @@ pub(crate) mod frames;
 use std::{process::Stdio, time::Duration};
 
 use futures_util::StreamExt;
-use orb_protocol::PanelName;
 use tokio::{
     io::AsyncRead,
     process::{Child, Command},
@@ -28,7 +27,10 @@ use tokio::{
 };
 use tokio_util::{bytes::Bytes, codec::FramedRead};
 
-use crate::features::{control::Notice, panel::PanelHandle};
+use crate::features::{
+    control::Notice,
+    panel::{PanelHandle, ShownPanel},
+};
 use frames::JpegFrames;
 
 /// The program that films; tests substitute a fake script.
@@ -67,10 +69,12 @@ impl CameraUnavailable {
 
 /// Whether `shown` is the camera Panel. Exhaustive on purpose: a new Panel must
 /// say whether it films.
-pub(crate) fn is_camera(shown: Option<PanelName>) -> bool {
+pub(crate) fn is_camera(shown: Option<&ShownPanel>) -> bool {
     match shown {
-        Some(PanelName::Camera) => true,
-        Some(PanelName::Stats | PanelName::Built | PanelName::Calendar) | None => false,
+        Some(ShownPanel::Camera) => true,
+        Some(ShownPanel::Stats | ShownPanel::Built { .. } | ShownPanel::Calendar { .. }) | None => {
+            false
+        }
     }
 }
 
@@ -119,7 +123,7 @@ impl Camera {
     pub(crate) async fn run(self, failures: mpsc::Sender<Notice>) {
         let mut shown = self.panels.watch_shown();
         loop {
-            while !is_camera(*shown.borrow_and_update()) {
+            while !is_camera(shown.borrow_and_update().as_ref()) {
                 if shown.changed().await.is_err() {
                     return;
                 }
@@ -129,12 +133,12 @@ impl Camera {
                 Ended::PanelsGone => return,
                 Ended::Unavailable => {
                     // The Panel may have been replaced a moment ago; that one stays.
-                    if is_camera(self.panels.shown()) {
+                    if is_camera(self.panels.on_screen().as_ref()) {
                         let _ = self.panels.close().await;
                     }
                     let _ = failures.try_send(CameraUnavailable.notice());
                     // Wait for the close to land, so this show is not tried again.
-                    while is_camera(*shown.borrow_and_update()) {
+                    while is_camera(shown.borrow_and_update().as_ref()) {
                         if shown.changed().await.is_err() {
                             return;
                         }
@@ -146,7 +150,7 @@ impl Camera {
 
     /// One stretch of the camera Panel showing: the program runs until the Panel
     /// goes or the program fails, and is then killed and reaped.
-    async fn film(&self, shown: &mut watch::Receiver<Option<PanelName>>) -> Ended {
+    async fn film(&self, shown: &mut watch::Receiver<Option<ShownPanel>>) -> Ended {
         let Ok(mut child) = self.spawn() else {
             return Ended::Unavailable;
         };
@@ -167,7 +171,7 @@ impl Camera {
     async fn read_frames(
         &self,
         output: impl AsyncRead + Unpin,
-        shown: &mut watch::Receiver<Option<PanelName>>,
+        shown: &mut watch::Receiver<Option<ShownPanel>>,
     ) -> Ended {
         let mut frames = FramedRead::new(output, JpegFrames::default());
         loop {
@@ -178,7 +182,7 @@ impl Camera {
                     if changed.is_err() {
                         return Ended::PanelsGone;
                     }
-                    if !is_camera(*shown.borrow_and_update()) {
+                    if !is_camera(shown.borrow_and_update().as_ref()) {
                         return Ended::Hidden;
                     }
                 }
@@ -237,7 +241,7 @@ fn arguments() -> Vec<String> {
 #[derive(Clone)]
 pub(crate) struct CameraFeed {
     frames: watch::Receiver<Option<Frame>>,
-    shown: watch::Receiver<Option<PanelName>>,
+    shown: watch::Receiver<Option<ShownPanel>>,
 }
 
 impl CameraFeed {
@@ -245,7 +249,7 @@ impl CameraFeed {
     /// that nothing but showing the Panel lets the picture out (C4).
     pub(crate) fn watch(&self) -> Option<FrameStream> {
         let mut shown = self.shown.clone();
-        if !is_camera(*shown.borrow_and_update()) {
+        if !is_camera(shown.borrow_and_update().as_ref()) {
             return None;
         }
         let mut frames = self.frames.clone();
@@ -258,7 +262,7 @@ impl CameraFeed {
 /// One viewer's frames.
 pub(crate) struct FrameStream {
     frames: watch::Receiver<Option<Frame>>,
-    shown: watch::Receiver<Option<PanelName>>,
+    shown: watch::Receiver<Option<ShownPanel>>,
 }
 
 impl FrameStream {
@@ -272,7 +276,7 @@ impl FrameStream {
             tokio::select! {
                 biased;
                 changed = self.shown.changed() => {
-                    if changed.is_err() || !is_camera(*self.shown.borrow_and_update()) {
+                    if changed.is_err() || !is_camera(self.shown.borrow_and_update().as_ref()) {
                         return None;
                     }
                 }

@@ -5,11 +5,14 @@ use orb_protocol::{
     PanelPart, ToOrb,
 };
 use tokio::{
-    sync::mpsc::{self, error::TryRecvError},
+    sync::{
+        mpsc::{self, error::TryRecvError},
+        watch,
+    },
     task::{JoinHandle, yield_now},
 };
 
-use super::{PANEL_TIMEOUT, PanelError, PanelHandle, channel, timeout_for};
+use super::{PANEL_TIMEOUT, PanelError, PanelHandle, Showing, ShownPanel, channel, timeout_for};
 use crate::features::{
     control::{TapAction, tap_action},
     state::AssistantState,
@@ -23,22 +26,32 @@ struct Rig {
     panels: PanelHandle,
     shown_to_orb: mpsc::Receiver<ToOrb>,
     from_orb: mpsc::Sender<FromOrb>,
+    /// How many screens are connected.
+    screens: watch::Sender<usize>,
     task: JoinHandle<()>,
 }
 
+/// A panel state with one screen connected.
 fn start() -> Rig {
+    start_with(PANEL_TIMEOUT)
+}
+
+fn start_with(timeout: Duration) -> Rig {
     let (panels, inbox) = channel();
+    let (screens, connected) = watch::channel(1);
     let (to_orb, shown_to_orb) = mpsc::channel(16);
     let (from_orb, orb_events) = mpsc::channel(16);
     let orb = OrbHandle {
         to_orb,
         from_orb: orb_events,
+        screens: connected,
     };
-    let task = tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
+    let task = tokio::spawn(async move { match inbox.run(Some(orb), timeout).await {} });
     Rig {
         panels,
         shown_to_orb,
         from_orb,
+        screens,
         task,
     }
 }
@@ -56,10 +69,11 @@ impl Rig {
     }
 
     async fn show(&mut self, panel: PanelName) {
-        self.panels
-            .show(panel)
-            .await
-            .expect("the panel task is running");
+        let showing = self.panels.show(panel).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
         assert_eq!(
             self.shown_to_orb.recv().await,
             Some(ToOrb::ShowPanel { panel })
@@ -67,10 +81,11 @@ impl Rig {
     }
 
     async fn show_built(&mut self) {
-        self.panels
-            .show_built(facts())
-            .await
-            .expect("the panel task is running");
+        let showing = self.panels.show_built(facts()).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
         assert_eq!(
             self.shown_to_orb.recv().await,
             Some(ToOrb::ShowBuiltPanel(facts()))
@@ -78,10 +93,11 @@ impl Rig {
     }
 
     async fn show_calendar(&mut self) {
-        self.panels
-            .show_calendar(today())
-            .await
-            .expect("the panel task is running");
+        let showing = self.panels.show_calendar(today()).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
         assert_eq!(
             self.shown_to_orb.recv().await,
             Some(ToOrb::ShowCalendar(today()))
@@ -251,21 +267,53 @@ async fn a_tap_means_listen_and_leaves_the_panel_shown() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn without_an_orb_the_state_still_follows_and_nothing_waits() {
+async fn without_an_orb_nothing_is_ever_shown() {
     let (panels, inbox) = channel();
     let task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
 
-    panels
-        .show(PanelName::Stats)
-        .await
-        .expect("the panel task is running");
-    settle().await;
-    assert_eq!(panels.shown(), Some(PanelName::Stats));
-
-    tokio::time::advance(PANEL_TIMEOUT).await;
-    settle().await;
+    assert_eq!(
+        panels.show(PanelName::Stats).await.unwrap(),
+        Showing::NoScreen
+    );
     assert_eq!(panels.shown(), None);
     task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_screen_nothing_opens_and_a_screen_that_connects_later_finds_nothing() {
+    let mut rig = start();
+    rig.screens.send_replace(0);
+
+    let asked = [
+        rig.panels.show(PanelName::Stats).await,
+        rig.panels.show(PanelName::Camera).await,
+        rig.panels.show_built(facts()).await,
+        rig.panels.show_calendar(today()).await,
+    ];
+    for showing in asked {
+        assert_eq!(showing.unwrap(), Showing::NoScreen);
+    }
+    rig.screens.send_replace(1);
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_panel_goes_when_no_screen_is_left_even_without_panel_closed() {
+    let mut rig = start();
+    rig.screens.send_replace(2);
+    rig.show(PanelName::Camera).await;
+
+    rig.screens.send_replace(1);
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Camera));
+
+    rig.screens.send_replace(0);
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
 }
 
 #[tokio::test]
@@ -280,41 +328,31 @@ async fn asking_a_stopped_panel_service_is_an_error() {
 
 #[tokio::test(start_paused = true)]
 async fn a_timeout_too_long_for_the_clock_means_the_panel_stays_until_closed() {
-    let (panels, inbox) = channel();
-    let task = tokio::spawn(async move { match inbox.run(None, Duration::MAX).await {} });
-
-    panels
-        .show(PanelName::Stats)
-        .await
-        .expect("the panel task is running");
+    let mut rig = start_with(Duration::MAX);
+    rig.show_stats().await;
     settle().await;
-    assert_eq!(panels.shown(), Some(PanelName::Stats));
-    assert!(!task.is_finished());
+    assert!(!rig.task.is_finished());
 
     tokio::time::advance(Duration::from_secs(86_400)).await;
     settle().await;
-    assert_eq!(panels.shown(), Some(PanelName::Stats));
-    task.abort();
+    assert_eq!(rig.panels.shown(), Some(PanelName::Stats));
+    rig.task.abort();
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_configured_timeout_decides_when_the_panel_hides() {
     let configured = Duration::from_secs(1);
-    let (panels, inbox) = channel();
-    let task = tokio::spawn(async move { match inbox.run(None, configured).await {} });
-    panels
-        .show(PanelName::Stats)
-        .await
-        .expect("the panel task is running");
+    let mut rig = start_with(configured);
+    rig.show_stats().await;
     settle().await;
 
     tokio::time::advance(configured - ONE_MILLISECOND).await;
     settle().await;
-    assert_eq!(panels.shown(), Some(PanelName::Stats));
+    assert_eq!(rig.panels.shown(), Some(PanelName::Stats));
     tokio::time::advance(ONE_MILLISECOND).await;
     settle().await;
-    assert_eq!(panels.shown(), None);
-    task.abort();
+    assert_eq!(rig.panels.shown(), None);
+    rig.task.abort();
 }
 
 #[test]
@@ -502,4 +540,25 @@ async fn the_calendar_cannot_be_shown_by_name() {
     settle().await;
     assert_eq!(rig.panels.shown(), None);
     rig.nothing_sent();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_panel_on_screen_is_known_with_the_title_it_goes_by() {
+    let mut rig = start();
+    assert_eq!(rig.panels.on_screen(), None);
+
+    rig.show_stats().await;
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Stats));
+    rig.show(PanelName::Camera).await;
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Camera));
+    rig.show_built().await;
+    let title = "Facts".to_owned();
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Built { title }));
+    rig.show_calendar().await;
+    let title = "Today".to_owned();
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Calendar { title }));
+
+    rig.panels.close().await.expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.panels.on_screen(), None);
 }

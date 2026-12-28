@@ -16,7 +16,10 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 
-use crate::clients::health::{HealthCheck, HealthStatus};
+use crate::{
+    clients::health::{HealthCheck, HealthStatus},
+    features::panel::ShownPanel,
+};
 use machine::{Machine, MachineReading};
 
 /// Time between two Stats messages while the Dashboard is shown.
@@ -43,14 +46,15 @@ impl StatsVisibility {
 }
 
 /// Mirrors the panel state into `visibility` until the panel state is gone. The
-/// panel state publishes only which panel is shown; this is where that becomes
-/// "stats are wanted". A change that leaves the answer the same wakes nobody.
+/// panel state publishes what is shown; this is where that becomes "stats are
+/// wanted". A change that leaves the answer the same wakes nobody.
 pub(crate) async fn mirror_panel(
-    mut shown: watch::Receiver<Option<PanelName>>,
+    mut shown: watch::Receiver<Option<ShownPanel>>,
     visibility: watch::Sender<StatsVisibility>,
 ) {
     loop {
-        let wanted = StatsVisibility::of_panel(*shown.borrow_and_update());
+        let name = shown.borrow_and_update().as_ref().map(ShownPanel::name);
+        let wanted = StatsVisibility::of_panel(name);
         visibility.send_if_modified(|current| {
             let changed = *current != wanted;
             *current = wanted;

@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use super::*;
-use crate::features::panel::{PANEL_TIMEOUT, channel};
+use crate::features::panel::{PANEL_TIMEOUT, ShownPanel, channel};
 use crate::interfaces::orb::OrbHandle;
 
 /// Long enough for a shell script to start and write, on a busy machine.
@@ -114,6 +114,7 @@ impl Rig {
         let orb = OrbHandle {
             to_orb: to_orb_sender,
             from_orb: orb_events,
+            screens: tokio::sync::watch::channel(1).1,
         };
         let panel_task =
             tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
@@ -132,7 +133,8 @@ impl Rig {
     }
 
     async fn show(&self, panel: PanelName) {
-        self.panels
+        let _ = self
+            .panels
             .show(panel)
             .await
             .expect("the panel state is running");
@@ -366,7 +368,15 @@ struct Feeding {
 impl Feeding {
     fn start() -> Self {
         let (panels, inbox) = channel();
-        let panel_task = tokio::spawn(async move { match inbox.run(None, PANEL_TIMEOUT).await {} });
+        let (to_orb, _no_screen_reads) = mpsc::channel(1);
+        let (_no_screen_sends, from_orb) = mpsc::channel(1);
+        let orb = OrbHandle {
+            to_orb,
+            from_orb,
+            screens: tokio::sync::watch::channel(1).1,
+        };
+        let panel_task =
+            tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
         let (camera, feed) = Camera::new("unused", panels.clone());
         Self {
             panels,
@@ -377,7 +387,8 @@ impl Feeding {
     }
 
     async fn show(&self, panel: PanelName) {
-        self.panels
+        let _ = self
+            .panels
             .show(panel)
             .await
             .expect("the panel state is running");
@@ -504,9 +515,10 @@ async fn hiding_ends_the_reading_before_a_frame_that_is_ready() {
 
 #[test]
 fn only_the_camera_panel_films() {
-    assert!(is_camera(Some(PanelName::Camera)));
-    assert!(!is_camera(Some(PanelName::Stats)));
-    assert!(!is_camera(Some(PanelName::Built)));
-    assert!(!is_camera(Some(PanelName::Calendar)));
+    let title = String::new;
+    assert!(is_camera(Some(&ShownPanel::Camera)));
+    assert!(!is_camera(Some(&ShownPanel::Stats)));
+    assert!(!is_camera(Some(&ShownPanel::Built { title: title() })));
+    assert!(!is_camera(Some(&ShownPanel::Calendar { title: title() })));
     assert!(!is_camera(None));
 }

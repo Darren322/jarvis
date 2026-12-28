@@ -6,7 +6,8 @@ use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::features::panel::{PanelError, PanelHandle};
+use super::show_panel::NO_SCREEN_RESULT;
+use crate::features::panel::{PanelError, PanelHandle, Showing};
 
 /// The heading over a note, which the model does not write.
 pub(crate) const NOTE_TITLE: &str = "Note";
@@ -153,12 +154,12 @@ impl Tool for BuildPanelTool {
     ) -> Result<Self::Output, Self::Error> {
         let (title, parts) = args.into_parts();
         let built = BuiltPanel::new(title, parts)?;
-        self.panels.show_built(built).await?;
-        Ok(
-            "The panel is now shown on the screen. It will close by itself. You cannot see \
-            the values of its gauges."
+        Ok(match self.panels.show_built(built).await? {
+            Showing::OnScreen => "The panel is now shown on the screen. It will close by itself. \
+                                  You cannot see the values of its gauges."
                 .to_owned(),
-        )
+            Showing::NoScreen => NO_SCREEN_RESULT.to_owned(),
+        })
     }
 }
 
