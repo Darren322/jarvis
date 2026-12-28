@@ -1,7 +1,7 @@
 # Questions about its own code
 
 Status: parked
-Resume here: ticket A is done (see "Measured on 2026-12-29"): Gemma gets facts right but invents reasons. Darren decides whether to stop here (Q5).
+Resume here: ticket A is done (see "Measured on 2026-12-29"): Gemma gets facts right but invents reasons. Darren, 2026-12-29: use a cloud model, through "a gateway where i can freely add any llms". Next: settle G1 to G5 with him.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
 
@@ -42,6 +42,18 @@ Roadmap step 11, chosen by Darren on 2026-11-21: Jarvis answers questions about 
 | Q3 | **Reuse what exists:** SQLite full-text search and the BGE server, in an index kept apart from Darren's memories and rebuilt on deploy. |
 | Q4 | **Read-only,** and only files tracked by git, so `.env` and `notes/` are never read. |
 | Q5 | If Gemma is not good enough, stop here. A cloud model for this waits for self-change's opt-in. |
+
+### The gateway (Darren, 2026-12-29; G1 to G5 are proposals, not settled)
+
+It replaces Q2, Q3 and Q5: a strong model can search the files itself, so no index is needed.
+
+| ID | Recommendation |
+| --- | --- |
+| G1 | **OpenRouter first:** one account and one key for many models. Rig 0.42.0 already has a client for it, so no new crate. The same list also takes any other server that speaks the OpenAI format, such as a gateway of Darren's own. |
+| G2 | **A list of models in one settings file:** a name, the address, the model and the name of its key. Adding a model is adding an entry. Keys stay in `.env`. One is the default, and he can switch by command. |
+| G3 | **Used only for questions about the code.** Everything else stays with Gemma at home. |
+| G4 | **What is sent:** the question, and files of the public repo that the model asks for through two read-only tools (search, read). Never conversations, facts, memories, the calendar, `.env` or `notes/`. The opt-in needs Darren's yes in exact words. |
+| G5 | **Limits:** a spending limit on the key, a cap on steps and time per question, and a spoken line when the cloud cannot be reached. |
 
 ## Proposed tickets
 
