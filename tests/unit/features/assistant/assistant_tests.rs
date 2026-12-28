@@ -1268,3 +1268,11 @@ async fn a_warm_up_carries_the_facts_message_so_it_begins_like_the_next_request(
     let bodies = wire_bodies(&server).await;
     assert_eq!(bodies[0]["tools"], bodies[1]["tools"]);
 }
+
+#[test]
+fn the_model_request_timeout_outlasts_every_deadline_that_relies_on_it() {
+    let backstop = crate::clients::local_llm::MODEL_REQUEST_TIMEOUT;
+
+    assert!(backstop > super::WARMUP_DEADLINE);
+    assert!(backstop > super::RUN_DEADLINE);
+}

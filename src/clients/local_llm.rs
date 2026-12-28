@@ -2,6 +2,12 @@ use super::local_endpoint::{LocalEndpointResolver, validate_local_endpoint};
 use crate::config::LocalLlmConfig;
 use rig_core::client::CompletionClient;
 use rig_core::providers::openai;
+use std::time::Duration;
+
+/// Backstop for one model request, streaming included. Every caller has its own,
+/// shorter deadline (a run, a cache warm-up, a fact-noting pass) and drops the
+/// request when it passes, so this must stay above the longest of them.
+pub(crate) const MODEL_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 // LEARNING: Keep the completion model and health-check HTTP client separate:
 // they call different endpoints and use different timeout policies.
@@ -26,7 +32,7 @@ impl LocalLlm {
         // LEARNING: These builders configure the provider client and HTTP
         // client; they do not build a Rig agent or execute a model request.
         let generation_http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout(MODEL_REQUEST_TIMEOUT)
             .retry(reqwest::retry::never())
             .no_proxy()
             .dns_resolver(LocalEndpointResolver)
@@ -42,10 +48,10 @@ impl LocalLlm {
         let model = client.completion_model(&config.model);
 
         // LEARNING: Health checks use their own shorter timeout; model HTTP
-        // uses 30 seconds with retries disabled. A timeout still cannot prove
+        // uses `MODEL_REQUEST_TIMEOUT` with retries disabled. A timeout still cannot prove
         // that a remote server stopped processing the request.
         let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(3))
+            .timeout(Duration::from_secs(3))
             .no_proxy()
             .dns_resolver(LocalEndpointResolver)
             .redirect(reqwest::redirect::Policy::none())
