@@ -58,8 +58,9 @@ const CLOCK_QUESTIONS: &[&str] = &[
     "the time and date",
 ];
 
-/// General questions about the Pi's health, in the same form. Questions about
-/// disk space, RAM and uptime called `system_status` unforced, so they are not here.
+/// Questions about the Pi's state, in the same form. "Your uptime" and "how much
+/// RAM is free" called `system_status` unforced at first, and stopped with facts
+/// saved: "I will run a status check now", and no call.
 const PI_STATUS_QUESTIONS: &[&str] = &[
     "how is the pi",
     "how the pi",
@@ -75,6 +76,22 @@ const PI_STATUS_QUESTIONS: &[&str] = &[
     "how fast do you answer",
     "how long do you take to answer",
     "how long does it take you to answer",
+    "your uptime",
+    "the uptime",
+    "the pi uptime",
+    "how much ram is free",
+    "how much ram is left",
+    "how much ram are you using",
+    "how much memory is free",
+    "how much memory is left",
+    "how much disk space is free",
+    "how much disk space is left",
+    "how much storage is free",
+    "how much storage is left",
+    "the cpu temperature",
+    "your cpu temperature",
+    "the cpu load",
+    "your cpu load",
 ];
 
 /// Words that may follow a question without changing it. Anything else does
