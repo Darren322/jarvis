@@ -1,7 +1,8 @@
 use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind};
 
 use super::{
-    BGE_MIN_COSINE, Candidates, keyword_query, select_context, topic, wants_memory_search,
+    BGE_MIN_COSINE, Candidates, is_only_question, keyword_query, select_context, topic,
+    wants_memory_search,
 };
 
 fn memory(id: i64, source: i64, text: &str) -> RecalledMemory {
@@ -61,7 +62,7 @@ fn context_follows_fused_order_and_skips_excluded_and_duplicate_text() {
         // Memory 4 was forgotten after search, so it is missing here.
     ];
 
-    let (documents, sources) = select_context(&ordered, hydrated, &[SourceId(30)]);
+    let (documents, sources) = select_context("", &ordered, hydrated, &[SourceId(30)]);
 
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "1");
@@ -77,7 +78,7 @@ fn a_search_keeps_at_most_two_memories() {
         let hydrated = (1..=available)
             .map(|id| memory(id, id, &format!("memory number {id}")))
             .collect();
-        let (documents, sources) = select_context(&ordered, hydrated, &[]);
+        let (documents, sources) = select_context("", &ordered, hydrated, &[]);
         assert_eq!(documents.len(), kept, "{available} available");
         assert_eq!(sources.len(), kept, "{available} available");
     }
@@ -86,7 +87,7 @@ fn a_search_keeps_at_most_two_memories() {
 #[test]
 fn a_search_keeps_at_most_1024_bytes_of_documents() {
     // The bytes counted are the rendered document, so measure its fixed overhead.
-    let (probe, _) = select_context(&[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
     let overhead = probe[0].to_string().len() - 1;
     // Two documents of 512 bytes each: 1,024 in total.
     let text_of = |letter: &str, extra: usize| letter.repeat(512 - overhead + extra);
@@ -96,7 +97,7 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 0)),
     ];
-    let (documents, _) = select_context(&ordered, exactly, &[]);
+    let (documents, _) = select_context("", &ordered, exactly, &[]);
     assert_eq!(documents.len(), 2);
     assert_eq!(
         documents.iter().map(|d| d.to_string().len()).sum::<usize>(),
@@ -108,12 +109,12 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 1)),
     ];
-    let (documents, _) = select_context(&ordered, one_over, &[]);
+    let (documents, _) = select_context("", &ordered, one_over, &[]);
     assert_eq!(documents.len(), 1);
 
     // A document too big for the budget is skipped, and a smaller one after it still fits.
     let oversized = vec![memory(1, 1, &text_of("a", 600)), memory(2, 2, "small")];
-    let (documents, _) = select_context(&ordered, oversized, &[]);
+    let (documents, _) = select_context("", &ordered, oversized, &[]);
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "2");
 }
@@ -231,4 +232,165 @@ fn a_search_looks_for_the_topic_of_a_prompt() {
     }
     let car = topic("What did I tell you about the car?");
     assert_eq!(keyword_query(&car).as_deref(), Some("\"car\""));
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_memory_is_only_a_question_when_it_states_nothing() {
+    let cases: &[(&str, bool)] = &[
+        // Questions, typed with and without "?".
+        ("Where did I park?", true),
+        ("where did I park", true),
+        ("Where did I park.", true),
+        ("what's my sister's name", true),
+        ("whats the time", true),
+        ("what film did you recommend", true),
+        ("which film did you say", true),
+        ("what time is it", true),
+        ("when is my dentist appointment", true),
+        ("when's my dentist appointment", true),
+        ("do you remember where I parked", true),
+        ("don't you remember my sister", true),
+        ("can you name a good film", true),
+        ("is the oven on", true),
+        ("does it rain in Perth", true),
+        ("Hey Jarvis, where did I park", true),
+        ("Hey Jarvis. Where did I park?", true),
+        ("Where did I park? Did I say?", true),
+        ("Really?! Are you sure??", true),
+        ("Really!? Are you sure?", true),
+        ("\"Where did I park?\"", true),
+        // A full stop inside a time or after a title ends no sentence.
+        ("Is the call at 3.30 pm?", true),
+        ("Did I see Dr. Lee on Monday?", true),
+        // Accepted losses: the statement is inside the question.
+        ("Did you know my sister moved to Perth?", true),
+        ("My sister moved to Perth, right?", true),
+        ("What's the weather, I'm off to Perth tomorrow", true),
+        // Statements.
+        ("I parked on level 4", false),
+        ("My sister is moving to Perth in March.", false),
+        // A statement beside a question is kept.
+        ("I parked on level 4. Where is my car?", false),
+        ("Where did I park? Level 4", false),
+        ("I parked on level 4.Where is my car?", false),
+        ("Where is it?I parked on level 4", false),
+        ("Where did I park?\nI parked on level 4", false),
+        ("where did I park\nI parked on level 4", false),
+        ("I parked on level B. Where is it?", false),
+        // Statements that open like a question.
+        ("When I was in Tokyo I lost my wallet", false),
+        ("When Mei was little she hated peas", false),
+        ("What a great day", false),
+        ("Where I parked is level 4", false),
+        ("What I want is a red bike", false),
+        ("Which reminds me, my sister is moving to Perth", false),
+        ("Which means I can't come on Friday", false),
+        ("Which is why I sold the bike", false),
+        ("What great news, Mei passed her exam", false),
+        ("How lovely that Mei is visiting", false),
+        ("Where Mei lives is Perth", false),
+        ("Don't forget my sister's birthday", false),
+        ("Can't wait to see Mei", false),
+        ("Did my taxes yesterday", false),
+        ("Had lunch with Mei", false),
+        ("Have a meeting at 3", false),
+        ("Do it before Friday", false),
+        ("Won the quiz last night", false),
+        ("Will is my brother", false),
+        ("May is my birthday month", false),
+        ("Was the best day of my life", false),
+        ("remember that I like tea", false),
+        ("", false),
+        ("Hey Jarvis", false),
+        // Questions that are kept, at the cost of one place.
+        ("so where did I park", false),
+        ("tell me where I parked", false),
+        ("did my sister call", false),
+        ("who called yesterday", false),
+        ("how old is my sister", false),
+        ("Can I come at 3 p.m. tomorrow?", false),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(is_only_question(text), *expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_skipped_memory_takes_none_of_the_places_or_bytes() {
+    let (probe, _) = select_context("", &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let overhead = probe[0].to_string().len() - 1;
+    // Two statements that fill the 1,024 bytes exactly, ranked below two
+    // questions and a repeat of the prompt.
+    let statement = |letter: &str| letter.repeat(512 - overhead);
+    let question = format!("Where did I park {}?", "again ".repeat(100));
+    let hydrated = vec![
+        memory(1, 1, &question),
+        memory(2, 2, "what is my cat called"),
+        memory(3, 3, "Tell me about my cat, remember."),
+        memory(4, 4, &statement("a")),
+        memory(5, 5, &statement("b")),
+    ];
+    let ordered = (1..=5).map(MemoryId).collect::<Vec<_>>();
+
+    let (documents, sources) =
+        select_context("tell me about my CAT remember", &ordered, hydrated, &[]);
+
+    let ids = documents.iter().map(|d| d.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["4", "5"]);
+    assert_eq!(sources, vec![SourceId(4), SourceId(5)]);
+}
+
+#[test]
+fn only_a_memory_of_darrens_words_is_passed_over() {
+    let prompt = "Tell me about my cat. Remember!";
+    let repeat = "tell me about my cat remember";
+    let questions = "Where is the cat? What does it eat?";
+    let cases = [
+        (
+            SourceKind::Conversation,
+            MemoryKind::Excerpt,
+            questions,
+            false,
+        ),
+        (SourceKind::Conversation, MemoryKind::Excerpt, repeat, false),
+        // One word more is not a repeat.
+        (
+            SourceKind::Conversation,
+            MemoryKind::Excerpt,
+            "tell me about my cat remember it",
+            true,
+        ),
+        (SourceKind::Conversation, MemoryKind::Fact, questions, true),
+        (SourceKind::Conversation, MemoryKind::Fact, repeat, true),
+        (SourceKind::Import, MemoryKind::Excerpt, questions, true),
+        (SourceKind::Import, MemoryKind::Excerpt, repeat, true),
+        (SourceKind::Import, MemoryKind::Fact, questions, true),
+    ];
+    for (source_kind, kind, text, kept) in cases {
+        let hydrated = vec![RecalledMemory {
+            source_kind,
+            kind,
+            ..memory(1, 1, text)
+        }];
+        let (documents, _) = select_context(prompt, &[MemoryId(1)], hydrated, &[]);
+        assert_eq!(
+            documents.len(),
+            usize::from(kept),
+            "{source_kind:?} {kind:?} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_skipped_question_does_not_hide_an_import_with_the_same_text() {
+    let imported = RecalledMemory {
+        source_kind: SourceKind::Import,
+        ..memory(2, 2, "Where did I park?")
+    };
+    let hydrated = vec![memory(1, 1, "Where did I park?"), imported];
+
+    let (_, sources) = select_context("", &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+
+    assert_eq!(sources, vec![SourceId(2)]);
 }

@@ -203,6 +203,43 @@ async fn a_question_about_something_darren_said_finds_the_statement_by_keyword()
 }
 
 #[tokio::test]
+async fn yesterdays_question_is_not_handed_back_as_an_answer() {
+    let server = embedding_server(503).await;
+    let (path, archive, memory, _) =
+        open_with_statement("old-question", &server.uri(), "Where did I say I parked?").await;
+
+    let recall = memory.recall("Do you remember where I parked?", &[]).await;
+    assert!(recall.documents.is_empty());
+    assert!(recall.source_ids.is_empty());
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_search_passes_over_a_repeat_of_the_whole_prompt() {
+    let server = embedding_server(503).await;
+    let (path, archive, memory, cat) = open_with_statement(
+        "repeated-prompt",
+        &server.uri(),
+        "tell me about my cat, remember",
+    )
+    .await;
+
+    // Not a question, and not the same words as the topic that is searched for.
+    let repeat = memory.recall("Tell me about my cat. Remember!", &[]).await;
+    assert!(repeat.documents.is_empty());
+
+    let other = memory.recall("Remember my cat?", &[]).await;
+    assert_eq!(other.source_ids, vec![cat]);
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn the_query_embedding_is_made_from_the_topic() {
     let server = embedding_server(200).await;
     let (path, archive, memory, _) = open_with_one_memory("topic-embedded", &server.uri()).await;

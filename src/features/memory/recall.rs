@@ -274,6 +274,157 @@ pub(super) fn keyword_query(query: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// Who a question asks about, as in "do you" or "where did we".
+const PRONOUNS: &[&str] = &["i", "you", "we", "he", "she", "they"];
+/// What else can be the subject after "is" or "can", and what, with [`PRONOUNS`],
+/// makes a question word open a statement: "what a day", "where my sister lives".
+const OTHER_SUBJECTS: &[&str] = &[
+    "it", "this", "that", "there", "the", "my", "your", "our", "his", "her", "their",
+];
+/// Openers with no statement reading: a question word typed without its
+/// apostrophe.
+const ALWAYS_ASKING_WORDS: &[&str] = &["whats", "wheres", "whens", "whos", "hows", "whose"];
+/// Also imperatives, or said with the "I" left out ("did my taxes").
+const DO_AND_HAVE: &[&str] = &["do", "does", "did", "have", "has", "had"];
+/// Also said with the "it" left out ("was the best day").
+const PAST_BE: &[&str] = &["am", "was", "were"];
+const BE_AND_MODALS: &[&str] = &[
+    "is", "are", "can", "could", "will", "would", "shall", "should", "may", "might", "must",
+];
+/// What [`words`] leaves of "don't", "isn't" and the like before their "t".
+const NEGATED_AUXILIARIES: &[&str] = &[
+    "don", "doesn", "didn", "haven", "hasn", "hadn", "isn", "aren", "wasn", "weren", "can",
+    "couldn", "won", "wouldn", "shouldn",
+];
+/// Abbreviations whose full stop ends no sentence.
+const TITLES: &[&str] = &["dr", "mr", "mrs", "ms", "prof"];
+
+/// Whether `text` asks and states nothing: every sentence ends in "?", or it is
+/// one sentence that opens as a question, since typed prompts often have no "?".
+/// A statement inside a question ("did you know ...?") goes with it.
+fn is_only_question(text: &str) -> bool {
+    let spans = words(text).collect::<Vec<_>>();
+    let lowercase = spans
+        .iter()
+        .map(|(_, word)| word.to_lowercase())
+        .collect::<Vec<_>>();
+    let unaddressed = after_address(&lowercase);
+    let Some(&(start, _)) = spans.get(lowercase.len() - unaddressed.len()) else {
+        return false;
+    };
+    let sentences = sentences(&text[start..]);
+    sentences.iter().all(|sentence| ends_asking(sentence))
+        || sentences.len() == 1 && opens_as_question(unaddressed)
+}
+
+/// The sentences of `text` that have a word, each with what ends it. A sentence
+/// ends at a run of ".", "!" and "?" or at a line break. A full stop ends none
+/// between two digits ("3.30") or after a title ("Dr. Lee").
+fn sentences(text: &str) -> Vec<&str> {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    for (at, mark) in text.match_indices(['.', '!', '?', '\n']) {
+        let end = at + mark.len();
+        let next = text[end..].chars().next();
+        let ends_here = match mark {
+            "\n" => true,
+            // Only the last of a run such as "?!" ends the sentence.
+            _ if matches!(next, Some('.' | '!' | '?')) => false,
+            "." => {
+                let in_number = text[..at].ends_with(|c: char| c.is_ascii_digit())
+                    && next.is_some_and(|next| next.is_ascii_digit());
+                !in_number && !ends_in_title(&text[start..at])
+            }
+            _ => true,
+        };
+        if ends_here {
+            sentences.push(&text[start..end]);
+            start = end;
+        }
+    }
+    sentences.push(&text[start..]);
+    sentences.retain(|sentence| sentence.contains(char::is_alphanumeric));
+    sentences
+}
+
+fn ends_in_title(text: &str) -> bool {
+    words(text)
+        .last()
+        .is_some_and(|(_, word)| TITLES.contains(&word.to_lowercase().as_str()))
+}
+
+/// Whether a "?" follows the last word of `sentence`.
+fn ends_asking(sentence: &str) -> bool {
+    sentence
+        .rsplit(char::is_alphanumeric)
+        .next()
+        .is_some_and(|end| end.contains('?'))
+}
+
+/// Whether `words` open a question rather than a statement. Where both could,
+/// this says no: a kept question costs a place, a skipped statement loses what
+/// Darren said.
+fn opens_as_question(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    let (first, second) = (word(0), word(1));
+    let is_pronoun = |word: &str| PRONOUNS.contains(&word);
+    let is_subject = |word: &str| is_pronoun(word) || OTHER_SUBJECTS.contains(&word);
+
+    if second == "t" {
+        let subject = word(2);
+        return NEGATED_AUXILIARIES.contains(&first) && (is_pronoun(subject) || subject == "it");
+    }
+    let is_auxiliary = |word: &str| {
+        [DO_AND_HAVE, PAST_BE, BE_AND_MODALS]
+            .iter()
+            .any(|auxiliaries| auxiliaries.contains(&word))
+    };
+    let asks_at_once = second == "s" || is_auxiliary(second);
+    if first == "when" {
+        // "when I was ..." tells; "when is ..." asks.
+        return asks_at_once;
+    }
+    if QUESTION_WORDS.contains(&first) {
+        if is_subject(second) || matches!(second, "a" | "an") {
+            return false;
+        }
+        // These words open statements too ("what great news"), so one needs a
+        // verb that asks: next to it ("where is"; not "which is why"), or later,
+        // before who is asked about ("what film did you").
+        return first != "which" && asks_at_once
+            || words
+                .windows(2)
+                .any(|pair| is_auxiliary(&pair[0]) && (is_pronoun(&pair[1]) || pair[1] == "it"));
+    }
+    if DO_AND_HAVE.contains(&first) {
+        return is_pronoun(second) || second == "it" && matches!(first, "does" | "has");
+    }
+    if PAST_BE.contains(&first) {
+        return is_pronoun(second) || second == "it";
+    }
+    if BE_AND_MODALS.contains(&first) {
+        return is_subject(second);
+    }
+    ALWAYS_ASKING_WORDS.contains(&first)
+}
+
+/// Whether both say the same words in the same order, ignoring case and
+/// punctuation.
+fn has_same_words(left: &str, right: &str) -> bool {
+    let lowercase = |text| words(text).map(|(_, word)| word.to_lowercase());
+    lowercase(left).eq(lowercase(right))
+}
+
+/// Whether a search leaves `memory` out because it can tell the model nothing:
+/// Darren's own words that only ask, or that are `prompt` again. Imports and
+/// facts always stay.
+fn is_passed_over(memory: &RecalledMemory, prompt: &str) -> bool {
+    matches!(
+        (memory.source_kind, memory.kind),
+        (SourceKind::Conversation, MemoryKind::Excerpt)
+    ) && (is_only_question(&memory.text) || has_same_words(&memory.text, prompt))
+}
+
 /// Ranked candidates from both indexes.
 #[derive(Debug, Default)]
 pub(super) struct Candidates {
@@ -300,8 +451,10 @@ impl Candidates {
     }
 }
 
-/// Turns fused, hydrated memories into bounded run-local Rig documents.
+/// Turns fused, hydrated memories into bounded run-local Rig documents for the
+/// run that answers `prompt`.
 pub(super) fn select_context(
+    prompt: &str,
     ordered: &[MemoryId],
     hydrated: Vec<RecalledMemory>,
     excluded_sources: &[SourceId],
@@ -323,8 +476,13 @@ pub(super) fn select_context(
         let Some(memory) = by_id.remove(id) else {
             continue;
         };
-        // Sources already in the active history are in the model's context.
-        if excluded.contains(&memory.source_id) || !seen_text.insert(normalize(&memory.text)) {
+        // Sources already in the active history are in the model's context. A
+        // memory that is passed over must not mark its text as seen: an import
+        // may say the same.
+        if excluded.contains(&memory.source_id)
+            || is_passed_over(&memory, prompt)
+            || !seen_text.insert(normalize(&memory.text))
+        {
             continue;
         }
         let source_id = memory.source_id;

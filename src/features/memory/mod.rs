@@ -81,7 +81,7 @@ impl MemoryService {
             };
         }
 
-        match self.search(keyword_query, vector, excluded).await {
+        match self.search(query, keyword_query, vector, excluded).await {
             Ok((documents, source_ids)) => RecallSnapshot {
                 documents,
                 source_ids,
@@ -94,6 +94,7 @@ impl MemoryService {
 
     async fn search(
         &self,
+        prompt: &str,
         keyword_query: Option<String>,
         vector: Option<Vec<f32>>,
         excluded: &[SourceId],
@@ -113,7 +114,7 @@ impl MemoryService {
         }
         let ordered = candidates.fused();
         let hydrated = self.repository.hydrate(ordered.clone()).await?;
-        Ok(recall::select_context(&ordered, hydrated, excluded))
+        Ok(recall::select_context(prompt, &ordered, hydrated, excluded))
     }
 
     pub(crate) async fn import_file(&self, path: &Path) -> Result<ImportReceipt, MemoryError> {
