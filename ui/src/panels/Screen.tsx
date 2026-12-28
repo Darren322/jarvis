@@ -137,6 +137,9 @@ export interface ScreenProps {
 export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
   const panel = useSyncExternalStore(source.subscribePanel, () => source.shownPanel);
   const hasTimers = useSyncExternalStore(source.subscribeTimers, () => source.shownTimers.timers.length > 0);
+  const isAlarmed = useSyncExternalStore(source.subscribeTimers, () =>
+    source.shownTimers.timers.some((timer) => timer.state === 'ended'),
+  );
   const { size, position, round } = orbPlacement(useWindowSize(), panel);
   return (
     <>
@@ -152,6 +155,7 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
         size={size}
         position={position}
         round={round}
+        isAlarmed={isAlarmed}
         createRenderer={createRenderer}
         frames={frames}
       />

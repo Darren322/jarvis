@@ -1,6 +1,8 @@
-import { type KeyboardEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from 'react';
 import type { OrbSource } from '../link/link';
 import { OrbAnimator } from './animator';
+import { QUICK_TAP } from './face/mood';
+import { CORE_RING_RADIUS } from './gl/backdrop';
 import type { CreateOrbRenderer } from './renderer';
 
 /** The most device pixels per CSS pixel the Orb draws at; more costs fill rate for no visible gain. */
@@ -39,6 +41,8 @@ export interface OrbProps {
   readonly position: OrbPosition;
   /** Clips the drawing to the circle inside the area, for a small Orb whose outer rings would otherwise be cut straight by its square. Default: the whole area. */
   readonly round?: boolean;
+  /** Whether a timer ended and still waits for a tap: the face is alarmed. */
+  readonly isAlarmed?: boolean;
   readonly createRenderer: CreateOrbRenderer;
   /** Default: `requestAnimationFrame`. */
   readonly frames?: FrameScheduler;
@@ -48,13 +52,23 @@ export interface OrbProps {
  * The animated figure that shows Jarvis's state. It renders once per prop
  * change; every animation frame runs outside React, in its own loop.
  */
-export function Orb({ source, onTap, size, position, round = false, createRenderer, frames = animationFrames }: OrbProps) {
+export function Orb({ source, onTap, size, position, round = false, isAlarmed = false, createRenderer, frames = animationFrames }: OrbProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sizeRef = useRef(size);
+  const animatorRef = useRef<OrbAnimator | null>(null);
+  const alarmRef = useRef(isAlarmed);
+  const tappedAt = useRef(Number.NEGATIVE_INFINITY);
 
   useEffect(() => {
     sizeRef.current = size;
   }, [size]);
+
+  useEffect(() => {
+    alarmRef.current = isAlarmed;
+    if (animatorRef.current !== null) {
+      animatorRef.current.isAlarmed = isAlarmed;
+    }
+  }, [isAlarmed]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -65,7 +79,20 @@ export function Orb({ source, onTap, size, position, round = false, createRender
     if (renderer === null) {
       return;
     }
-    const animator = new OrbAnimator(source, renderer);
+    const isStill = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const animator = new OrbAnimator(source, renderer, Math.random, isStill);
+    animator.isAlarmed = alarmRef.current;
+    animatorRef.current = animator;
+    // It looks at any touch, also one beside it.
+    const onTouch = (event: globalThis.PointerEvent) => {
+      const box = host.getBoundingClientRect();
+      const ring = Math.max(1, Math.min(box.width, box.height) * CORE_RING_RADIUS);
+      animator.notice(
+        (event.clientX - box.left - box.width / 2) / ring,
+        (event.clientY - box.top - box.height / 2) / ring,
+      );
+    };
+    window.addEventListener('pointerdown', onTouch);
     let id = 0;
     const loop = (timeMs: number) => {
       const { width, height } = sizeRef.current;
@@ -76,9 +103,23 @@ export function Orb({ source, onTap, size, position, round = false, createRender
     id = frames.request(loop);
     return () => {
       frames.cancel(id);
+      window.removeEventListener('pointerdown', onTouch);
+      animatorRef.current = null;
       renderer.dispose();
     };
   }, [source, createRenderer, frames]);
+
+  // The first tap talks to Jarvis. Quick ones after it are play and stay here: a
+  // second Tap would send what was heard so far.
+  const onPointerDown = (event: PointerEvent) => {
+    const isPlay = event.timeStamp - tappedAt.current < QUICK_TAP * 1000;
+    tappedAt.current = event.timeStamp;
+    if (isPlay) {
+      animatorRef.current?.poke();
+    } else {
+      onTap();
+    }
+  };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -93,7 +134,7 @@ export function Orb({ source, onTap, size, position, round = false, createRender
       role="button"
       tabIndex={0}
       aria-label="Jarvis orb: tap to talk"
-      onPointerDown={onTap}
+      onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       style={{
         position: 'absolute',

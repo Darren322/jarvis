@@ -7,6 +7,7 @@
  * frames, because jsdom has no WebGL.
  */
 
+import type { FaceFrame } from './face/face';
 import type { Look, View } from './look';
 
 /** Everything a renderer needs for one frame. The loop reuses one object, so copy what you keep. */
@@ -31,6 +32,8 @@ export interface OrbFrame {
   readonly breathPhase: number;
   /** Slow drift of the light rays, radians, 0 to 2π. */
   readonly rayAngle: number;
+  /** The face, already moved to where it is in this frame. */
+  readonly face: Readonly<FaceFrame>;
   /** Drawing area in CSS pixels. */
   readonly width: number;
   readonly height: number;

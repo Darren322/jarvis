@@ -254,3 +254,22 @@ describe('size and position', () => {
     expect([style.borderRadius, style.overflow]).toEqual(['50%', 'hidden']);
   });
 });
+
+/** A press at a chosen moment: jsdom gives every event its own time stamp. */
+function pressAt(milliseconds: number): void {
+  const event = new Event('pointerdown', { bubbles: true });
+  Object.defineProperty(event, 'timeStamp', { value: milliseconds });
+  host().dispatchEvent(event);
+}
+
+test('quick taps after the first are play and never reach Jarvis', async () => {
+  const { sockets } = await mountOrb();
+  const socket = latest(sockets);
+  await act(async () => socket.open());
+  for (const milliseconds of [1_000, 1_599, 2_100]) {
+    pressAt(milliseconds);
+  }
+  expect(socket.sent.filter((line) => line === TAP)).toHaveLength(1);
+  pressAt(2_700);
+  expect(socket.sent.filter((line) => line === TAP)).toHaveLength(2);
+});

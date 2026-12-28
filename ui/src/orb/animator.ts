@@ -6,6 +6,8 @@
  */
 
 import type { OrbSource } from '../link/link';
+import { Face } from './face/face';
+import { Mood } from './face/mood';
 import { easeFactor, emptyLook, type Look, lerpLookInto, lookInto, type View } from './look';
 import type { OrbFrame, OrbRenderer } from './renderer';
 
@@ -45,9 +47,16 @@ export class OrbAnimator {
   readonly #current: Look = emptyLook();
   readonly #target: Look = emptyLook();
   readonly #frame: MutableFrame;
+  readonly #face: Face;
+  readonly #mood: Mood;
   #lastDrawn: number | null = null;
+  /** Whether a timer ended and nobody has tapped it away. */
+  isAlarmed = false;
 
-  constructor(source: OrbSource, renderer: OrbRenderer) {
+  /** `random` drives blinks, glances and surprises; `isStill` is reduced motion. */
+  constructor(source: OrbSource, renderer: OrbRenderer, random: () => number = Math.random, isStill = false) {
+    this.#face = new Face(random, isStill);
+    this.#mood = new Mood(random);
     this.#source = source;
     this.#renderer = renderer;
     this.#frame = {
@@ -61,10 +70,22 @@ export class OrbAnimator {
       hudAngle: 0,
       breathPhase: 0,
       rayAngle: 0,
+      face: this.#face.frame,
       width: 0,
       height: 0,
       pixelRatio: 1,
     };
+  }
+
+  /** A quick tap, in play. */
+  poke(): void {
+    this.#mood.poke(this.#frame.clock);
+  }
+
+  /** A touch anywhere, as a direction from the Orb's middle in ring radii: it looks there. */
+  notice(x: number, y: number): void {
+    this.#mood.notice(this.#frame.clock);
+    this.#face.watch(x, y);
   }
 
   /**
@@ -94,6 +115,8 @@ export class OrbAnimator {
     this.#advance(dt);
 
     const frame = this.#frame;
+    const pose = this.#mood.pose({ view, now: frame.clock, hour: new Date().getHours(), isAlarmed: this.isAlarmed });
+    this.#face.step(dt, pose, level);
     frame.view = view;
     frame.level = level;
     frame.dt = dt;
