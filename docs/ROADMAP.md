@@ -42,6 +42,7 @@ Written 2026-12-28. This order replaces the numbers below, which stay as names b
 | 5 | Touching the Panels. Creating events with approval (8B) | [panel-touch](specs/panel-touch/spec.md), [calendar](specs/calendar/spec.md) | Wave 4 |
 | 6 | Questions about its own code, only if its first test passes | [code-questions](specs/code-questions/spec.md) | The context budget |
 | 7 | The cloud opt-in (phase 9), then Jarvis changes itself | [self-change](specs/self-change/spec.md) | Wave 6 |
+| 8 | The work board: tasks, proposed changes, dragging. Its prototype can come at any time | [work-board](specs/work-board/spec.md) | Touching the Panels; Jarvis changes itself, for the proposed changes |
 
 Then the "Later" table, with one change of order: a health check worker (6) before the cameras (11), and the cameras before recognition (12). The wake word needs none of these and can be moved up whenever Darren wants it. The specs in waves 4 to 7 and Calendar are drafts: each still starts with its grilling.
 
