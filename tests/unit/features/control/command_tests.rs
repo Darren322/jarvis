@@ -76,6 +76,10 @@ fn parses_each_command_and_its_nearest_non_command() {
         ("show me the camera settings", Command::Prompt("show me the camera settings".into())),
         ("close the camera", Command::Prompt("close the camera".into())),
         ("/help", Command::Help),
+        ("/report", Command::Report),
+        ("  /report  ", Command::Report),
+        ("/report x", Command::Usage(UNKNOWN)),
+        ("report", Command::Prompt("report".into())),
         ("/memories", memory(MemoryCommand::List(None))),
         ("/memories work project", memory(MemoryCommand::List(Some("work project".into())))),
         ("/memory status", memory(MemoryCommand::Status)),
@@ -197,6 +201,11 @@ fn help_lists_every_command_once() {
     for (usage, _) in COMMANDS {
         assert_eq!(help.matches(usage).count(), 1, "{usage}");
     }
+}
+
+#[test]
+fn help_lists_report() {
+    assert!(help_text().contains("/report"));
 }
 
 #[test]

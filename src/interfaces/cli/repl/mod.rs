@@ -372,6 +372,11 @@ where
                     // Answered before this match; one with no timer became a prompt.
                     Command::TimerAnswer { .. } => {}
                     Command::Help => println!("{}", control::help_text()),
+                    Command::Report => {
+                        // Printed only, never said (turn-reports P2).
+                        print_notices(&control::show_report(session).await);
+                        idle_work_due = true;
+                    }
                     Command::Usage(hint) => println!("{hint}"),
                     Command::Reset => {
                         if let Some(speech) = speech.as_mut() {
@@ -594,6 +599,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Close
         | Command::Show(_)
         | Command::Help
+        | Command::Report
         | Command::Memory(_)
         | Command::Remember(_)
         | Command::Usage(_)

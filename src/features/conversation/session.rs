@@ -12,7 +12,7 @@ use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_m
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, FactsRepository, MemoryEligibility, MemoryRepository,
     MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository, ToolOutcome,
-    ToolReport, TurnId, TurnKind, TurnReport,
+    ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
 };
 
 /// Stands in for the first prompt in the start-up warm-up: the server caches the
@@ -106,6 +106,13 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::timers_repository)
+    }
+
+    /// How each turn went, for `/report` (turn-reports 03).
+    pub(crate) fn turn_reports_repository(&self) -> Option<TurnReportsRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::turn_reports_repository)
     }
 
     pub(crate) fn clear_history(&mut self) {

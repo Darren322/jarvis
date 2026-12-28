@@ -11,6 +11,7 @@ mod command;
 mod fact_match;
 mod memory;
 mod panel;
+mod report;
 mod tap;
 mod timer;
 mod tool_request;
@@ -18,6 +19,7 @@ mod tool_request;
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
 pub(crate) use memory::MemoryControl;
 pub(crate) use panel::{close_panel, show_panel};
+pub(crate) use report::show_report;
 pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
     AnswerOutcome, TimerReaction, TimerTap, answer_tap, answer_timer, proposal_line, react_to,

@@ -2369,7 +2369,7 @@ async fn a_command_that_never_reaches_the_model_neither_resets_nor_restarts_the_
     let third = QUIET_BEFORE_NEW_CONVERSATION / 3;
     // A command 20 minutes after the answer does not restart the count, so the prompt
     // 10 minutes later is 30 minutes after the answer and starts afresh.
-    for command in ["/help", "/memories", "close it"] {
+    for command in ["/help", "/report", "/memories", "close it"] {
         let mut harness = harness_answering(vec![answer(), answer()]).await;
         run_script(&mut harness, async |driver| {
             say(driver, "first question").await;
@@ -2499,6 +2499,23 @@ async fn a_saved_fact_is_spoken_when_speech_is_on() {
     assert_eq!(notices(&shown), ["Got it."]);
     let speech = speech.expect("speech stays owned by the caller");
     assert_eq!(speech.calls, ["Got it."]);
+    assert!(harness.model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_report_is_not_spoken_and_sends_nothing_to_the_model() {
+    let mut harness = harness().await;
+    let (release_sender, release) = oneshot::channel();
+    release_sender.send(()).expect("the receiver is alive");
+    let mut speech = Some(speech_that_plays_until_released(release));
+
+    run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"/report\n").await;
+    })
+    .await;
+
+    let speech = speech.expect("speech stays owned by the caller");
+    assert!(speech.calls.is_empty(), "{:?}", speech.calls);
     assert!(harness.model.requests().is_empty());
 }
 

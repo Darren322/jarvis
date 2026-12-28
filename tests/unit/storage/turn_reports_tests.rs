@@ -130,13 +130,16 @@ async fn an_answer_reads_back_as_it_was_saved() {
 
     let turn = fixture.answered(report.clone()).await;
 
+    let saved = fixture.latest().await.expect("a report");
     assert_eq!(
-        fixture.latest().await,
-        Some(SavedReport {
+        saved,
+        SavedReport {
             turn_id: turn,
+            // Its value has its own test.
+            created_at_unix_ms: saved.created_at_unix_ms,
             report,
             first_audio: None,
-        })
+        }
     );
 }
 
@@ -231,6 +234,22 @@ async fn the_latest_answer_is_the_newest_completed_prompt() {
         fixture.latest().await.map(|saved| saved.turn_id),
         Some(answered)
     );
+}
+
+#[tokio::test]
+async fn the_latest_answer_says_when_its_turn_was_archived() {
+    let fixture = Fixture::open().await;
+    fixture.answered(bare(TurnKind::Prompt)).await;
+    fixture
+        .reports
+        .connection
+        .call(|connection| connection.execute("UPDATE turns SET created_at_unix_ms = 1234567", []))
+        .await
+        .expect("the time is set");
+
+    let saved = fixture.latest().await.expect("a report");
+
+    assert_eq!(saved.created_at_unix_ms, 1_234_567);
 }
 
 #[tokio::test]
@@ -344,13 +363,15 @@ async fn first_audio_is_written_once() {
         fixture.first_audio(turn, first).await;
         fixture.first_audio(turn, ms(9_000)).await;
 
+        let saved = fixture.latest().await.expect("a report");
         assert_eq!(
-            fixture.latest().await,
-            Some(SavedReport {
+            saved,
+            SavedReport {
                 turn_id: turn,
+                created_at_unix_ms: saved.created_at_unix_ms,
                 report: report.clone(),
                 first_audio: Some(first),
-            })
+            }
         );
     }
 }

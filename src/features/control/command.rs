@@ -14,6 +14,8 @@ pub(crate) enum Command {
     Listen,
     Reset,
     Help,
+    /// `/report`: how the last answer went and the recent averages. Printed only.
+    Report,
     Memory(MemoryCommand),
     /// "close it" or "hide that": hide the panel on the orb screen. No model call.
     Close,
@@ -79,6 +81,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/memory forget <number>", "forget the fact with that number (numbers stay the same as facts come and go)"),
     ("/memory status",   "show memory counts and embedder state"),
     ("/memory rebuild",  "re-embed every memory while idle"),
+    ("/report",          "show how long the last answer took, and the recent averages"),
     ("/reset",           "clear the conversation context and start a new session"),
     ("/listen",          "speak instead of typing; Enter sends what you said"),
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
@@ -112,6 +115,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/listen" => return Command::Listen,
         "/reset" => return Command::Reset,
         "/help" => return Command::Help,
+        "/report" => return Command::Report,
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/memories" => return Command::Memory(MemoryCommand::List(None)),

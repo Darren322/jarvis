@@ -111,6 +111,8 @@ pub(crate) struct TurnReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SavedReport {
     pub(crate) turn_id: TurnId,
+    /// When the turn was archived, which is when its answer was complete.
+    pub(crate) created_at_unix_ms: i64,
     pub(crate) report: TurnReport,
     /// Time to first audio, written when the speech settled (D6).
     pub(crate) first_audio: Option<Duration>,
@@ -148,10 +150,6 @@ pub(crate) struct TurnReportsRepository {
 
 impl TurnReportsRepository {
     /// The report of the newest answered prompt, or `None` before the first one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "turn-reports 03 prints it for /report")
-    )]
     pub(crate) async fn latest_answer(&self) -> Result<Option<SavedReport>, StorageError> {
         let saved = self
             .connection
@@ -160,10 +158,6 @@ impl TurnReportsRepository {
         Ok(saved)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "turn-reports 03 prints them for /report")
-    )]
     pub(crate) async fn answer_averages(&self) -> Result<AnswerAverages, StorageError> {
         let averages = self
             .connection
@@ -241,7 +235,7 @@ pub(super) fn insert(
 fn latest_answer(connection: &SqliteConnection) -> rusqlite::Result<Option<SavedReport>> {
     let sql = format!(
         "SELECT r.turn_id, r.kind, r.total_ms, r.searched_memory, r.tool_name,
-                r.tool_outcome, r.tool_ms, r.first_audio_ms
+                r.tool_outcome, r.tool_ms, r.first_audio_ms, t.created_at_unix_ms
          FROM turn_reports r JOIN turns t ON t.id = r.turn_id
          WHERE {ANSWERED_PROMPT}
          ORDER BY r.turn_id DESC LIMIT 1"
@@ -320,6 +314,7 @@ fn report_without_stages(row: &Row<'_>) -> rusqlite::Result<SavedReport> {
     let total_ms: i64 = row.get(2)?;
     Ok(SavedReport {
         turn_id: TurnId(row.get(0)?),
+        created_at_unix_ms: row.get(8)?,
         report: TurnReport {
             kind: TurnKind::from_sql(&row.get::<_, String>(1)?)?,
             total: Duration::from_millis(non_negative(2, total_ms)?),
