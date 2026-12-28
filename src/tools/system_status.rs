@@ -65,11 +65,12 @@ impl From<FirstSounds> for FirstSound {
     }
 }
 
-/// The Pi's state as the model reads it. The unit is in each field's name.
+/// The Pi's state as the model reads it. The unit is in each figure's name.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct SystemStatus {
     pub hostname: Option<String>,
-    pub uptime_seconds: u64,
+    /// In words: given seconds, Gemma read out "over 3.7 million seconds".
+    pub uptime: String,
     pub cpu_percent: Figure<u32>,
     pub temperature_c: Figure<i32>,
     pub memory_used_gb: Figure<f64>,
@@ -83,7 +84,7 @@ impl SystemStatus {
     fn from_reading(reading: Option<MachineReading>) -> Self {
         let mut status = Self {
             hostname: System::host_name(),
-            uptime_seconds: System::uptime(),
+            uptime: in_words(System::uptime()),
             cpu_percent: Figure::Unavailable,
             temperature_c: Figure::Unavailable,
             memory_used_gb: Figure::Unavailable,
@@ -118,6 +119,21 @@ impl SystemStatus {
             self.storage_used_gb = Figure::Known(storage_gb(used));
             self.storage_total_gb = Figure::Known(storage_gb(storage.total_bytes));
         }
+    }
+}
+
+/// An uptime in its two largest units, such as "43 days 2 hours".
+fn in_words(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let (days, hours) = (minutes / (24 * 60), minutes / 60 % 24);
+    let count = |number: u64, unit: &str| match number {
+        1 => format!("1 {unit}"),
+        _ => format!("{number} {unit}s"),
+    };
+    match (days, hours) {
+        (0, 0) => count(minutes, "minute"),
+        (0, _) => format!("{} {}", count(hours, "hour"), count(minutes % 60, "minute")),
+        _ => format!("{} {}", count(days, "day"), count(hours, "hour")),
     }
 }
 

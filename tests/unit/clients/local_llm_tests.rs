@@ -287,7 +287,7 @@ async fn streams_a_tool_call_roundtrip_with_a_correlated_result() {
     .expect("system status tool result should contain structured JSON");
     assert!(status_json.get("hostname").is_some());
     assert!(status_json["hostname"].is_null() || status_json["hostname"].is_string());
-    assert!(status_json["uptime_seconds"].as_u64().is_some());
+    assert!(status_json["uptime"].is_string());
     // The real machine: a memory total is always readable, and used never exceeds it.
     let total_memory_gb = status_json["memory_total_gb"]
         .as_f64()

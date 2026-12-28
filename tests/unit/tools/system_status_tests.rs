@@ -13,6 +13,7 @@ use crate::storage::{
 };
 use crate::tools::system_status::{
     CPU_WARM_UP, Figure, FirstSound, SystemStatus, collect_first_sound, collect_system_status,
+    in_words,
 };
 
 const GB: u64 = 1_000_000_000;
@@ -104,7 +105,7 @@ async fn a_fixed_reading_is_reported_in_the_dashboards_units() {
     assert_eq!(json["memory_total_gb"], 7.9);
     assert_eq!(json["storage_used_gb"], 44);
     assert_eq!(json["storage_total_gb"], 251);
-    assert!(json["uptime_seconds"].is_u64());
+    assert!(json["uptime"].is_string());
     assert!(json.get("hostname").is_some());
 }
 
@@ -232,7 +233,7 @@ async fn a_failed_reading_makes_every_machine_figure_unavailable_but_keeps_the_u
     ] {
         assert_eq!(json[field], "unavailable", "{field}");
     }
-    assert!(json["uptime_seconds"].is_u64());
+    assert!(json["uptime"].is_string());
     assert!(json.get("hostname").is_some());
 }
 
@@ -248,13 +249,34 @@ async fn the_cpu_is_read_twice_at_least_the_minimum_interval_apart() {
 }
 
 #[test]
+fn an_uptime_is_said_in_its_two_largest_units() {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    let cases = [
+        (0, "0 minutes"),
+        (MINUTE - 1, "0 minutes"),
+        (MINUTE, "1 minute"),
+        (HOUR - 1, "59 minutes"),
+        (HOUR, "1 hour 0 minutes"),
+        (2 * HOUR + MINUTE, "2 hours 1 minute"),
+        (DAY - 1, "23 hours 59 minutes"),
+        (DAY, "1 day 0 hours"),
+        (43 * DAY + HOUR + 59 * MINUTE, "43 days 1 hour"),
+    ];
+    for (seconds, expected) in cases {
+        assert_eq!(in_words(seconds), expected, "{seconds} s");
+    }
+}
+
+#[test]
 fn the_widest_output_stays_under_100_tokens() {
     // A 63-byte hostname (the DNS label limit), the largest uptime, and either the
     // widest numbers or seven "unavailable" figures, whichever serializes longer.
     let hostname = Some("h".repeat(63));
     let numbers = SystemStatus {
         hostname: hostname.clone(),
-        uptime_seconds: u64::MAX,
+        uptime: in_words(u64::MAX),
         cpu_percent: Figure::Known(100),
         temperature_c: Figure::Known(-100),
         memory_used_gb: Figure::Known(15.9),
@@ -271,7 +293,7 @@ fn the_widest_output_stays_under_100_tokens() {
     };
     let unavailable = SystemStatus {
         hostname,
-        uptime_seconds: u64::MAX,
+        uptime: in_words(u64::MAX),
         cpu_percent: Figure::Unavailable,
         temperature_c: Figure::Unavailable,
         memory_used_gb: Figure::Unavailable,
