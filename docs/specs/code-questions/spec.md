@@ -1,13 +1,32 @@
 # Questions about its own code
 
 Status: parked
-Resume here: do ticket A, a test of whether Gemma can answer these at all, before grilling the rest.
+Resume here: ticket A is done (see "Measured on 2026-12-29"): Gemma gets facts right but invents reasons. Darren decides whether to stop here (Q5).
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
 
 ## Problem Statement
 
 Roadmap step 11, chosen by Darren on 2026-11-21: Jarvis answers questions about its own code and docs by searching the repo. There are about 719 KB of Rust and 534 KB of docs, and room for a few hundred tokens of them in a request (see self-knowledge). At 58 tokens a second, 600 tokens of excerpts are about 10 s of silence.
+
+### Measured on 2026-12-29
+
+12 questions written by Claude, not yet by Darren, each with the right excerpt picked by hand, asked of Gemma on Jarvis's real request (`notes/code_questions_probe_2026-12-29.py`), one run for each of two notes after the question.
+
+| Kind of question | Told to say when it does not know | Not told |
+| --- | --- | --- |
+| Why was it done this way (4) | 1 | 1 |
+| How does it work (4) | 3 | 2 |
+| Where in the code (2) | 2 | 2 |
+| The excerpt has no answer (2) | 2 | 2 |
+| **All (12)** | **8** | **7** |
+
+- **"Why" questions fail.** With the reason in front of it, Gemma named the old, rejected choice as the reason for the web page, and explained the tool list as "just part of the required format".
+- **Some right answers cannot be spoken,** such as "at least MIN_FIRST_CHUNK_CHARS characters".
+- **5 to 15 s for a whole answer,** before any time to search.
+- A real search would sometimes hand over the wrong excerpt, so these scores are the best case.
+
+**Recommendation (Claude):** stop here for Gemma. Where and what-is questions work, but the reasons are what makes this worth asking. Send code questions to Claude Code on the Mac together with self-change, which Darren has agreed to plan.
 
 ## User Stories
 
