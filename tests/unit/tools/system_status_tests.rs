@@ -2,18 +2,18 @@ use std::time::Duration;
 
 use jiff::{Timestamp, tz, tz::TimeZone};
 use orb_protocol::StorageUsage;
-use rig_core::serde_json::{self, json};
+use rig_core::serde_json;
 use tempfile::TempDir;
 use tokio::time::Instant;
 
 use crate::features::stats::machine::{Machine, MachineError, MachineReading};
 use crate::storage::{
-    ArchiveOutcome, ConversationArchive, MemoryEligibility, TurnKind, TurnReport,
-    TurnReportsRepository,
+    AnswerPeriod, ArchiveOutcome, Average, ConversationArchive, FirstSounds, MemoryEligibility,
+    TurnKind, TurnReport, TurnReportsRepository,
 };
 use crate::tools::system_status::{
-    CPU_WARM_UP, Figure, FirstSound, SystemStatus, collect_first_sound, collect_system_status,
-    in_words,
+    CPU_WARM_UP, Figure, NOT_MEASURED, SystemStatus, collect_system_status, collect_time_to_answer,
+    in_words, time_to_answer,
 };
 
 const GB: u64 = 1_000_000_000;
@@ -283,12 +283,14 @@ fn the_widest_output_stays_under_100_tokens() {
         memory_total_gb: Figure::Known(15.9),
         storage_used_gb: Figure::Known(9_999),
         storage_total_gb: Figure::Known(9_999),
-        // The longer of the two periods, with more answers than a day can hold.
-        seconds_to_first_sound: Figure::Known(FirstSound {
-            average: 999.9,
-            last_timed: 999.9,
-            answers: 99_999,
-            period: "latest answers, none timed today",
+        // The longer of the two periods, with more answers than are ever counted.
+        time_to_answer: time_to_answer(&FirstSounds {
+            average: Average {
+                mean: Duration::from_millis(999_900),
+                counted: 99_999,
+            },
+            last: Duration::from_millis(999_900),
+            period: AnswerPeriod::Latest,
         }),
     };
     let unavailable = SystemStatus {
@@ -300,7 +302,7 @@ fn the_widest_output_stays_under_100_tokens() {
         memory_total_gb: Figure::Unavailable,
         storage_used_gb: Figure::Unavailable,
         storage_total_gb: Figure::Unavailable,
-        seconds_to_first_sound: Figure::Unavailable,
+        time_to_answer: NOT_MEASURED.to_owned(),
     };
 
     for status in [numbers, unavailable] {
@@ -373,10 +375,9 @@ impl Archive {
             .expect("the statement runs");
     }
 
-    async fn first_sound(&self, now: &str, zone: TimeZone) -> serde_json::Value {
+    async fn time_to_answer(&self, now: &str, zone: TimeZone) -> String {
         let now = now.parse::<Timestamp>().expect("an instant").to_zoned(zone);
-        let figure = collect_first_sound(Some(&self.reports), &now).await;
-        serde_json::to_value(figure).expect("a figure serializes")
+        collect_time_to_answer(Some(&self.reports), &now).await
     }
 }
 
@@ -401,9 +402,9 @@ async fn today_starts_at_midnight_in_the_zone_of_now() {
 
     assert_eq!(
         archive
-            .first_sound("2026-12-28T21:00:00Z", far_east())
+            .time_to_answer("2026-12-28T21:00:00Z", far_east())
             .await,
-        json!({"average": 2.6, "last_timed": 3.1, "answers": 2, "period": "today"})
+        "2.6 seconds on average today (2 answers), 3.1 seconds the last time"
     );
 }
 
@@ -413,17 +414,19 @@ async fn at_midnight_the_day_before_is_no_longer_today() {
     archive.heard_at("2026-12-28T10:00:00Z", 2_000).await;
     archive.heard_at("2026-12-28T10:30:00Z", 4_000).await;
 
-    // (now, period): the last millisecond of the 28th at UTC+13, then midnight.
+    // The last millisecond of the 28th at UTC+13, then midnight.
     let cases = [
-        ("2026-12-28T10:59:59.999Z", "today"),
-        ("2026-12-28T11:00:00Z", "latest answers, none timed today"),
+        (
+            "2026-12-28T10:59:59.999Z",
+            "3 seconds on average today (2 answers), 4 seconds the last time",
+        ),
+        (
+            "2026-12-28T11:00:00Z",
+            "3 seconds on average, 4 seconds the last time (latest 2 answers, none today)",
+        ),
     ];
-    for (now, period) in cases {
-        assert_eq!(
-            archive.first_sound(now, far_east()).await,
-            json!({"average": 3.0, "last_timed": 4.0, "answers": 2, "period": period}),
-            "{now}"
-        );
+    for (now, said) in cases {
+        assert_eq!(archive.time_to_answer(now, far_east()).await, said, "{now}");
     }
 }
 
@@ -442,28 +445,36 @@ async fn a_measured_time_has_one_decimal_and_never_reads_as_0() {
         let archive = Archive::open().await;
         archive.heard_at("2026-12-29T08:00:00Z", sound).await;
 
-        let figure = archive
-            .first_sound("2026-12-29T09:00:00Z", TimeZone::UTC)
+        let said = archive
+            .time_to_answer("2026-12-29T09:00:00Z", TimeZone::UTC)
             .await;
 
-        assert_eq!(figure["average"], seconds, "{sound} ms");
-        assert_eq!(figure["last_timed"], seconds, "{sound} ms");
+        let expected = format!(
+            "{seconds} seconds on average today (1 answer), {seconds} seconds the last time"
+        );
+        assert_eq!(said, expected, "{sound} ms");
     }
 }
 
 #[tokio::test]
-async fn with_no_archive_no_report_or_a_failed_read_the_first_sound_is_unavailable() {
+async fn with_no_archive_no_report_or_a_failed_read_the_time_to_answer_is_not_measured() {
     let now = "2026-12-29T09:00:00Z";
     let zoned = now.parse::<Timestamp>().expect("an instant");
     assert_eq!(
-        collect_first_sound(None, &zoned.to_zoned(TimeZone::UTC)).await,
-        Figure::Unavailable
+        collect_time_to_answer(None, &zoned.to_zoned(TimeZone::UTC)).await,
+        NOT_MEASURED
     );
 
     let archive = Archive::open().await;
-    assert_eq!(archive.first_sound(now, TimeZone::UTC).await, "unavailable");
+    assert_eq!(
+        archive.time_to_answer(now, TimeZone::UTC).await,
+        NOT_MEASURED
+    );
 
     archive.heard_at(now, 2_000).await;
     archive.sql("ALTER TABLE turn_reports RENAME TO gone");
-    assert_eq!(archive.first_sound(now, TimeZone::UTC).await, "unavailable");
+    assert_eq!(
+        archive.time_to_answer(now, TimeZone::UTC).await,
+        NOT_MEASURED
+    );
 }

@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use crate::features::stats::machine::{Machine, SystemMachine};
 use crate::storage::TurnReportsRepository;
-use crate::tools::system_status::{SystemStatus, collect_first_sound, collect_system_status};
+use crate::tools::system_status::{SystemStatus, collect_system_status, collect_time_to_answer};
 
 /// The turn reports, for how fast Jarvis answers. The tools are registered before
 /// the archive is open, so `App` fills this once it is. Empty means unavailable.
@@ -73,12 +73,12 @@ impl<M: Machine> Tool for SystemStatusTool<M> {
         let now = Zoned::now();
         let mut machine = self.machine.lock().await;
         // Together, so the reports add nothing to the CPU's warm-up wait.
-        let (status, first_sound) = tokio::join!(
+        let (status, time_to_answer) = tokio::join!(
             collect_system_status(&mut *machine),
-            collect_first_sound(self.reports.get(), &now),
+            collect_time_to_answer(self.reports.get(), &now),
         );
         Ok(SystemStatus {
-            seconds_to_first_sound: first_sound,
+            time_to_answer,
             ..status
         })
     }

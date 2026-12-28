@@ -24,6 +24,10 @@ const STORAGE_BYTES_PER_GB: u64 = 1_000_000_000;
 /// What a figure that could not be read is called on the wire. Never 0.
 const UNAVAILABLE: &str = "unavailable";
 
+/// The time to answer when there is none. Told only "unavailable", Gemma made one
+/// up: "about 1.5 seconds".
+const NOT_MEASURED: &str = "not measured yet, so you do not know it";
+
 /// One figure, or the statement that it could not be read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Figure<T> {
@@ -40,28 +44,24 @@ impl<T: Serialize> Serialize for Figure<T> {
     }
 }
 
-/// How long Jarvis has taken from the prompt to its first sound, in seconds.
-#[derive(Debug, PartialEq, Serialize)]
-pub(crate) struct FirstSound {
-    pub(crate) average: f64,
-    /// The newest answer that was timed, which may not be the newest answer.
-    pub(crate) last_timed: f64,
-    /// How many answers `average` covers.
-    pub(crate) answers: u32,
-    pub(crate) period: &'static str,
-}
-
-impl From<FirstSounds> for FirstSound {
-    fn from(sounds: FirstSounds) -> Self {
-        Self {
-            average: tenths_of_a_second(sounds.average.mean),
-            last_timed: tenths_of_a_second(sounds.last),
-            answers: sounds.average.counted,
-            period: match sounds.period {
-                AnswerPeriod::Today => "today",
-                AnswerPeriod::Latest => "latest answers, none timed today",
-            },
+/// How long Jarvis has taken from the prompt to its first sound, in words. Given
+/// numbers in named fields, Gemma answered "How fast are you today?" with "quite
+/// respectable" and no figure.
+fn time_to_answer(sounds: &FirstSounds) -> String {
+    let average = tenths_of_a_second(sounds.average.mean);
+    // The newest answer that was timed, which may not be the newest answer.
+    let last = tenths_of_a_second(sounds.last);
+    let counted = match sounds.average.counted {
+        1 => "1 answer".to_owned(),
+        counted => format!("{counted} answers"),
+    };
+    match sounds.period {
+        AnswerPeriod::Today => {
+            format!("{average} seconds on average today ({counted}), {last} seconds the last time")
         }
+        AnswerPeriod::Latest => format!(
+            "{average} seconds on average, {last} seconds the last time (latest {counted}, none today)"
+        ),
     }
 }
 
@@ -77,7 +77,7 @@ pub struct SystemStatus {
     pub memory_total_gb: Figure<f64>,
     pub storage_used_gb: Figure<u64>,
     pub storage_total_gb: Figure<u64>,
-    pub(crate) seconds_to_first_sound: Figure<FirstSound>,
+    pub(crate) time_to_answer: String,
 }
 
 impl SystemStatus {
@@ -91,7 +91,7 @@ impl SystemStatus {
             memory_total_gb: Figure::Unavailable,
             storage_used_gb: Figure::Unavailable,
             storage_total_gb: Figure::Unavailable,
-            seconds_to_first_sound: Figure::Unavailable,
+            time_to_answer: NOT_MEASURED.to_owned(),
         };
         let Some(reading) = reading else {
             return status;
@@ -156,30 +156,31 @@ fn tenths_of_a_second(duration: Duration) -> f64 {
 }
 
 /// How fast Jarvis answered today, where the day starts at midnight in `now`'s
-/// zone. With no archive, no timed answer or a failed read it is unavailable.
-pub(crate) async fn collect_first_sound(
+/// zone. With no archive, no timed answer or a failed read it is [`NOT_MEASURED`].
+pub(crate) async fn collect_time_to_answer(
     reports: Option<&TurnReportsRepository>,
     now: &Zoned,
-) -> Figure<FirstSound> {
+) -> String {
+    let not_measured = || NOT_MEASURED.to_owned();
     let Some(reports) = reports else {
-        return Figure::Unavailable;
+        return not_measured();
     };
     let Ok(midnight) = now.start_of_day() else {
-        return Figure::Unavailable;
+        return not_measured();
     };
     match reports
         .first_sounds(midnight.timestamp().as_millisecond())
         .await
     {
-        Ok(Some(sounds)) => Figure::Known(sounds.into()),
-        Ok(None) | Err(_) => Figure::Unavailable,
+        Ok(Some(sounds)) => time_to_answer(&sounds),
+        Ok(None) | Err(_) => not_measured(),
     }
 }
 
 /// Reads the machine twice, [`CPU_WARM_UP`] apart, so the CPU figure covers that
 /// interval, and reports the second reading. A failed reading leaves every
 /// machine figure unavailable; the hostname and uptime do not come from it, nor
-/// does the first sound, which [`collect_first_sound`] reads.
+/// does the time to answer, which [`collect_time_to_answer`] reads.
 pub(crate) async fn collect_system_status(machine: &mut impl Machine) -> SystemStatus {
     SystemStatus::from_reading(read_warm(machine).await)
 }
