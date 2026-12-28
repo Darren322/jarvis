@@ -202,7 +202,7 @@ impl App {
                 }
             };
             // `serve` never returns, so neither does the pair.
-            tokio::join!(orb.serve(feeds), meter).0
+            futures_util::future::join(orb.serve(feeds), meter).await.0
         };
 
         // The cues follow the same states as the orb, through the speech output's

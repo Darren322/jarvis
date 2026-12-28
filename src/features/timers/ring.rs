@@ -29,17 +29,15 @@ pub(crate) async fn ring_when_timers_end(
         .filter(|timer| timer.state == TimerState::Ended)
         .map(|timer| timer.id)
         .collect();
-    loop {
-        if shown.changed().await.is_err() {
-            // The service is gone: nothing will end any more.
-            return std::future::pending().await;
-        }
+    while shown.changed().await.is_ok() {
         let ended = newly_ended(&seen, &shown.borrow_and_update());
         for id in ended {
             seen.insert(id);
             ring();
         }
     }
+    // The service is gone: nothing will end any more.
+    std::future::pending().await
 }
 
 #[cfg(test)]
