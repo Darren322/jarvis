@@ -1,7 +1,7 @@
 # Jarvis knows itself
 
 Status: active
-Resume here: 01 to 04 are built and on `dev` (2026-12-29). Left: the last measured wordings of 01 and 03, one full model check on the Pi, then the deploy with Calendar.
+Resume here: 01 to 04 are done and checked on the Pi (2026-12-29, `b27cb5f`). Left: the deploy, together with Calendar.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets").
 

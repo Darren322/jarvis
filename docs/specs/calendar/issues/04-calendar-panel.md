@@ -1,6 +1,6 @@
 # 04: The Calendar Panel
 
-Status: in-progress
+Status: ready-for-human (Darren sees it on the real screen, after the deploy)
 Stories: US2
 Blocked by: nothing for the Panel itself; 03 for the switch to it (last criterion)
 Assignee: Opus agent (2026-12-29)

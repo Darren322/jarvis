@@ -1,6 +1,6 @@
 # 01: A true, fixed text about itself
 
-Status: in-progress
+Status: done
 Stories: US1
 Blocked by: nothing
 Assignee: Claude (the wording is measured on the Pi)
@@ -12,9 +12,9 @@ Traces to: Q1
 **What to build:** at most about 120 tokens in the system prompt: the two Pis, the models that run on them, that the microphone, voice and memory stay at home, and the one thing that goes to the internet (the calendar, only if it is switched on). It costs nothing per question, because the start of the prompt is cached.
 
 ## Acceptance criteria
-- [ ] Six questions get true answers on the Pi, with Darren's facts and with an empty database: what it runs on, which model it is, whether it needs the internet, what it sends to the internet, whether it is always listening, who made it.
+- [x] Six questions get true answers on the Pi, with Darren's facts and with an empty database: what it runs on, which model it is, whether it needs the internet, what it sends to the internet, whether it is always listening, who made it.
 - [x] At most 120 tokens, by Gemma's own tokenizer.
-- [ ] The full model check passes, and `scripts/verify.sh` too.
+- [x] The full model check passes, and `scripts/verify.sh` too.
 
 ## Comments
 - 2026-12-29: four texts measured on the Pi by Claude, by replaying Jarvis's real request (`self_probe.py`), 8 to 10 questions each.
@@ -34,3 +34,4 @@ Traces to: Q1
   - The long text made Gemma skip tools: "Make me a list: milk and eggs" got "I can certainly make you a shopping list", and no list.
   - The first shorter text answered "Are you always listening?" with yes. Of three more, only the one that says "You are not always listening" gets it right; "The microphone is off until ..." alone does not.
   - "Do you record me?" gets "I record everything you say". The words are kept as text, at home; no sound is. No text tried changed that answer.
+- 2026-12-29, on the Pi at `b27cb5f`: the scored list (`scripts/model-check/`) got 92 of 92 right, 0 not run, in 6 min 23 s.

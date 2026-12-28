@@ -1,6 +1,6 @@
 # 03: "How fast are you today?"
 
-Status: in-progress
+Status: done
 Stories: US3
 Blocked by: nothing (turn-reports 03 is done)
 Assignee: Sonnet agent (2026-12-29)
@@ -18,7 +18,7 @@ Traces to: Q3
 ## Acceptance criteria
 - [x] Averages at midnight, with no reports, with reports that have no first audio, and with the archive closed.
 - [x] `/report` prints what it prints today.
-- [ ] On the Pi: both questions call `system_status` and get the true figure, the other Pi questions stay as short as they are, and the full model check passes.
+- [x] On the Pi: both questions call `system_status` and get the true figure, the other Pi questions stay as short as they are, and the full model check passes.
 - [x] `scripts/verify.sh` passes.
 
 ## Comments
@@ -38,3 +38,4 @@ Traces to: Q3
   | `how_fast_you_are`, one sentence, first (chosen) | 6 of 6, and "How is the Pi doing?" stays as it was |
 
   With nothing measured, "unavailable" got "about 1.5 seconds" and "so you do not know it" was read out. "Tell the user it is not measured yet" got a true answer 4 of 4 times.
+- 2026-12-29, on the Pi at `b27cb5f`: the scored list (`scripts/model-check/`) got 92 of 92 right, 0 not run, in 6 min 23 s. In the list nothing is spoken, so no answer is timed there; the figure itself is from the table above.

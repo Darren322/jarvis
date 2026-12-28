@@ -1,6 +1,6 @@
 # 02: It knows which Panel is on the screen
 
-Status: in-progress
+Status: done
 Stories: US2
 Blocked by: nothing (calendar 04 is done)
 Assignee: Sonnet agent (2026-12-29)
@@ -19,7 +19,7 @@ Traces to: Q2
 - [x] Each kind of Panel gives its note, no Panel gives none, and a Panel that closes during the run changes nothing.
 - [x] With no screen connected there is no note, and no tool and no answer says that something is on the screen.
 - [x] The conversation keeps the prompt as it was said.
-- [ ] On the Pi: "What's on the screen?" is right for the stats, the camera and a built Panel, and the full model check passes with a Panel open and without.
+- [x] On the Pi: "What's on the screen?" is right for the stats, the camera and a built Panel, and the full model check passes with a Panel open and without.
 - [x] `scripts/verify.sh` passes.
 
 ## Comments
@@ -29,3 +29,4 @@ Traces to: Q2
   - Two other wordings to measure if this one makes Jarvis talk about the Panel unasked: "(Your screen shows the stats right now.)" and "(The stats are on your screen now. Mention them only if asked.)"
   - Left as they are: `set_timer`'s "puts a timer on the screen", "tap Set" and the system prompt's "You also have a screen" still assume one. With two screens connected, one leaving closes the Panel in Jarvis's mind while the other may still show it.
 - 2026-12-29: on the Pi, told that the calendar was on the screen, Gemma answered "What's on the screen?" by opening the stats over it. With nothing on the screen it did the same. The question and its fixed variants ("What am I looking at?", "What are you showing me?") are now answered without the model: "On the screen: the calendar, This week." Everything else in this ticket was right there: "What am I looking at?" named the shopping list, "Close it" closed it, and with no screen connected the tools said so.
+- 2026-12-29, on the Pi at `b27cb5f`: the scored list (`scripts/model-check/`) got 92 of 92 right, 0 not run, in 6 min 23 s. With no screen, "Make me a list" now gets "I can't display that list because there is no screen connected".

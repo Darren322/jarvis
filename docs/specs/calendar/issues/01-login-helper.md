@@ -1,6 +1,6 @@
 # 01: Log in to Google Calendar once, on the Mac
 
-Status: ready-for-human (Darren logs in with it)
+Status: done
 Stories: US1
 Blocked by: nothing
 Assignee: Sonnet agent (2026-12-29)
@@ -19,7 +19,7 @@ Traces to: Q1, Q2, P1
 ## Acceptance criteria
 - [x] Tests with a fake token server and a fake browser cover: success, wrong `state`, refusal, no refresh token, a scope that was not granted, a web client's JSON, a path in the repo, and mode 0600.
 - [x] No test contacts Google, and no output holds a secret.
-- [ ] Darren logs in with it.
+- [x] Darren logs in with it. (2026-12-29)
 
 ## Comments
 
