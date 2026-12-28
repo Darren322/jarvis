@@ -25,6 +25,9 @@ pub(crate) enum Command {
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
+    /// "what's on the screen" and its fixed variants: Gemma, told what shows,
+    /// opened the stats over it. No model call.
+    WhatIsShown,
     /// `/recall <question>`: run the question as a prompt with a memory search forced.
     Recall(String),
     /// `/remember <fact>` or "remember that <fact>": save the fact as stated. No model call
@@ -90,6 +93,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
     ("what can you do",  "hear it in two sentences, with the full list on the screen"),
+    ("what's on the screen", "hear which panel is on the screen"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
     ("/stop",            "stop speaking"),
@@ -145,6 +149,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
+    }
+    if is_screen_question(trimmed) {
+        return Command::WhatIsShown;
     }
 
     if is_list_facts_phrase(trimmed) {
@@ -448,26 +455,47 @@ const ABILITIES_PHRASES: &[&str] = &[
     "what can you help with",
 ];
 
-/// Words that may stand before and after one of [`ABILITIES_PHRASES`].
-const BEFORE_ABILITIES: &[&str] = &["hey", "hi", "jarvis", "okay", "ok", "so", "please"];
-const AFTER_ABILITIES: &[&str] = &["jarvis", "please", "again"];
+/// The whole questions that ask which panel shows. "What's" reads as "what" here.
+const SCREEN_PHRASES: &[&str] = &[
+    "what on the screen",
+    "what is on the screen",
+    "what on your screen",
+    "what is on your screen",
+    "what are you showing",
+    "what are you showing me",
+    "what am i looking at",
+];
 
-/// Whether the whole line asks what Jarvis can do, ignoring case, punctuation and
-/// polite words. "What can you do about the noise?" is left to the model.
+/// Words that may stand before and after one of these questions.
+const BEFORE_A_QUESTION: &[&str] = &["hey", "hi", "jarvis", "okay", "ok", "so", "please"];
+const AFTER_A_QUESTION: &[&str] = &["jarvis", "please", "again", "now", "right"];
+
+/// Whether the whole line asks what Jarvis can do. "What can you do about the
+/// noise?" is left to the model.
 fn is_abilities_question(trimmed: &str) -> bool {
+    ABILITIES_PHRASES.contains(&question_core(trimmed).as_str())
+}
+
+/// Whether the whole line asks which panel is on the screen.
+fn is_screen_question(trimmed: &str) -> bool {
+    SCREEN_PHRASES.contains(&question_core(trimmed).as_str())
+}
+
+/// A question without its case, punctuation and the words that do not change it.
+fn question_core(trimmed: &str) -> String {
     let words = words(trimmed);
     let mut core = words.as_slice();
     while let Some((first, rest)) = core.split_first()
-        && BEFORE_ABILITIES.contains(&first.as_str())
+        && BEFORE_A_QUESTION.contains(&first.as_str())
     {
         core = rest;
     }
     while let Some((last, rest)) = core.split_last()
-        && AFTER_ABILITIES.contains(&last.as_str())
+        && AFTER_A_QUESTION.contains(&last.as_str())
     {
         core = rest;
     }
-    ABILITIES_PHRASES.contains(&core.join(" ").as_str())
+    core.join(" ")
 }
 
 /// "forget that", optionally followed by punctuation and/or "please".

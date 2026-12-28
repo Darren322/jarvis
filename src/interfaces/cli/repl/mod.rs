@@ -389,6 +389,17 @@ where
                         }
                         idle_work_due = true;
                     }
+                    Command::WhatIsShown => {
+                        let shown = control::what_is_shown(panels);
+                        presenter.notice(shown.text())?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[shown.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
                     // Answered before this match; one with no timer became a prompt.
                     Command::TimerAnswer { .. } => {}
                     Command::Help => println!("{}", control::help_text()),
@@ -630,6 +641,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Close
         | Command::Show(_)
         | Command::Abilities
+        | Command::WhatIsShown
         | Command::Help
         | Command::Report
         | Command::Memory(_)

@@ -2308,6 +2308,27 @@ async fn what_can_you_do_lists_the_calendar_and_talking_when_they_are_configured
     assert!(harness.model.requests().is_empty());
 }
 
+#[tokio::test]
+async fn what_is_on_the_screen_is_said_with_no_model_request() {
+    let mut harness = harness().await;
+    let (release, released) = oneshot::channel();
+    release.send(()).expect("the receiver is held");
+    let mut speech = Some(speech_that_plays_until_released(released));
+
+    let shown = run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"What's on the screen?\n").await;
+    })
+    .await;
+
+    let said = ["Nothing is on the screen."];
+    assert_eq!(notices(&shown), said);
+    assert_eq!(
+        speech.expect("speech stays owned by the caller").calls,
+        said
+    );
+    assert!(harness.model.requests().is_empty());
+}
+
 // A new conversation after 30 minutes of quiet (fast-memory 09). The clock is paused,
 // so the gaps are exact and nothing waits in real time.
 

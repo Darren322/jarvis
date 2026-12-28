@@ -37,7 +37,7 @@ use crate::{
 
 use super::{
     MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, REMARK_NOTE, ToolUse, consume_stream,
-    screen_note, send_text_deltas,
+    send_text_deltas,
 };
 
 impl Assistant {
@@ -1425,44 +1425,6 @@ async fn each_panel_is_named_after_the_prompt_and_no_panel_adds_nothing() {
         let kept = run.response.messages().expect("the run's messages");
         assert_eq!(kept[0], Message::user("Hello"), "{screen:?}");
     }
-}
-
-#[test]
-fn a_title_in_the_note_is_one_line_of_at_most_40_characters() {
-    let forty = "a".repeat(40);
-    let accented = "\u{e9}".repeat(40);
-    let cases = [
-        (forty.clone(), forty.clone()),
-        (format!("{forty}b"), forty.clone()),
-        (format!("{accented}b"), accented.clone()),
-        // A cut that ends on a space leaves none behind.
-        (format!("{} bc", "a".repeat(39)), "a".repeat(39)),
-        (
-            "Milk\r\n\tand\u{2028}eggs\u{1b}[2J".to_owned(),
-            "Milk and eggs [2J".to_owned(),
-        ),
-    ];
-    for (title, named) in cases {
-        assert_eq!(
-            screen_note(&built(&title)),
-            format!("\n\n(On your screen now: a panel called {named}.)"),
-            "{title:?}"
-        );
-        assert_eq!(
-            screen_note(&calendar(&title)),
-            format!("\n\n(On your screen now: the calendar, {named}.)"),
-            "{title:?}"
-        );
-    }
-    // A title with nothing to read is left out.
-    assert_eq!(
-        screen_note(&built(" \n\u{7} ")),
-        "\n\n(On your screen now: a panel.)"
-    );
-    assert_eq!(
-        screen_note(&calendar("")),
-        "\n\n(On your screen now: the calendar.)"
-    );
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use tokio::{
 
 use rig_core::test_utils::MockCompletionModel;
 
-use super::{close_panel, show_panel};
+use super::{close_panel, show_panel, what_is_shown};
 use crate::features::{
     control::{Command, Notice, parse},
     panel::{PANEL_TIMEOUT, channel},
@@ -41,12 +41,20 @@ async fn closing_hides_a_shown_panel_and_says_so() {
         close_panel(&panels).await,
         Notice::Info("No panel is open.".to_owned())
     );
+    assert_eq!(
+        what_is_shown(&panels),
+        Notice::Info("Nothing is on the screen.".to_owned())
+    );
 
     let _ = panels
         .show(PanelName::Stats)
         .await
         .expect("the panel task is running");
     settle().await;
+    assert_eq!(
+        what_is_shown(&panels),
+        Notice::Info("On the screen: the stats.".to_owned())
+    );
     assert_eq!(
         close_panel(&panels).await,
         Notice::Info("Panel closed.".to_owned())

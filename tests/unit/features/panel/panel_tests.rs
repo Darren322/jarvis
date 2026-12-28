@@ -562,3 +562,49 @@ async fn the_panel_on_screen_is_known_with_the_title_it_goes_by() {
     settle().await;
     assert_eq!(rig.panels.on_screen(), None);
 }
+
+#[test]
+fn a_panel_is_described_by_its_title_on_one_line_of_at_most_40_characters() {
+    let built = |title: &str| {
+        ShownPanel::Built {
+            title: title.to_owned(),
+        }
+        .described()
+    };
+    let calendar = |title: &str| {
+        ShownPanel::Calendar {
+            title: title.to_owned(),
+        }
+        .described()
+    };
+    let forty = "a".repeat(40);
+    let accented = "\u{e9}".repeat(40);
+    let cases = [
+        (forty.clone(), forty.clone()),
+        (format!("{forty}b"), forty.clone()),
+        (format!("{accented}b"), accented.clone()),
+        // A cut that ends on a space leaves none behind.
+        (format!("{} bc", "a".repeat(39)), "a".repeat(39)),
+        (
+            "Milk\r\n\tand\u{2028}eggs\u{1b}[2J".to_owned(),
+            "Milk and eggs [2J".to_owned(),
+        ),
+    ];
+    for (title, named) in cases {
+        assert_eq!(
+            built(&title),
+            format!("a panel called {named}"),
+            "{title:?}"
+        );
+        assert_eq!(
+            calendar(&title),
+            format!("the calendar, {named}"),
+            "{title:?}"
+        );
+    }
+    // A title with nothing to read is left out.
+    assert_eq!(built(" \n\u{7} "), "a panel");
+    assert_eq!(calendar(""), "the calendar");
+    assert_eq!(ShownPanel::Stats.described(), "the stats");
+    assert_eq!(ShownPanel::Camera.described(), "the camera");
+}

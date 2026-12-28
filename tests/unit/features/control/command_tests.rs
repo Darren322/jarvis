@@ -195,6 +195,32 @@ fn help_lists_remember() {
 }
 
 #[test]
+fn only_the_whole_question_asks_what_is_on_the_screen() {
+    for line in [
+        "What's on the screen?",
+        "What\u{2019}s on your screen right now, Jarvis?",
+        "okay, what is on the screen now",
+        "What are you showing me?",
+        "What am I looking at?",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::WhatIsShown, "{line}");
+    }
+    for line in [
+        "What's on the screen of my phone?",
+        "What's on tonight?",
+        "Put the stats on the screen",
+        "Is the shopping list on the screen?",
+        "What am I looking at tomorrow?",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.into()),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn only_the_whole_question_asks_what_jarvis_can_do() {
     let asked = [
         "what can you do",

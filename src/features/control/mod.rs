@@ -21,7 +21,7 @@ pub(crate) use abilities::{SwitchedOn, show_abilities};
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;
-pub(crate) use panel::{close_panel, show_panel};
+pub(crate) use panel::{close_panel, show_panel, what_is_shown};
 pub(crate) use report::show_report;
 pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{

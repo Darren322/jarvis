@@ -1,5 +1,5 @@
-//! The panel commands: "bring up the stats", "show the camera" and "close it",
-//! without the model.
+//! The panel commands: "bring up the stats", "show the camera", "close it" and
+//! "what's on the screen", without the model.
 
 use orb_protocol::PanelName;
 
@@ -31,6 +31,14 @@ pub(crate) async fn show_panel(panels: &PanelHandle, panel: PanelName) -> Notice
         }),
         Err(error) => Notice::Warning(format!("could not show the panel: {error}")),
     }
+}
+
+/// Runs `Command::WhatIsShown`: says which panel is on the screen. No model is involved.
+pub(crate) fn what_is_shown(panels: &PanelHandle) -> Notice {
+    Notice::Info(match panels.on_screen() {
+        Some(panel) => format!("On the screen: {}.", panel.described()),
+        None => "Nothing is on the screen.".to_owned(),
+    })
 }
 
 #[cfg(test)]

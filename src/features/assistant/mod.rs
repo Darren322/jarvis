@@ -55,9 +55,6 @@ const RECALL_NOTE: &str = "\n\n(The files above are what you remember, oldest fi
 /// The same for a single memory: told that two may disagree, Gemma denied the one.
 const RECALL_NOTE_FOR_ONE: &str = "\n\n(The file above is what you remember. Answer from it.)";
 
-/// The most of a Panel's title the screen note repeats.
-const MAX_NOTE_TITLE_CHARS: usize = 40;
-
 /// Follows a prompt while a Panel is on the screen, so that "close that" and
 /// "what am I looking at?" make sense. It goes on the first request of the run
 /// only and is never kept: later it could name a Panel that has closed.
@@ -66,30 +63,7 @@ const MAX_NOTE_TITLE_CHARS: usize = 40;
 /// afterwards does: the server reads a second request, or the next turn, again
 /// from where the note was.
 fn screen_note(panel: &ShownPanel) -> String {
-    let what = match panel {
-        ShownPanel::Stats => "the stats".to_owned(),
-        ShownPanel::Camera => "the camera".to_owned(),
-        ShownPanel::Built { title } => match note_title(title) {
-            title if title.is_empty() => "a panel".to_owned(),
-            title => format!("a panel called {title}"),
-        },
-        ShownPanel::Calendar { title } => match note_title(title) {
-            title if title.is_empty() => "the calendar".to_owned(),
-            title => format!("the calendar, {title}"),
-        },
-    };
-    format!("\n\n(On your screen now: {what}.)")
-}
-
-/// A title as the note may repeat it. Someone else may have written it, so it is
-/// one line, without control characters, and at most [`MAX_NOTE_TITLE_CHARS`].
-fn note_title(title: &str) -> String {
-    let words: Vec<&str> = title
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let line: String = words.join(" ").chars().take(MAX_NOTE_TITLE_CHARS).collect();
-    line.trim_end().to_owned()
+    format!("\n\n(On your screen now: {}.)", panel.described())
 }
 
 const RUN_DEADLINE: Duration = Duration::from_secs(30);

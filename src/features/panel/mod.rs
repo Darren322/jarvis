@@ -57,6 +57,9 @@ pub(crate) enum PanelError {
     CalendarByName,
 }
 
+/// The most of a panel's title that [`ShownPanel::described`] repeats.
+const MAX_TITLE_CHARS: usize = 40;
+
 /// The panel on the screen, with the name it goes by when it has one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ShownPanel {
@@ -81,6 +84,34 @@ impl ShownPanel {
             Self::Calendar { .. } => PanelName::Calendar,
         }
     }
+
+    /// What it is, in the middle of a sentence: "the stats", "a panel called
+    /// Shopping".
+    pub(crate) fn described(&self) -> String {
+        match self {
+            Self::Stats => "the stats".to_owned(),
+            Self::Camera => "the camera".to_owned(),
+            Self::Built { title } => match short_title(title) {
+                title if title.is_empty() => "a panel".to_owned(),
+                title => format!("a panel called {title}"),
+            },
+            Self::Calendar { title } => match short_title(title) {
+                title if title.is_empty() => "the calendar".to_owned(),
+                title => format!("the calendar, {title}"),
+            },
+        }
+    }
+}
+
+/// A title as it may be repeated. Someone else may have written it, so it is one
+/// line, without control characters, and at most [`MAX_TITLE_CHARS`].
+fn short_title(title: &str) -> String {
+    let words: Vec<&str> = title
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let line: String = words.join(" ").chars().take(MAX_TITLE_CHARS).collect();
+    line.trim_end().to_owned()
 }
 
 /// Whether a panel that was asked for is on a screen.
