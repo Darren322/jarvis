@@ -1,3 +1,4 @@
+pub(crate) mod google_calendar;
 pub(crate) mod health;
 mod local_endpoint;
 pub mod local_llm;

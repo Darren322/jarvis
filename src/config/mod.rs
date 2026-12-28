@@ -1,3 +1,4 @@
+mod calendar;
 mod cues;
 mod embedding;
 mod local_llm;
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use calendar::CalendarConfig;
 pub use cues::{CueConfig, CueVolume};
 pub use embedding::EmbeddingConfig;
 pub use local_llm::LocalLlmConfig;
@@ -34,6 +36,9 @@ pub struct AppConfig {
     pub orb: OrbConfig,
     pub cues: CueConfig,
     pub panel: PanelConfig,
+    /// `None` when no Calendar login file is named.
+    #[expect(dead_code, reason = "calendar 03 builds the client from it")]
+    pub calendar: Option<CalendarConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +99,7 @@ impl AppConfig {
             orb: OrbConfig::from_env()?,
             cues: CueConfig::from_env(&current_dir),
             panel: PanelConfig::from_env()?,
+            calendar: CalendarConfig::from_env(&current_dir),
         })
     }
 }
