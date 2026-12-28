@@ -22,7 +22,7 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 | ID | Recommendation |
 | --- | --- |
 | W1 | **The board shows what is already written down.** Every ticket file has a `Status:` line, so the columns fill themselves: To do, In progress, Waiting for you, Done. No second list that can disagree with it. |
-| W2 | **The 5-inch screen gets the short view, the browser on the Mac the full one.** At 800 x 480 there is room for about three columns with large cards, or one column at a time. A ticket's text and a code change are for the big screen. Both are the same UI. |
+| W2 | **Settled (Darren, 2026-12-29): it is for Jarvis's small screen.** The browser on the Mac can show the full one later. At 800 x 480 there is room for about three columns with large cards, or one column at a time. A ticket's text and a code change are for the big screen. Both are the same UI. |
 | W3 | **Dragging a card is a request, not the change itself.** The UI says which card went where, Jarvis checks it and answers with the new board (panel-touch Q1). To Done is refused while acceptance criteria are open. |
 | W4 | **A proposed change is a card in "Waiting for you":** what it does in one sentence, the files, the checks, the scores before and after (self-change L1). Yes asks for one more step, such as a PIN, because the screen stands in a room where others can tap it. |
 | W5 | **Where the changes come from:** GitHub pull requests, read without a login, because the repo is public. Merging needs a token that can write to the repo: that is a separate decision, and the first version only opens the pull request on the Mac. |
@@ -42,5 +42,4 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 
 ## Needs from Darren
 
-- Whether the board is mostly for the small screen, for the browser, or for both.
 - What he wants to do with a card besides moving it.
