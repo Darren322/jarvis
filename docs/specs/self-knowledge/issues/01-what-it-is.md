@@ -22,3 +22,15 @@ Traces to: Q1
   - The first text (99 tokens) was right in 7 of 8, with and without Darren's facts: it put Whisper on the wrong Pi.
   - A text that began "What you are, for when the user asks" and ended with "say you are not sure" was much worse: "I am always listening" and "I was built by Google DeepMind".
   - **When the cloud gateway is built (code-questions), this text has to change with it:** it says that only the calendar uses the internet.
+- 2026-12-29: that text was replaced by a shorter one. On 13 questions with Darren's facts, first turn only (`place_probe.py`, `short_probe.py`):
+
+  | Text | Right with his facts | Right on an empty database |
+  | --- | --- | --- |
+  | No text about itself | 11 | 13 |
+  | The 111-token text, after the examples (used until now) | 9 | 12 |
+  | The same, before the personality or at the end | 9, 10 | 12, 11 |
+  | A shorter one | 11 | 13 |
+
+  - The long text made Gemma skip tools: "Make me a list: milk and eggs" got "I can certainly make you a shopping list", and no list.
+  - The first shorter text answered "Are you always listening?" with yes. Of three more, only the one that says "You are not always listening" gets it right; "The microphone is off until ..." alone does not.
+  - "Do you record me?" gets "I record everything you say". The words are kept as text, at home; no sound is. No text tried changed that answer.

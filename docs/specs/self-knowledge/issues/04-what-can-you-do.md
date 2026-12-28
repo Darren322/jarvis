@@ -1,6 +1,6 @@
 # 04: "What can you do?"
 
-Status: in-progress
+Status: done
 Stories: US1
 Blocked by: nothing
 Assignee: Sonnet agent (2026-12-29)
@@ -24,4 +24,4 @@ Traces to: Q4
 - 2026-12-29: built by a Sonnet agent, reviewed and moved to `dev` by Claude. Not yet tried by voice.
   - The example for forgetting names its fact ("forget jazz"). A guest who reads out "forget that" would delete whatever the last answer was about.
   - The camera and the Pi's health share a row, because a Panel's list has at most 8.
-  - "The full list is on the screen" is also said when no screen is attached, as with every Panel. 02 fixes that for all of them.
+  - With no screen attached it says "Ask away, and try not to look so impressed." and prints the list (02).

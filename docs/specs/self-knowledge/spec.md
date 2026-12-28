@@ -1,7 +1,7 @@
 # Jarvis knows itself
 
 Status: active
-Resume here: Q0 to Q4 are settled (Darren, 2026-12-29). 01, 03 and 04 are being built; 02 waits for calendar 04. 01, 02 and 03 change what the model sees, so each needs the model check on the Pi.
+Resume here: 01 to 04 are built and on `dev` (2026-12-29). Left: the last measured wordings of 01 and 03, one full model check on the Pi, then the deploy with Calendar.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets").
 

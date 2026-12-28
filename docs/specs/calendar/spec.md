@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: Darren has logged in (2026-12-29). 03 (tool) and 04 (Panel) are on `dev`. A review before going live said NO GO for wrong answers, not for privacy: its list is in 03's Comments and is being fixed. After that: the check with the fake calendar on the Pi, then Darren's OK for the login file and the new build.
+Resume here: Darren has logged in (2026-12-29). 03 (tool), 04 (Panel) and 05 (follow-ups) are on `dev`. A review before going live said NO GO for wrong answers, not for privacy; its points are fixed (03's Comments). Left: the last check with the fake calendar on the Pi, then Darren's OK for the login file and the new build. For later: dates ("on January 5th") and adding events (06).
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
