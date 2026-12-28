@@ -23,6 +23,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
+use crate::storage::Speaker;
 use crate::{
     features::control::Tap,
     features::{
@@ -787,7 +788,7 @@ async fn run_searching(
 async fn a_search_shows_the_filler_before_any_text_and_speaks_it_first() {
     let (run, archived_turns, requests) = run_searching(
         |log| Some(speech(log, Behaviour::SpeaksUntilTextEnds)),
-        RecallMode::Search,
+        RecallMode::Search(Speaker::Darren),
         Some(FILLER),
         b"",
     )
@@ -838,8 +839,13 @@ async fn a_skipped_run_shows_no_filler_and_speaks_the_answer_first() {
 
 #[tokio::test]
 async fn with_speech_off_a_search_still_shows_the_filler() {
-    let (run, archived_turns, requests) =
-        run_searching(|_| None, RecallMode::Search, Some(FILLER), b"").await;
+    let (run, archived_turns, requests) = run_searching(
+        |_| None,
+        RecallMode::Search(Speaker::Darren),
+        Some(FILLER),
+        b"",
+    )
+    .await;
 
     let events = events(&run);
     assert!(position(&events, &format!("notice:{FILLER}")) < position(&events, "completed"));
@@ -852,7 +858,7 @@ async fn with_speech_off_a_search_still_shows_the_filler() {
 async fn stop_during_a_searching_run_cancels_speech_and_the_answer_still_finishes() {
     let (run, archived_turns, _) = run_searching(
         |log| Some(speech(log, Behaviour::NeverFinishes)),
-        RecallMode::Search,
+        RecallMode::Search(Speaker::Darren),
         Some(FILLER),
         b"/stop\n",
     )

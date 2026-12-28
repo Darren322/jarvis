@@ -2,7 +2,7 @@ use std::{error::Error, path::PathBuf};
 
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, ImportState, MemoryEligibility, MemoryId, MemoryKind,
-    MemoryRepository, MemorySaveState, SourceId, StorageError,
+    MemoryRepository, MemorySaveState, SourceId, Speaker, StorageError,
 };
 
 const MODEL: &str = "test-model";
@@ -58,7 +58,7 @@ impl Fixture {
 
     async fn keyword(&self, query: &str) -> Vec<MemoryId> {
         self.repository
-            .search_keyword(query.to_owned(), 10)
+            .search_keyword(query.to_owned(), Speaker::Darren, 10)
             .await
             .expect("keyword search runs")
     }
@@ -215,7 +215,7 @@ async fn vectors_are_stored_searched_and_scoped_to_their_model() {
     // ordinary search never returns, however near.
     let hits = fixture
         .repository
-        .search_vector(unit_vector(2), MODEL, 10)
+        .search_vector(unit_vector(2), MODEL, Speaker::Darren, 10)
         .await
         .expect("vector search runs");
     assert_eq!(hits.len(), 2);
@@ -227,7 +227,7 @@ async fn vectors_are_stored_searched_and_scoped_to_their_model() {
     assert!(
         fixture
             .repository
-            .search_vector(unit_vector(1), OTHER_MODEL, 10)
+            .search_vector(unit_vector(1), OTHER_MODEL, Speaker::Darren, 10)
             .await
             .expect("vector search runs")
             .is_empty()
@@ -488,7 +488,10 @@ async fn embeddings_must_have_exactly_384_dimensions() {
             .store_embedding(id, MODEL, vector.clone())
             .await;
         assert_eq!(result.is_ok(), accepted, "{dimensions} dimensions");
-        let search = fixture.repository.search_vector(vector, MODEL, 1).await;
+        let search = fixture
+            .repository
+            .search_vector(vector, MODEL, Speaker::Darren, 1)
+            .await;
         assert_eq!(search.is_ok(), accepted, "{dimensions} dimensions");
     }
 }
@@ -576,7 +579,7 @@ async fn an_ordinary_search_reads_only_what_darren_said() {
     // The query is the exchange's own vector.
     let by_meaning = fixture
         .repository
-        .search_vector(unit_vector(1), MODEL, 10)
+        .search_vector(unit_vector(1), MODEL, Speaker::Darren, 10)
         .await
         .expect("vector search runs")
         .into_iter()
@@ -610,13 +613,13 @@ async fn exchanges_never_take_the_places_of_darrens_words_in_a_search() {
 
     let by_word = fixture
         .repository
-        .search_keyword("\"perth\"".to_owned(), 20)
+        .search_keyword("\"perth\"".to_owned(), Speaker::Darren, 20)
         .await
         .expect("keyword search runs");
     assert_eq!(by_word, [darrens]);
     let by_meaning = fixture
         .repository
-        .search_vector(unit_vector(0), MODEL, 20)
+        .search_vector(unit_vector(0), MODEL, Speaker::Darren, 20)
         .await
         .expect("vector search runs");
     assert_eq!(
@@ -659,7 +662,7 @@ async fn the_vector_filter_holds_past_one_chunk_of_the_vector_table() {
 
     let hits = fixture
         .repository
-        .search_vector(unit_vector(0), MODEL, 20)
+        .search_vector(unit_vector(0), MODEL, Speaker::Darren, 20)
         .await
         .expect("vector search runs");
     assert_eq!(
@@ -751,7 +754,7 @@ async fn a_re_embedded_memory_stays_out_of_or_in_ordinary_search() {
         }
         let hits = fixture
             .repository
-            .search_vector(unit_vector(0), MODEL, 10)
+            .search_vector(unit_vector(0), MODEL, Speaker::Darren, 10)
             .await
             .expect("vector search runs");
         assert_eq!(
@@ -760,5 +763,127 @@ async fn a_re_embedded_memory_stays_out_of_or_in_ordinary_search() {
             "round {round}"
         );
         fixture.repository.reset_embeddings().await.expect("reset");
+    }
+}
+
+#[tokio::test]
+async fn a_search_for_jarviss_words_reads_only_exchanges() {
+    let fixture = Fixture::open("jarviss-words").await;
+    fixture
+        .remember("Which film should I watch?", "Try Arrival.", &[])
+        .await;
+    fixture
+        .repository
+        .import_source(
+            "/notes/films.md".to_owned(),
+            "films.md".to_owned(),
+            "Arrival is a film.".to_owned(),
+        )
+        .await
+        .expect("import runs");
+    for (axis, (id, _)) in fixture.pending().await.into_iter().enumerate() {
+        fixture.embed(id, unit_vector(axis)).await;
+    }
+
+    for speaker in [Speaker::Darren, Speaker::Jarvis] {
+        let by_word = fixture
+            .repository
+            .search_keyword("\"film\"".to_owned(), speaker, 10)
+            .await
+            .expect("keyword search runs");
+        let by_meaning = fixture
+            .repository
+            .search_vector(unit_vector(0), MODEL, speaker, 10)
+            .await
+            .expect("vector search runs")
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        for ids in [by_word, by_meaning] {
+            let memories = fixture
+                .repository
+                .hydrate(ids)
+                .await
+                .expect("memories hydrate");
+            let mut found = memories
+                .iter()
+                .map(|memory| (memory.text.as_str(), memory.exchange_user_text.as_deref()))
+                .collect::<Vec<_>>();
+            found.sort_unstable();
+            let expected: &[_] = match speaker {
+                Speaker::Darren => &[
+                    ("Arrival is a film.", None),
+                    ("Which film should I watch?", None),
+                ],
+                Speaker::Jarvis => &[(
+                    "User: Which film should I watch?\nJarvis: Try Arrival.",
+                    Some("Which film should I watch?"),
+                )],
+            };
+            assert_eq!(found, expected, "{speaker:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn darrens_words_never_take_the_places_of_exchanges_in_a_search() {
+    let fixture = Fixture::open("exchange-places").await;
+    fixture.remember("Which film?", "Try Arrival.", &[]).await;
+    // The exchange's vector is the farther one: cosine 0 to the query.
+    let exchange =
+        MemoryId(fixture.sql_count("SELECT id FROM memories WHERE conversation_text = 'exchange'"));
+    fixture.embed(exchange, unit_vector(1)).await;
+    // More rows of Darren's than the search asks for, each nearer by both measures.
+    for _ in 0..3 {
+        fixture
+            .remember("Arrival Arrival Arrival.", "Noted.", &[])
+            .await;
+        let newest =
+            fixture.sql_count("SELECT MAX(id) FROM memories WHERE conversation_text = 'user'");
+        fixture.embed(MemoryId(newest), unit_vector(0)).await;
+    }
+
+    let by_meaning = fixture
+        .repository
+        .search_vector(unit_vector(0), MODEL, Speaker::Jarvis, 1)
+        .await
+        .expect("vector search runs");
+    assert_eq!(
+        by_meaning.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        [exchange]
+    );
+    let by_word = fixture
+        .repository
+        .search_keyword("\"film\"".to_owned(), Speaker::Jarvis, 1)
+        .await
+        .expect("keyword search runs");
+    assert_eq!(by_word, [exchange]);
+}
+
+#[tokio::test]
+async fn every_chunk_of_a_long_exchange_hydrates_as_the_whole_exchange() {
+    let fixture = Fixture::open("whole-exchange").await;
+    let reply = format!("{}Try Arrival.", "This fills the answer. ".repeat(80));
+    fixture.remember("Which film?", &reply, &[]).await;
+
+    let ids = fixture
+        .pending()
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .skip(1)
+        .collect::<Vec<_>>();
+    assert!(ids.len() > 1, "the exchange is stored in chunks");
+
+    let whole = format!("User: Which film?\nJarvis: {reply}");
+    let memories = fixture
+        .repository
+        .hydrate(ids.clone())
+        .await
+        .expect("memories hydrate");
+    assert_eq!(memories.len(), ids.len());
+    for memory in memories {
+        assert_eq!(memory.text, whole);
+        assert_eq!(memory.exchange_user_text.as_deref(), Some("Which film?"));
     }
 }

@@ -40,6 +40,15 @@ impl MemoryKind {
     }
 }
 
+/// Whose words a memory search reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Speaker {
+    /// Every memory but an exchange: what Darren said, imports and facts.
+    Darren,
+    /// Exchange memories only, which hold what Jarvis replied.
+    Jarvis,
+}
+
 /// Which text of an exchange a conversation memory holds. Imports and extracted
 /// facts have neither.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,7 +129,10 @@ pub(crate) struct RecalledMemory {
     pub(crate) source_name: Option<String>,
     pub(crate) source_created_at_unix_ms: i64,
     pub(crate) kind: MemoryKind,
+    /// The stored chunk; for an exchange memory, the whole exchange it is a chunk of.
     pub(crate) text: String,
+    /// Darren's half of the exchange; `Some` only for an exchange memory.
+    pub(crate) exchange_user_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

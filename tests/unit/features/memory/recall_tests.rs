@@ -1,9 +1,34 @@
-use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind};
+use jiff::tz::{self, TimeZone};
+
+use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind, Speaker};
 
 use super::{
-    BGE_MIN_COSINE, Candidates, is_only_question, keyword_query, select_context, topic,
-    wants_memory_search,
+    BGE_MIN_COSINE, Candidates, RecallMode, is_only_question, keyword_query, select_context, topic,
 };
+
+const UTC: TimeZone = TimeZone::UTC;
+/// 14 December 2026, 23:30 UTC.
+const SAID_AT_UNIX_MS: i64 = 1_797_291_000_000;
+
+/// An exchange memory, as storage hydrates it.
+fn exchange(id: i64, asked: &str, reply: &str) -> RecalledMemory {
+    RecalledMemory {
+        source_created_at_unix_ms: SAID_AT_UNIX_MS,
+        exchange_user_text: Some(asked.to_owned()),
+        ..memory(id, id, &format!("User: {asked}\nJarvis: {reply}"))
+    }
+}
+
+/// The documents for exchanges whose replies are `replies`, rendered.
+fn rendered_exchanges(replies: &[&str]) -> Vec<String> {
+    let hydrated = (1..)
+        .zip(replies)
+        .map(|(id, reply)| exchange(id, "Which film?", reply))
+        .collect::<Vec<_>>();
+    let ordered = hydrated.iter().map(|memory| memory.id).collect::<Vec<_>>();
+    let (documents, _) = select_context("", &UTC, &ordered, hydrated, &[]);
+    documents.iter().map(ToString::to_string).collect()
+}
 
 fn memory(id: i64, source: i64, text: &str) -> RecalledMemory {
     RecalledMemory {
@@ -14,6 +39,7 @@ fn memory(id: i64, source: i64, text: &str) -> RecalledMemory {
         source_created_at_unix_ms: 1_000,
         kind: MemoryKind::Excerpt,
         text: text.to_owned(),
+        exchange_user_text: None,
     }
 }
 
@@ -62,7 +88,7 @@ fn context_follows_fused_order_and_skips_excluded_and_duplicate_text() {
         // Memory 4 was forgotten after search, so it is missing here.
     ];
 
-    let (documents, sources) = select_context("", &ordered, hydrated, &[SourceId(30)]);
+    let (documents, sources) = select_context("", &UTC, &ordered, hydrated, &[SourceId(30)]);
 
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "1");
@@ -78,7 +104,7 @@ fn a_search_keeps_at_most_two_memories() {
         let hydrated = (1..=available)
             .map(|id| memory(id, id, &format!("memory number {id}")))
             .collect();
-        let (documents, sources) = select_context("", &ordered, hydrated, &[]);
+        let (documents, sources) = select_context("", &UTC, &ordered, hydrated, &[]);
         assert_eq!(documents.len(), kept, "{available} available");
         assert_eq!(sources.len(), kept, "{available} available");
     }
@@ -87,7 +113,7 @@ fn a_search_keeps_at_most_two_memories() {
 #[test]
 fn a_search_keeps_at_most_1024_bytes_of_documents() {
     // The bytes counted are the rendered document, so measure its fixed overhead.
-    let (probe, _) = select_context("", &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
     let overhead = probe[0].to_string().len() - 1;
     // Two documents of 512 bytes each: 1,024 in total.
     let text_of = |letter: &str, extra: usize| letter.repeat(512 - overhead + extra);
@@ -97,7 +123,7 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 0)),
     ];
-    let (documents, _) = select_context("", &ordered, exactly, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, exactly, &[]);
     assert_eq!(documents.len(), 2);
     assert_eq!(
         documents.iter().map(|d| d.to_string().len()).sum::<usize>(),
@@ -109,12 +135,12 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 1)),
     ];
-    let (documents, _) = select_context("", &ordered, one_over, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, one_over, &[]);
     assert_eq!(documents.len(), 1);
 
     // A document too big for the budget is skipped, and a smaller one after it still fits.
     let oversized = vec![memory(1, 1, &text_of("a", 600)), memory(2, 2, "small")];
-    let (documents, _) = select_context("", &ordered, oversized, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, oversized, &[]);
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "2");
 }
@@ -171,7 +197,12 @@ fn a_prompt_asks_for_a_search_only_by_a_whole_word_trigger_phrase() {
         ("   ", false),
     ];
     for (prompt, expected) in cases {
-        assert_eq!(wants_memory_search(prompt), *expected, "{prompt:?}");
+        let mode = if *expected {
+            RecallMode::Search(Speaker::Darren)
+        } else {
+            RecallMode::Skip
+        };
+        assert_eq!(RecallMode::for_prompt(prompt), mode, "{prompt:?}");
     }
 }
 
@@ -232,6 +263,84 @@ fn a_search_looks_for_the_topic_of_a_prompt() {
     }
     let car = topic("What did I tell you about the car?");
     assert_eq!(keyword_query(&car).as_deref(), Some("\"car\""));
+}
+
+#[rustfmt::skip]
+#[test]
+fn a_prompt_says_whose_words_a_search_reads() {
+    const DARREN: RecallMode = RecallMode::Search(Speaker::Darren);
+    const JARVIS: RecallMode = RecallMode::Search(Speaker::Jarvis);
+    const SKIP: RecallMode = RecallMode::Skip;
+    let cases: &[(&str, RecallMode, &str)] = &[
+        // M1 to M5 of the spec's example sentences.
+        ("Do you remember what I said about my sister?", DARREN, "my sister"),
+        ("Where did I say I parked, do you remember?", DARREN, "Where I parked"),
+        ("Did I tell you when my dentist appointment is?", DARREN, "when my dentist appointment is"),
+        ("What film did you recommend last time?", JARVIS, "What film"),
+        ("Do you remember where I parked?", DARREN, "where I parked"),
+        // The ticket's other sentences.
+        ("What did you say?", SKIP, "What did you say?"),
+        ("What did you say about the car?", JARVIS, "the car"),
+        ("What did you tell me about the car?", JARVIS, "the car"),
+        ("Did you tell me about the dentist?", JARVIS, "the dentist"),
+        ("Do you remember what I told you about my car?", DARREN, "my car"),
+        ("What would you recommend for dinner?", SKIP, "What would you recommend for dinner"),
+        // New questions and requests.
+        ("Can you tell me about the car?", SKIP, "Can you tell me about the car"),
+        ("Do you recommend the film?", SKIP, "Do you recommend the film"),
+        ("Could you suggest a film?", SKIP, "Could you suggest a film"),
+        ("Did you know my sister moved?", SKIP, "Did you know my sister moved"),
+        // Each way of asking, with each verb.
+        ("Did you mention the dentist?", JARVIS, "the dentist"),
+        ("Did you suggest a restaurant?", JARVIS, "a restaurant"),
+        ("Didn't you say the oven was on?", JARVIS, "the oven was on"),
+        ("Did you ever tell me about the car?", JARVIS, "the car"),
+        ("Did you say anything about the car?", JARVIS, "the car"),
+        ("Have you recommended a film?", JARVIS, "a film"),
+        ("Have you ever mentioned Perth?", JARVIS, "Perth"),
+        ("Have you told me about the car?", JARVIS, "the car"),
+        ("You've said something about the car", JARVIS, "something about the car"),
+        ("You have suggested a film before", JARVIS, "a film before"),
+        ("What did you say to me about the car?", JARVIS, "the car"),
+        ("What did you just suggest for dinner?", JARVIS, "What for dinner"),
+        // "you said" and the like need a question word before or a search phrase.
+        ("what you said about the car", JARVIS, "the car"),
+        ("Do you remember the film you suggested?", JARVIS, "the film"),
+        ("Which film was it you told me about?", JARVIS, "Which film was it"),
+        ("What's the restaurant you mentioned?", JARVIS, "What's the restaurant"),
+        ("Last time you recommended a film", JARVIS, "a film"),
+        ("You said it would rain", SKIP, "it would rain"),
+        ("You told me to rest, so what now?", SKIP, "to rest, so what now"),
+        ("You recommended a great film", SKIP, "a great film"),
+        // Darren's own reporting verb wins.
+        ("Did you say I told you about the car?", DARREN, "the car"),
+        ("What did you say when I mentioned my knee?", DARREN, "What when my knee"),
+        // Nothing to look for: Darren asks to hear it again.
+        ("What did you just say?", SKIP, "What did you just say?"),
+        ("What did you say to me?", SKIP, "What did you say to me?"),
+        ("What did you tell me?", SKIP, "What did you tell me?"),
+        ("What did you recommend?", SKIP, "What did you recommend?"),
+        ("What did you recommend last time?", SKIP, "What did you recommend last time?"),
+        ("What have you suggested?", SKIP, "What have you suggested?"),
+        ("What did you say about it?", SKIP, "What did you say about it?"),
+        // Every exchange is labelled "Jarvis", so the name picks none out.
+        ("What did you say, Jarvis?", SKIP, "What Jarvis"),
+        ("Jarvis, what did you say again?", SKIP, "what again"),
+        ("Sorry, what did you just say?", SKIP, "Sorry"),
+        ("What did you say before?", SKIP, "What before"),
+        ("What did you say just now?", SKIP, "What just now"),
+        ("Did you say something?", SKIP, "something"),
+        ("Can you remind me what you said?", SKIP, "Can you remind me"),
+        ("What did you say about the film Jarvis?", JARVIS, "the film Jarvis"),
+        // A save is not a search.
+        ("Remember that you said Tuesday", SKIP, "that Tuesday"),
+    ];
+    for (prompt, mode, looked_for) in cases {
+        assert_eq!(RecallMode::for_prompt(prompt), *mode, "{prompt:?}");
+        assert_eq!(topic(prompt), *looked_for, "{prompt:?}");
+    }
+    let film = topic("What film did you recommend last time?");
+    assert_eq!(keyword_query(&film).as_deref(), Some("\"film\""));
 }
 
 #[rustfmt::skip]
@@ -318,7 +427,7 @@ fn a_memory_is_only_a_question_when_it_states_nothing() {
 
 #[test]
 fn a_skipped_memory_takes_none_of_the_places_or_bytes() {
-    let (probe, _) = select_context("", &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
     let overhead = probe[0].to_string().len() - 1;
     // Two statements that fill the 1,024 bytes exactly, ranked below two
     // questions and a repeat of the prompt.
@@ -333,8 +442,13 @@ fn a_skipped_memory_takes_none_of_the_places_or_bytes() {
     ];
     let ordered = (1..=5).map(MemoryId).collect::<Vec<_>>();
 
-    let (documents, sources) =
-        select_context("tell me about my CAT remember", &ordered, hydrated, &[]);
+    let (documents, sources) = select_context(
+        "tell me about my CAT remember",
+        &UTC,
+        &ordered,
+        hydrated,
+        &[],
+    );
 
     let ids = documents.iter().map(|d| d.id.as_str()).collect::<Vec<_>>();
     assert_eq!(ids, ["4", "5"]);
@@ -373,7 +487,7 @@ fn only_a_memory_of_darrens_words_is_passed_over() {
             kind,
             ..memory(1, 1, text)
         }];
-        let (documents, _) = select_context(prompt, &[MemoryId(1)], hydrated, &[]);
+        let (documents, _) = select_context(prompt, &UTC, &[MemoryId(1)], hydrated, &[]);
         assert_eq!(
             documents.len(),
             usize::from(kept),
@@ -390,7 +504,132 @@ fn a_skipped_question_does_not_hide_an_import_with_the_same_text() {
     };
     let hydrated = vec![memory(1, 1, "Where did I park?"), imported];
 
-    let (_, sources) = select_context("", &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+    let (_, sources) = select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
 
     assert_eq!(sources, vec![SourceId(2)]);
+}
+
+#[test]
+fn an_ordinary_memory_reads_as_it_always_has() {
+    let (documents, _) = select_context(
+        "",
+        &UTC,
+        &[MemoryId(1)],
+        vec![memory(1, 1, "My cat is Miso.")],
+        &[],
+    );
+    assert_eq!(
+        documents[0].to_string(),
+        "<file id: 1>\n<metadata kind: \"excerpt\" source: \"conversation\" \
+         source_timestamp_unix_ms: \"1000\" />\nMy cat is Miso.\n</file>\n"
+    );
+}
+
+#[test]
+fn an_exchange_reads_as_jarviss_own_dated_words() {
+    let said = |time_zone: TimeZone| {
+        let (documents, sources) = select_context(
+            "",
+            &time_zone,
+            &[MemoryId(7)],
+            vec![exchange(7, "What's a good film?", "Try Arrival, master.")],
+            &[],
+        );
+        assert_eq!(sources, vec![SourceId(7)]);
+        documents[0].to_string()
+    };
+
+    assert_eq!(
+        said(UTC),
+        "<file id: 7>\n<metadata date: \"14 December 2026\" note: \"what Jarvis says here is \
+         your own earlier words to the user, and may be wrong\" />\nUser: What's a good \
+         film?\nJarvis: Try Arrival, master.\n</file>\n"
+    );
+    // Half an hour before midnight in UTC is the next day further east.
+    assert!(said(TimeZone::fixed(tz::offset(8))).contains("date: \"15 December 2026\""));
+}
+
+#[test]
+fn a_long_exchange_is_cut_to_1024_bytes_and_marked() {
+    let overhead = rendered_exchanges(&[""])[0].len();
+    // The reply that fills the budget exactly, and one byte more.
+    let exact = "a".repeat(1024 - overhead);
+    let uncut = rendered_exchanges(&[&exact]);
+    assert_eq!(uncut[0].len(), 1024);
+    assert!(uncut[0].ends_with("aaa\n</file>\n"), "{}", uncut[0]);
+
+    let cut = rendered_exchanges(&[&format!("{exact}b")]);
+    assert_eq!(cut[0].len(), 1024);
+    assert!(cut[0].ends_with("aaa [cut]\n</file>\n"), "{}", cut[0]);
+}
+
+#[test]
+fn an_exchange_is_cut_at_a_character_boundary() {
+    // Two bytes to the letter, shifted by one so that each case cuts differently.
+    for reply in ["é".repeat(600), format!("a{}", "é".repeat(600))] {
+        let cut = rendered_exchanges(&[&reply]);
+        assert!((1023..=1024).contains(&cut[0].len()), "{}", cut[0].len());
+        assert!(cut[0].ends_with("é [cut]\n</file>\n"), "{}", cut[0]);
+    }
+}
+
+#[test]
+fn an_exchange_takes_only_what_the_first_memory_left() {
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let ordinary_overhead = probe[0].to_string().len() - 1;
+    let exchange_overhead = rendered_exchanges(&[""])[0].len();
+    let user_line = "User: Which film?".len();
+    // The least room that holds one byte of the exchange and the mark.
+    let least = exchange_overhead - user_line - "\nJarvis: ".len() + " [cut]".len() + 1;
+    let cases = [(least + 40, true), (least, true), (least - 1, false)];
+    for (left, kept) in cases {
+        let first = "f".repeat(1024 - left - ordinary_overhead);
+        let hydrated = vec![
+            memory(1, 1, &first),
+            exchange(2, "Which film?", &"long ".repeat(100)),
+        ];
+        let (documents, sources) =
+            select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+
+        assert_eq!(documents.len(), 1 + usize::from(kept), "{left} left");
+        assert_eq!(sources.len(), documents.len(), "{left} left");
+        let bytes = documents.iter().map(|d| d.to_string().len()).sum::<usize>();
+        assert!(bytes <= 1024, "{bytes} bytes");
+    }
+}
+
+#[test]
+fn only_a_repeat_of_the_prompt_passes_over_an_exchange() {
+    let prompt = "What film did you recommend last time?";
+    let cases = [
+        // The question filter is not for exchanges: Darren's half usually asks.
+        ("Which film should I watch?", true),
+        ("what film did you recommend, last time", false),
+        ("what film did you recommend the last time", true),
+    ];
+    for (asked, kept) in cases {
+        let (documents, _) = select_context(
+            prompt,
+            &UTC,
+            &[MemoryId(1)],
+            vec![exchange(1, asked, "Shall I pick Arrival?")],
+            &[],
+        );
+        assert_eq!(documents.len(), usize::from(kept), "{asked:?}");
+    }
+}
+
+#[test]
+fn two_chunks_of_one_exchange_take_one_place() {
+    // Storage hydrates every chunk as the whole exchange.
+    let other_chunk = RecalledMemory {
+        id: MemoryId(2),
+        ..exchange(1, "Which film?", "Try Arrival.")
+    };
+    let hydrated = vec![exchange(1, "Which film?", "Try Arrival."), other_chunk];
+
+    let (documents, sources) = select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+
+    assert_eq!(documents.len(), 1);
+    assert_eq!(sources, vec![SourceId(1)]);
 }

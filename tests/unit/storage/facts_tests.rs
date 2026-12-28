@@ -3,7 +3,7 @@ use std::{error::Error, path::PathBuf};
 use super::{AddedFact, FACT_LINE_OVERHEAD_BYTES, MAX_FACTS_BYTES};
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, Fact, FactError, FactId, FactOrigin, FactsRepository,
-    MAX_FACT_BYTES, MemoryEligibility, MemoryRepository,
+    MAX_FACT_BYTES, MemoryEligibility, MemoryRepository, Speaker,
 };
 
 use FactOrigin::{Noted, Stated};
@@ -402,7 +402,7 @@ async fn a_search_never_returns_a_fact() -> Result<(), Box<dyn Error>> {
 
     assert!(
         memories
-            .search_keyword("miso".to_owned(), 10)
+            .search_keyword("miso".to_owned(), Speaker::Darren, 10)
             .await?
             .is_empty()
     );
@@ -425,7 +425,9 @@ async fn a_search_never_returns_a_fact() -> Result<(), Box<dyn Error>> {
             None,
         )
         .await?;
-    let hits = memories.search_keyword("miso".to_owned(), 10).await?;
+    let hits = memories
+        .search_keyword("miso".to_owned(), Speaker::Darren, 10)
+        .await?;
     assert_eq!(hits.len(), 1);
     Ok(())
 }

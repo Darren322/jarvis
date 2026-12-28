@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
+use jiff::{Timestamp, tz::TimeZone};
 use rig_core::completion::Document;
 
-use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind};
+use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind, Speaker};
 
 /// Candidates fetched from each index before fusion.
 pub(super) const SEARCH_LIMIT: usize = 20;
@@ -14,6 +15,13 @@ pub(super) const SEARCH_LIMIT: usize = 20;
 const MAX_CONTEXT_DOCUMENTS: usize = 2;
 /// See [`MAX_CONTEXT_DOCUMENTS`].
 const MAX_CONTEXT_BYTES: usize = 1024;
+/// Ends an exchange that was cut to fit [`MAX_CONTEXT_BYTES`].
+const CUT_MARK: &str = " [cut]";
+/// Tells the model how to read an exchange (memory-quality D5).
+const EXCHANGE_NOTE: &str =
+    "what Jarvis says here is your own earlier words to the user, and may be wrong";
+/// The date of an exchange as it is said: `14 December 2026`.
+const DATE_FORMAT: &str = "%-d %B %Y";
 /// Standard reciprocal-rank-fusion constant.
 const RRF_K: f32 = 60.0;
 // Provisional guardrail for normalized BGE-small-en-v1.5 vectors only: a small
@@ -27,7 +35,8 @@ pub(super) const BGE_MIN_COSINE: f32 = 0.68;
 /// no warning. It is not the same as memory being unavailable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RecallMode {
-    Search,
+    /// Search for what this speaker said.
+    Search(Speaker),
     Skip,
 }
 
@@ -46,19 +55,55 @@ const SEARCH_PHRASES: &[&str] = &[
 /// to Tokyo" asks Jarvis to look back, it does not state a fact.
 const REMEMBER_THAT_SEARCH_WORDS: &[&str] = &["time", "day", "night", "one"];
 
-/// Whether `prompt` asks Jarvis to search its memory. Pure and deterministic.
-///
-/// The prompt is split into lowercase words on anything that is not a letter or
-/// digit, so punctuation and extra spaces between the words of a phrase do not
-/// matter, and "remembering" is not "remember".
-pub(crate) fn wants_memory_search(prompt: &str) -> bool {
-    let words = words(prompt)
-        .map(|(_, word)| word.to_lowercase())
-        .collect::<Vec<_>>();
-    if starts_with_save(&words) {
-        return false;
+impl RecallMode {
+    /// Whether `prompt` asks Jarvis to search its memory, and for whose words.
+    /// Pure and deterministic.
+    ///
+    /// The prompt is split into lowercase words on anything that is not a letter
+    /// or digit, so punctuation and extra spaces between the words of a phrase do
+    /// not matter, and "remembering" is not "remember".
+    ///
+    /// It asks about Jarvis's words with one of [`JARVIS_ASKING_PHRASES`], or
+    /// with one of [`JARVIS_REPORTED_PHRASES`] after a question word or beside a
+    /// search phrase. Darren's own reporting verb in the same prompt wins. A
+    /// question about Jarvis's words that names no subject asks to hear them
+    /// again, and searches nothing.
+    pub(crate) fn for_prompt(prompt: &str) -> Self {
+        let words = words(prompt)
+            .map(|(_, word)| word.to_lowercase())
+            .collect::<Vec<_>>();
+        if starts_with_save(&words) {
+            return Self::Skip;
+        }
+        let has_search_phrase = has_phrase(SEARCH_PHRASES, &words);
+        let asks_about_jarvis = has_phrase(JARVIS_ASKING_PHRASES, &words)
+            || (0..words.len()).any(|at| {
+                longest_phrase(JARVIS_REPORTED_PHRASES, &words[at..]).is_some()
+                    && (has_search_phrase
+                        || words[..at]
+                            .iter()
+                            .any(|word| QUESTION_WORDS.contains(&word.as_str())))
+            });
+        if !asks_about_jarvis {
+            return if has_search_phrase {
+                Self::Search(Speaker::Darren)
+            } else {
+                Self::Skip
+            };
+        }
+        if has_phrase(TOLD_PHRASES, &words) || has_phrase(REPORTING_PHRASES, &words) {
+            Self::Search(Speaker::Darren)
+        } else if topic_words(prompt).is_some_and(|topic| !subject_terms(&topic).is_empty()) {
+            Self::Search(Speaker::Jarvis)
+        } else {
+            Self::Skip
+        }
     }
-    (0..words.len()).any(|at| longest_phrase(SEARCH_PHRASES, &words[at..]).is_some())
+}
+
+/// Whether one of `phrases` occurs anywhere in `words`.
+fn has_phrase(phrases: &[&str], words: &[String]) -> bool {
+    (0..words.len()).any(|at| longest_phrase(phrases, &words[at..]).is_some())
 }
 
 /// The words of `text`, split on anything that is not a letter or digit, each
@@ -137,6 +182,11 @@ const ASKING_PHRASES: &[&str] = &[
     "recall",
     "the last time",
     "last time",
+];
+
+/// Darren saying, or asking whether, he told Jarvis something. [`topic`] takes
+/// them out, and like [`REPORTING_PHRASES`] they are his reporting verb.
+const TOLD_PHRASES: &[&str] = &[
     "did i tell you",
     "did i tell you anything",
     "did i ever tell you",
@@ -176,13 +226,125 @@ const REPORTING_PHRASES: &[&str] = &[
     "anything i mentioned",
 ];
 
+/// Asking what Jarvis said: each is enough to search his replies. [`topic`]
+/// takes them out, with a "to me" that follows.
+const JARVIS_ASKING_PHRASES: &[&str] = &[
+    "did you say",
+    "did you say anything",
+    "did you ever say",
+    "did you just say",
+    "didn t you say",
+    "did you tell me",
+    "did you tell me anything",
+    "did you ever tell me",
+    "did you just tell me",
+    "didn t you tell me",
+    "did you recommend",
+    "did you recommend anything",
+    "did you ever recommend",
+    "did you just recommend",
+    "didn t you recommend",
+    "did you suggest",
+    "did you suggest anything",
+    "did you ever suggest",
+    "did you just suggest",
+    "didn t you suggest",
+    "did you mention",
+    "did you mention anything",
+    "did you ever mention",
+    "did you just mention",
+    "didn t you mention",
+    "have you said",
+    "have you said anything",
+    "have you ever said",
+    "haven t you said",
+    "have you told me",
+    "have you told me anything",
+    "have you ever told me",
+    "haven t you told me",
+    "have you recommended",
+    "have you recommended anything",
+    "have you ever recommended",
+    "haven t you recommended",
+    "have you suggested",
+    "have you suggested anything",
+    "have you ever suggested",
+    "haven t you suggested",
+    "have you mentioned",
+    "have you mentioned anything",
+    "have you ever mentioned",
+    "haven t you mentioned",
+    "you ve said",
+    "you ve told me",
+    "you ve recommended",
+    "you ve suggested",
+    "you ve mentioned",
+    "you have said",
+    "you have told me",
+    "you have recommended",
+    "you have suggested",
+    "you have mentioned",
+];
+
+/// What Jarvis said, as stated: these ask for a search only after a question
+/// word or beside a search phrase, since "you said it would rain" does not.
+/// [`topic`] takes them out, with a "to me" that follows.
+const JARVIS_REPORTED_PHRASES: &[&str] = &[
+    "you said",
+    "you ever said",
+    "you just said",
+    "you told me",
+    "you ever told me",
+    "you just told me",
+    "you were telling me",
+    "you recommended",
+    "you ever recommended",
+    "you just recommended",
+    "you suggested",
+    "you ever suggested",
+    "you just suggested",
+    "you mentioned",
+    "you ever mentioned",
+    "you just mentioned",
+];
+
+/// Words that name no subject to look for in Jarvis's replies. A question with
+/// no other word asks for a repeat, as "What did you say again?" does, and the
+/// keyword search for his replies does not require them. Every exchange holds
+/// "Jarvis", as its label.
+const NO_SUBJECT_WORDS: &[&str] = &[
+    "again",
+    "anything",
+    "before",
+    "earlier",
+    "jarvis",
+    "just",
+    "know",
+    "now",
+    "please",
+    "remind",
+    "something",
+    "sorry",
+    "tell",
+];
+
 /// Words that, with "about", [`topic`] trims where they are left bare at an edge.
 const QUESTION_WORDS: &[&str] = &["what", "when", "where", "who", "why", "how", "which"];
 
 /// How many words at the start of `words` only ask for a search; 0 if none.
 fn asking_words(words: &[String]) -> usize {
-    if let Some(length) = longest_phrase(ASKING_PHRASES, words) {
+    if let Some(length) =
+        longest_phrase(ASKING_PHRASES, words).max(longest_phrase(TOLD_PHRASES, words))
+    {
         return length;
+    }
+    if let Some(length) = longest_phrase(JARVIS_ASKING_PHRASES, words)
+        .max(longest_phrase(JARVIS_REPORTED_PHRASES, words))
+    {
+        return match &words[length..] {
+            [to, me, ..] if to == "to" && me == "me" => length + 2,
+            _ => length,
+        };
     }
     let Some(length) = longest_phrase(REPORTING_PHRASES, words) else {
         return 0;
@@ -200,6 +362,11 @@ fn asking_words(words: &[String]) -> usize {
 /// followed by "about", so "where I parked" stays whole. When no word is left
 /// for a keyword search, the topic is the whole prompt.
 pub(super) fn topic(prompt: &str) -> String {
+    topic_words(prompt).unwrap_or_else(|| prompt.to_owned())
+}
+
+/// [`topic`], or `None` when no word is left for a keyword search.
+fn topic_words(prompt: &str) -> Option<String> {
     let spans = words(prompt).collect::<Vec<_>>();
     let lowercase = spans
         .iter()
@@ -245,10 +412,14 @@ pub(super) fn topic(prompt: &str) -> String {
         topic.push_str(word);
         previous = Some((at, start + word.len()));
     }
-    if keyword_query(&topic).is_none() {
-        return prompt.to_owned();
-    }
-    topic
+    keyword_query(&topic).is_some().then_some(topic)
+}
+
+/// The [`keyword_terms`] of `topic` without the [`NO_SUBJECT_WORDS`].
+fn subject_terms(topic: &str) -> Vec<String> {
+    let mut terms = keyword_terms(topic);
+    terms.retain(|term| !NO_SUBJECT_WORDS.contains(&term.as_str()));
+    terms
 }
 
 const STOP_WORDS: &[&str] = &[
@@ -260,15 +431,34 @@ const STOP_WORDS: &[&str] = &[
     "your",
 ];
 
-/// Builds an FTS5 query that requires every substantive term. Each term is
-/// quoted, so user text can never inject FTS5 operators.
-pub(super) fn keyword_query(query: &str) -> Option<String> {
+/// The substantive words of `query`, in lowercase, each once.
+fn keyword_terms(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    let terms = query
+    query
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .filter(|term| term.len() > 1 && !STOP_WORDS.contains(&term.as_str()))
         .filter(|term| seen.insert(term.clone()))
+        .collect()
+}
+
+/// Builds an FTS5 query that requires every substantive term. Each term is
+/// quoted, so user text can never inject FTS5 operators.
+pub(super) fn keyword_query(query: &str) -> Option<String> {
+    requiring(keyword_terms(query))
+}
+
+/// The [`keyword_query`] that looks for `topic` in what `speaker` said.
+pub(super) fn search_query(topic: &str, speaker: Speaker) -> Option<String> {
+    match speaker {
+        Speaker::Darren => keyword_query(topic),
+        Speaker::Jarvis => requiring(subject_terms(topic)),
+    }
+}
+
+fn requiring(terms: Vec<String>) -> Option<String> {
+    let terms = terms
+        .into_iter()
         .map(|term| format!("\"{term}\""))
         .collect::<Vec<_>>();
     (!terms.is_empty()).then(|| terms.join(" "))
@@ -416,9 +606,13 @@ fn has_same_words(left: &str, right: &str) -> bool {
 }
 
 /// Whether a search leaves `memory` out because it can tell the model nothing:
-/// Darren's own words that only ask, or that are `prompt` again. Imports and
-/// facts always stay.
+/// Darren's own words that only ask, or that are `prompt` again, and an exchange
+/// in which `prompt` was asked. Imports and facts always stay.
 fn is_passed_over(memory: &RecalledMemory, prompt: &str) -> bool {
+    // An exchange answers its question, so asking alone does not rule it out.
+    if let Some(asked) = &memory.exchange_user_text {
+        return has_same_words(asked, prompt);
+    }
     matches!(
         (memory.source_kind, memory.kind),
         (SourceKind::Conversation, MemoryKind::Excerpt)
@@ -452,9 +646,10 @@ impl Candidates {
 }
 
 /// Turns fused, hydrated memories into bounded run-local Rig documents for the
-/// run that answers `prompt`.
+/// run that answers `prompt`. Exchanges are dated in `time_zone`.
 pub(super) fn select_context(
     prompt: &str,
+    time_zone: &TimeZone,
     ordered: &[MemoryId],
     hydrated: Vec<RecalledMemory>,
     excluded_sources: &[SourceId],
@@ -486,12 +681,18 @@ pub(super) fn select_context(
             continue;
         }
         let source_id = memory.source_id;
-        let document = to_document(memory);
-        let document_bytes = document.to_string().len();
-        if bytes.saturating_add(document_bytes) > MAX_CONTEXT_BYTES {
+        let room = MAX_CONTEXT_BYTES - bytes;
+        // An exchange is cut to fit, because skipping it would lose the reply.
+        // Anything else that does not fit is skipped.
+        let document = if memory.exchange_user_text.is_some() {
+            exchange_document(memory, time_zone, room)
+        } else {
+            Some(to_document(memory)).filter(|document| document.to_string().len() <= room)
+        };
+        let Some(document) = document else {
             continue;
-        }
-        bytes += document_bytes;
+        };
+        bytes += document.to_string().len();
         documents.push(document);
         if !source_ids.contains(&source_id) {
             source_ids.push(source_id);
@@ -524,6 +725,42 @@ fn to_document(memory: RecalledMemory) -> Document {
             ("kind".to_owned(), kind.to_owned()),
         ]),
     }
+}
+
+/// An exchange as the model reads it: dated, and marked as holding Jarvis's own
+/// earlier words. It takes at most `room` bytes; `None` when none of its text fits.
+fn exchange_document(
+    memory: RecalledMemory,
+    time_zone: &TimeZone,
+    room: usize,
+) -> Option<Document> {
+    let mut props = HashMap::from([("note".to_owned(), EXCHANGE_NOTE.to_owned())]);
+    // A stored time out of jiff's range leaves the date out.
+    if let Ok(said_at) = Timestamp::from_millisecond(memory.source_created_at_unix_ms) {
+        let date = said_at.to_zoned(time_zone.clone()).strftime(DATE_FORMAT);
+        props.insert("date".to_owned(), date.to_string());
+    }
+    let mut document = Document {
+        id: memory.id.0.to_string(),
+        text: String::new(),
+        additional_props: props,
+    };
+    let room_for_text = room.checked_sub(document.to_string().len())?;
+    document.text = cut_to(memory.text, room_for_text)?;
+    Some(document)
+}
+
+/// `text` in at most `max_bytes`, cut at a character boundary and marked when it
+/// is longer; `None` when not one character of it fits beside the mark.
+fn cut_to(mut text: String, max_bytes: usize) -> Option<String> {
+    if text.len() <= max_bytes {
+        return Some(text);
+    }
+    let room = max_bytes.checked_sub(CUT_MARK.len())?;
+    let end = (1..=room).rev().find(|&at| text.is_char_boundary(at))?;
+    text.truncate(end);
+    text.push_str(CUT_MARK);
+    Some(text)
 }
 
 fn normalize(text: &str) -> String {

@@ -129,11 +129,13 @@ impl ConversationSession {
         deltas: mpsc::Sender<AssistantTextDelta>,
     ) -> ConversationTurn {
         let excluded = self.history.source_ids();
-        let searched_memory = matches!((recall_mode, memory), (RecallMode::Search, Some(_)));
+        let searched_memory = matches!((recall_mode, memory), (RecallMode::Search(_), Some(_)));
         let recall = match (recall_mode, memory) {
             (RecallMode::Skip, _) => RecallSnapshot::default(),
-            (RecallMode::Search, Some(memory)) => memory.recall(prompt, &excluded).await,
-            (RecallMode::Search, None) => RecallSnapshot::unavailable(
+            (RecallMode::Search(speaker), Some(memory)) => {
+                memory.recall(prompt, speaker, &excluded).await
+            }
+            (RecallMode::Search(_), None) => RecallSnapshot::unavailable(
                 "local memory storage is unavailable; normal chat is continuing",
             ),
         };

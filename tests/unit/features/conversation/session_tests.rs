@@ -22,6 +22,7 @@ use wiremock::{
     matchers::{method, path},
 };
 
+use crate::storage::Speaker;
 use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
@@ -505,7 +506,7 @@ async fn recalled_memory_is_sent_with_the_run_but_never_stored_in_history() {
         .respond_with_memory(
             &assistant,
             &memory,
-            RecallMode::Search,
+            RecallMode::Search(Speaker::Darren),
             "What is my cat called?",
         )
         .await;
@@ -628,7 +629,12 @@ async fn only_a_search_that_cannot_run_warns_that_memory_is_unavailable() {
         .respond_in_mode(&assistant, None, RecallMode::Skip, "Hello")
         .await;
     let searched = session
-        .respond_in_mode(&assistant, None, RecallMode::Search, "Do you remember me?")
+        .respond_in_mode(
+            &assistant,
+            None,
+            RecallMode::Search(Speaker::Darren),
+            "Do you remember me?",
+        )
         .await;
 
     assert_eq!(skipped.context_warning, None);
@@ -1267,10 +1273,20 @@ async fn a_report_says_memory_was_searched_only_when_a_search_ran() {
         .respond_with_memory(&assistant, &memory, RecallMode::Skip, "hello")
         .await;
     session
-        .respond_with_memory(&assistant, &memory, RecallMode::Search, "my cat")
+        .respond_with_memory(
+            &assistant,
+            &memory,
+            RecallMode::Search(Speaker::Darren),
+            "my cat",
+        )
         .await;
     session
-        .respond_in_mode(&assistant, None, RecallMode::Search, "my cat")
+        .respond_in_mode(
+            &assistant,
+            None,
+            RecallMode::Search(Speaker::Darren),
+            "my cat",
+        )
         .await;
     drop(session);
     drop(memory);

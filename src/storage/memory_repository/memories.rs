@@ -1,9 +1,10 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
+use crate::storage::chunking::conversation_text;
 use crate::storage::sqlite_vec::{EMBEDDING_DIMENSIONS, vector_blob};
 use crate::storage::{
     MemoryId, MemoryKind, MemoryRepository, MemoryStats, MemorySummary, RecalledMemory, SourceId,
-    SourceKind, StorageError,
+    SourceKind, Speaker, StorageError,
 };
 
 const MAX_LIST_ITEMS: usize = 50;
@@ -177,39 +178,45 @@ impl MemoryRepository {
         Ok(reset)
     }
 
-    /// BM25-ranked ids for an FTS5 `MATCH` expression, best first. Never an
-    /// exchange memory.
+    /// BM25-ranked ids for an FTS5 `MATCH` expression, best first. Exchange
+    /// memories alone for [`Speaker::Jarvis`], and never one for
+    /// [`Speaker::Darren`].
     pub(crate) async fn search_keyword(
         &self,
         fts_query: String,
+        speaker: Speaker,
         limit: usize,
     ) -> Result<Vec<MemoryId>, StorageError> {
         let limit = limit.clamp(1, MAX_SEARCH_RESULTS) as i64;
+        let exchanges = speaker == Speaker::Jarvis;
         let ids = self
             .connection
             .call(move |connection| {
                 let mut statement = connection.prepare(
                     "SELECT m.id FROM memories_fts
                      JOIN memories m ON m.id = memories_fts.rowid
-                     WHERE memories_fts MATCH ?1 AND m.conversation_text IS NOT 'exchange'
+                     WHERE memories_fts MATCH ?1 AND (m.conversation_text IS 'exchange') = ?3
                      ORDER BY memories_fts.rank LIMIT ?2",
                 )?;
                 statement
-                    .query_map(params![fts_query, limit], |row| Ok(MemoryId(row.get(0)?)))?
+                    .query_map(params![fts_query, limit, exchanges], |row| {
+                        Ok(MemoryId(row.get(0)?))
+                    })?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
             .await?;
         Ok(ids)
     }
 
-    /// Nearest memories by cosine similarity, best first. Never an exchange
-    /// memory: those are left out inside the KNN, so they take none of its `limit`
-    /// places. Vectors from another embedding model are ignored until they are
-    /// re-embedded.
+    /// Nearest memories by cosine similarity, best first, exchange memories or
+    /// not as in [`Self::search_keyword`]. The others are left out inside the KNN,
+    /// so they take none of its `limit` places. Vectors from another embedding
+    /// model are ignored until they are re-embedded.
     pub(crate) async fn search_vector(
         &self,
         vector: Vec<f32>,
         embedding_model: &'static str,
+        speaker: Speaker,
         limit: usize,
     ) -> Result<Vec<(MemoryId, f32)>, StorageError> {
         if vector.len() != EMBEDDING_DIMENSIONS {
@@ -219,20 +226,21 @@ impl MemoryRepository {
         }
         let limit = limit.clamp(1, MAX_SEARCH_RESULTS) as i64;
         let blob = vector_blob(&vector);
+        let exchanges = speaker == Speaker::Jarvis;
         let hits = self
             .connection
             .call(move |connection| {
                 let mut statement = connection.prepare(
                     "WITH nearest AS (
                         SELECT rowid, distance FROM memory_vectors
-                        WHERE embedding MATCH ?1 AND k = ?2 AND is_exchange = 0
+                        WHERE embedding MATCH ?1 AND k = ?2 AND is_exchange = ?4
                      )
                      SELECT n.rowid, n.distance FROM nearest n
                      JOIN memories m ON m.id = n.rowid AND m.embedding_model = ?3
                      ORDER BY n.distance",
                 )?;
                 statement
-                    .query_map(params![blob, limit, embedding_model], |row| {
+                    .query_map(params![blob, limit, embedding_model, exchanges], |row| {
                         let distance: f64 = row.get(1)?;
                         // Vectors are L2-normalized, so cosine = 1 - d^2 / 2.
                         Ok((
@@ -246,7 +254,9 @@ impl MemoryRepository {
         Ok(hits)
     }
 
-    /// Loads the listed memories that still exist, with source provenance.
+    /// Loads the listed memories that still exist, with source provenance. An
+    /// exchange memory comes with its whole exchange, read from the turn: a long
+    /// one is stored in chunks, and the matching one may not hold the reply.
     pub(crate) async fn hydrate(
         &self,
         ids: Vec<MemoryId>,
@@ -260,12 +270,23 @@ impl MemoryRepository {
                 let placeholders = vec!["?"; ids.len()].join(", ");
                 let mut statement = connection.prepare(&format!(
                     "SELECT m.id, m.source_id, s.kind, s.display_name, s.created_at_unix_ms,
-                            m.kind, m.text
+                            m.kind, m.text, t.user_text, t.assistant_text
                      FROM memories m JOIN sources s ON s.id = m.source_id
+                     LEFT JOIN turns t
+                       ON t.id = s.turn_id AND m.conversation_text = 'exchange'
                      WHERE m.id IN ({placeholders}) AND s.state = 'active'"
                 ))?;
                 statement
                     .query_map(params_from_iter(ids.iter().map(|id| id.0)), |row| {
+                        let user: Option<String> = row.get(7)?;
+                        let reply: Option<String> = row.get(8)?;
+                        let (text, exchange_user_text) = match user.zip(reply) {
+                            Some((user, reply)) => (
+                                conversation_text(&user, &reply),
+                                Some(user.trim().to_owned()),
+                            ),
+                            None => (row.get(6)?, None),
+                        };
                         Ok(RecalledMemory {
                             id: MemoryId(row.get(0)?),
                             source_id: SourceId(row.get(1)?),
@@ -273,7 +294,8 @@ impl MemoryRepository {
                             source_name: row.get(3)?,
                             source_created_at_unix_ms: row.get(4)?,
                             kind: MemoryKind::from_sql(&row.get::<_, String>(5)?)?,
-                            text: row.get(6)?,
+                            text,
+                            exchange_user_text,
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()

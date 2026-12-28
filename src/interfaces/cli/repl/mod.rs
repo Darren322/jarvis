@@ -10,7 +10,7 @@ use crate::features::{
     },
     conversation::ConversationSession,
     listening::Listener,
-    memory::{MemoryService, RecallMode, wants_memory_search},
+    memory::{MemoryService, RecallMode},
     panel::PanelHandle,
     state::AssistantState,
     timers::{TimerEvent, TimerLink},
@@ -18,7 +18,7 @@ use crate::features::{
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
-use crate::storage::TurnId;
+use crate::storage::{Speaker, TurnId};
 
 mod idle;
 mod listen;
@@ -578,13 +578,16 @@ async fn reset_conversation(
 }
 
 /// Whether the run for `command` searches memory: `/recall` always does, and a
-/// plain prompt does only when it asks (see [`wants_memory_search`]).
+/// plain prompt does only when it asks (see [`RecallMode::for_prompt`]).
 fn recall_mode(command: &Command) -> RecallMode {
     match command {
-        Command::Recall(_) => RecallMode::Search,
-        Command::Prompt(prompt) if wants_memory_search(prompt) => RecallMode::Search,
-        Command::Prompt(_)
-        | Command::Exit
+        // Text that would ask for no search as a prompt reads Darren's words.
+        Command::Recall(text) => match RecallMode::for_prompt(text) {
+            RecallMode::Skip => RecallMode::Search(Speaker::Darren),
+            search @ RecallMode::Search(_) => search,
+        },
+        Command::Prompt(prompt) => RecallMode::for_prompt(prompt),
+        Command::Exit
         | Command::Stop
         | Command::Listen
         | Command::Reset
@@ -611,7 +614,7 @@ async fn next_timer_event(timers: &mut Option<TimerLink>) -> Option<TimerEvent> 
 /// that skips the search. The position wraps after the last line.
 fn next_filler(recall: RecallMode, position: &mut usize) -> Option<&'static str> {
     match recall {
-        RecallMode::Search => {
+        RecallMode::Search(_) => {
             let line = FILLER_LINES[*position % FILLER_LINES.len()];
             *position = (*position + 1) % FILLER_LINES.len();
             Some(line)

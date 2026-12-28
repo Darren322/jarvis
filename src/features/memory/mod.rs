@@ -7,16 +7,18 @@ mod types;
 
 use std::{path::Path, time::Duration};
 
+use jiff::tz::TimeZone;
+
 use crate::clients::remote_embeddings::RemoteEmbeddings;
 use crate::error_chain::error_chain;
 use crate::storage::{
-    ForgetReceipt, ImportReceipt, MemoryId, MemoryRepository, MemorySummary, SourceId,
+    ForgetReceipt, ImportReceipt, MemoryId, MemoryRepository, MemorySummary, SourceId, Speaker,
 };
 
 pub(crate) use embedder::{EmbedError, EmbedderState};
 pub(crate) use facts::facts_message;
 pub(crate) use noting::FactNoter;
-pub(crate) use recall::{RecallMode, wants_memory_search};
+pub(crate) use recall::RecallMode;
 pub(crate) use types::{IdlePass, MemoryError, MemoryStatus, RecallSnapshot};
 
 use embedder::{EmbedKind, Embedder};
@@ -56,9 +58,15 @@ impl MemoryService {
         self.noter.as_ref()
     }
 
-    pub(crate) async fn recall(&self, query: &str, excluded: &[SourceId]) -> RecallSnapshot {
+    /// Searches what `speaker` said for the topic of `query`.
+    pub(crate) async fn recall(
+        &self,
+        query: &str,
+        speaker: Speaker,
+        excluded: &[SourceId],
+    ) -> RecallSnapshot {
         let topic = recall::topic(query);
-        let keyword_query = recall::keyword_query(&topic);
+        let keyword_query = recall::search_query(&topic, speaker);
         let mut warning = None;
         let vector = match self
             .embedder
@@ -81,7 +89,10 @@ impl MemoryService {
             };
         }
 
-        match self.search(query, keyword_query, vector, excluded).await {
+        match self
+            .search(query, speaker, keyword_query, vector, excluded)
+            .await
+        {
             Ok((documents, source_ids)) => RecallSnapshot {
                 documents,
                 source_ids,
@@ -95,6 +106,7 @@ impl MemoryService {
     async fn search(
         &self,
         prompt: &str,
+        speaker: Speaker,
         keyword_query: Option<String>,
         vector: Option<Vec<f32>>,
         excluded: &[SourceId],
@@ -103,18 +115,29 @@ impl MemoryService {
         if let Some(keyword_query) = keyword_query {
             candidates.keyword = self
                 .repository
-                .search_keyword(keyword_query, recall::SEARCH_LIMIT)
+                .search_keyword(keyword_query, speaker, recall::SEARCH_LIMIT)
                 .await?;
         }
         if let Some(vector) = vector {
             candidates.semantic = self
                 .repository
-                .search_vector(vector, self.embedder.fingerprint(), recall::SEARCH_LIMIT)
+                .search_vector(
+                    vector,
+                    self.embedder.fingerprint(),
+                    speaker,
+                    recall::SEARCH_LIMIT,
+                )
                 .await?;
         }
         let ordered = candidates.fused();
         let hydrated = self.repository.hydrate(ordered.clone()).await?;
-        Ok(recall::select_context(prompt, &ordered, hydrated, excluded))
+        Ok(recall::select_context(
+            prompt,
+            &TimeZone::system(),
+            &ordered,
+            hydrated,
+            excluded,
+        ))
     }
 
     pub(crate) async fn import_file(&self, path: &Path) -> Result<ImportReceipt, MemoryError> {

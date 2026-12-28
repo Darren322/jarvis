@@ -38,20 +38,20 @@ use crate::{
     config::{EmbeddingConfig, SpeechToTextConfig},
     features::{
         assistant::{Assistant, CacheWarmup},
-        control::MemoryControl,
+        control::{Command, MemoryControl},
         conversation::ConversationSession,
         listening::{Listener, Recorder},
-        memory::MemoryService,
+        memory::{MemoryService, RecallMode},
         state::AssistantState,
     },
-    storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility},
+    storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
 };
 
 use super::super::input::{Announcements, Taps};
 use super::super::presentation::{AssistantPresenter, TerminalPresenter};
 use super::{
-    QUIET_BEFORE_NEW_CONVERSATION, listen::NOT_CONFIGURED, reset_conversation, run_input_loop,
-    speech::SpeechControl, warmup::WarmupTask,
+    QUIET_BEFORE_NEW_CONVERSATION, listen::NOT_CONFIGURED, recall_mode, reset_conversation,
+    run_input_loop, speech::SpeechControl, warmup::WarmupTask,
 };
 use crate::features::control::{Notice, Tap};
 
@@ -3364,4 +3364,25 @@ async fn a_first_audio_that_cannot_be_saved_changes_nothing_else() {
             saved_prompt("second", "completed", false)
         ]
     );
+}
+
+#[test]
+fn a_command_says_whose_words_its_run_searches() {
+    let recall = |text: &str| Command::Recall(text.to_owned());
+    let prompt = |text: &str| Command::Prompt(text.to_owned());
+    let film = "what film did you recommend";
+    let cases = [
+        (prompt(film), RecallMode::Search(Speaker::Jarvis)),
+        (prompt("my sister"), RecallMode::Skip),
+        (recall(film), RecallMode::Search(Speaker::Jarvis)),
+        (recall("my sister"), RecallMode::Search(Speaker::Darren)),
+        // `/recall` searches even where the same prompt would ask to hear it again.
+        (
+            recall("what did you say"),
+            RecallMode::Search(Speaker::Darren),
+        ),
+    ];
+    for (command, mode) in cases {
+        assert_eq!(recall_mode(&command), mode, "{command:?}");
+    }
 }

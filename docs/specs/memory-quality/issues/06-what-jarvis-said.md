@@ -1,9 +1,9 @@
 # 06: "What did you recommend?" finds Jarvis's own reply
 
-Status: in-progress
+Status: done
 Stories: US5
 Blocked by: 03, 04 (04 edits the same `recall.rs`)
-Assignee: agent:sonnet
+Assignee: unassigned
 Owns: `src/features/memory/{recall,mod}.rs`, `src/storage/memory_repository/{memories,types}.rs`, the `RecallMode` lines in `src/interfaces/cli/repl/mod.rs` and `src/features/conversation/session.rs`, and the tests that mirror them
 Traces to: D4, D5
 
@@ -17,10 +17,16 @@ turn-reports 02 and 03 also edit `repl/mod.rs`, and 02 edits `session.rs`. Integ
 4. An ordinary search is unchanged.
 
 ## Acceptance criteria
-- [ ] A table covers M1 to M5, "What did you say?", "What did you say about the car?", "Did you tell me about the dentist?", "Do you remember what I told you about my car?" and "What would you recommend for dinner?" (a new question: no search).
-- [ ] With the film exchange stored, M4 finds it by keyword alone (the embedder unavailable).
-- [ ] A search for Darren's words never returns an exchange, and a search for Jarvis's words never returns an import.
-- [ ] A long reply still leaves the film's name in what the model reads, or the test records what is cut off.
-- [ ] `scripts/verify.sh` passes.
+- [x] A table covers M1 to M5, "What did you say?", "What did you say about the car?", "Did you tell me about the dentist?", "Do you remember what I told you about my car?" and "What would you recommend for dinner?" (a new question: no search).
+- [x] With the film exchange stored, M4 finds it by keyword alone (the embedder unavailable).
+- [x] A search for Darren's words never returns an exchange, and a search for Jarvis's words never returns an import.
+- [x] A long reply still leaves the film's name in what the model reads, or the test records what is cut off.
+- [x] `scripts/verify.sh` passes.
 
 ## Comments
+
+- 2026-12-28: built by a Sonnet agent, reviewed and integrated. Every step of `scripts/verify.sh` passed: 830 unit tests, 460 UI tests.
+  - On the 8 GB Pi, with a scratch build and a copy of the database: "What film did you recommend last time?" recalled the earlier exchange and was answered "I recommended "Casablanca" last time." First text after 2.7 s. One run.
+  - The model reads the whole exchange from the archived turn, because the first chunk of a long one can hold only the question. It is cut at 1,024 bytes and marked: a film named early in a long reply is kept, one named late is lost.
+  - "What did you recommend?" names no subject, so it searches nothing, like "What did you say?".
+  - `/recall the film you recommended` reads Darren's words, because it has no question word. `/recall what film did you recommend` reads Jarvis's.

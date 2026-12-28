@@ -1,9 +1,9 @@
 # 03: `/report`
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US2
 Blocked by: 02
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/features/control/{command,mod}.rs`, `src/features/control/report.rs` (new), `src/interfaces/cli/repl/mod.rs` (the one new match arm), and the tests that mirror them
 Traces to: D3, D7, P2
 

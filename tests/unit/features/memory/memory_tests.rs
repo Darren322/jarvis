@@ -9,10 +9,10 @@ use wiremock::{
 use crate::clients::remote_embeddings::RemoteEmbeddings;
 use crate::config::EmbeddingConfig;
 use crate::storage::{
-    ArchiveOutcome, ConversationArchive, FactOrigin, MemoryEligibility, SourceId,
+    ArchiveOutcome, ConversationArchive, FactOrigin, MemoryEligibility, SourceId, Speaker,
 };
 
-use super::{EmbedderState, MemoryService};
+use super::{EmbedderState, MemoryService, RecallMode};
 
 fn database_path(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -96,7 +96,9 @@ async fn recall_falls_back_to_keywords_when_the_embedder_is_unavailable() {
         EmbedderState::Unavailable
     );
 
-    let recall = memory.recall("What is my cat called?", &[]).await;
+    let recall = memory
+        .recall("What is my cat called?", Speaker::Darren, &[])
+        .await;
     assert_eq!(recall.documents.len(), 1);
     assert!(recall.documents[0].text.contains("Miso"));
     assert_eq!(recall.source_ids, vec![cat]);
@@ -111,7 +113,9 @@ async fn recall_falls_back_to_keywords_when_the_embedder_is_unavailable() {
         EmbedderState::Unavailable
     );
 
-    let excluded = memory.recall("What is my cat called?", &[cat]).await;
+    let excluded = memory
+        .recall("What is my cat called?", Speaker::Darren, &[cat])
+        .await;
     assert!(excluded.documents.is_empty());
 
     let pass = memory.run_idle_pass().await.expect("idle pass runs");
@@ -133,7 +137,7 @@ async fn a_keyword_only_warning_names_why_the_connection_failed() {
         open_with_one_memory("refused-connection", &format!("http://{address}")).await;
 
     let warning = memory
-        .recall("What is my cat called?", &[])
+        .recall("What is my cat called?", Speaker::Darren, &[])
         .await
         .warning
         .expect("degraded recall warns");
@@ -161,12 +165,16 @@ async fn a_recall_search_never_returns_a_fact() {
         .await
         .expect("fact is added");
 
-    let dog = memory.recall("What is my dog called Rex?", &[]).await;
+    let dog = memory
+        .recall("What is my dog called Rex?", Speaker::Darren, &[])
+        .await;
     assert!(dog.documents.is_empty());
     assert!(dog.source_ids.is_empty());
 
     // The same search still finds a conversation memory.
-    let cat_recall = memory.recall("What is my cat called?", &[]).await;
+    let cat_recall = memory
+        .recall("What is my cat called?", Speaker::Darren, &[])
+        .await;
     assert_eq!(cat_recall.source_ids, vec![cat]);
 
     drop(memory);
@@ -193,7 +201,7 @@ async fn a_question_about_something_darren_said_finds_the_statement_by_keyword()
         let (path, archive, memory, source) =
             open_with_statement(label, &server.uri(), statement).await;
 
-        let recall = memory.recall(question, &[]).await;
+        let recall = memory.recall(question, Speaker::Darren, &[]).await;
         assert_eq!(recall.source_ids, vec![source], "{question:?}");
 
         drop(memory);
@@ -208,7 +216,9 @@ async fn yesterdays_question_is_not_handed_back_as_an_answer() {
     let (path, archive, memory, _) =
         open_with_statement("old-question", &server.uri(), "Where did I say I parked?").await;
 
-    let recall = memory.recall("Do you remember where I parked?", &[]).await;
+    let recall = memory
+        .recall("Do you remember where I parked?", Speaker::Darren, &[])
+        .await;
     assert!(recall.documents.is_empty());
     assert!(recall.source_ids.is_empty());
 
@@ -228,10 +238,14 @@ async fn a_search_passes_over_a_repeat_of_the_whole_prompt() {
     .await;
 
     // Not a question, and not the same words as the topic that is searched for.
-    let repeat = memory.recall("Tell me about my cat. Remember!", &[]).await;
+    let repeat = memory
+        .recall("Tell me about my cat. Remember!", Speaker::Darren, &[])
+        .await;
     assert!(repeat.documents.is_empty());
 
-    let other = memory.recall("Remember my cat?", &[]).await;
+    let other = memory
+        .recall("Remember my cat?", Speaker::Darren, &[])
+        .await;
     assert_eq!(other.source_ids, vec![cat]);
 
     drop(memory);
@@ -245,7 +259,11 @@ async fn the_query_embedding_is_made_from_the_topic() {
     let (path, archive, memory, _) = open_with_one_memory("topic-embedded", &server.uri()).await;
 
     memory
-        .recall("Do you remember what I said about my cat?", &[])
+        .recall(
+            "Do you remember what I said about my cat?",
+            Speaker::Darren,
+            &[],
+        )
         .await;
 
     let inputs = server
@@ -274,7 +292,9 @@ async fn a_successful_recall_marks_the_server_ready_and_resumes_idle_embedding()
         EmbedderState::Unavailable
     );
 
-    let recall = memory.recall("What is my cat called?", &[]).await;
+    let recall = memory
+        .recall("What is my cat called?", Speaker::Darren, &[])
+        .await;
     assert_eq!(recall.warning, None);
     assert_eq!(recall.source_ids, vec![cat]);
     assert_eq!(
@@ -293,6 +313,127 @@ async fn a_successful_recall_marks_the_server_ready_and_resumes_idle_embedding()
             .pending_embeddings,
         0
     );
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Archives one more remembered turn.
+async fn remember(archive: &ConversationArchive, user: &str, reply: &str) -> SourceId {
+    archive
+        .append_turn(
+            user,
+            ArchiveOutcome::Completed(reply.to_owned()),
+            MemoryEligibility::Eligible,
+            &[],
+            None,
+        )
+        .await
+        .expect("turn is archived")
+        .source_id
+        .expect("eligible turn has a source")
+}
+
+#[tokio::test]
+async fn what_jarvis_recommended_is_found_by_keyword() {
+    let server = embedding_server(503).await;
+    let (path, archive, memory, _) = open_with_one_memory("m4", &server.uri()).await;
+    let film = remember(&archive, "What's a good film?", "Try Arrival, master.").await;
+    memory
+        .repository
+        .import_source(
+            "/notes/films.md".to_owned(),
+            "films.md".to_owned(),
+            "A film list: Heat.".to_owned(),
+        )
+        .await
+        .expect("import runs");
+
+    let prompt = "What film did you recommend last time?";
+    let recall = memory.recall(prompt, Speaker::Jarvis, &[]).await;
+    assert_eq!(recall.source_ids, vec![film]);
+    assert!(
+        recall.documents[0]
+            .text
+            .ends_with("Jarvis: Try Arrival, master.")
+    );
+
+    // Darren's words hold the import, and no reply of Jarvis's.
+    let darrens = memory.recall(prompt, Speaker::Darren, &[]).await;
+    let texts = darrens
+        .documents
+        .iter()
+        .map(|document| document.text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(texts, ["A film list: Heat."]);
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn a_long_reply_keeps_the_film_it_names_early_and_loses_one_it_names_late() {
+    let server = embedding_server(503).await;
+    // Long enough that the exchange is stored in chunks, the first of which is
+    // Darren's question alone and the only one the keyword matches.
+    let filler = "It has plenty to say for itself. ".repeat(50);
+    let cases = [
+        ("early", format!("Try Arrival. {filler}"), true),
+        // Accepted loss: it falls past the 1,024 bytes.
+        ("late", format!("{filler}Try Arrival."), false),
+    ];
+    for (label, reply, is_named) in cases {
+        let (path, archive, memory, _) = open_with_one_memory(label, &server.uri()).await;
+        let film = remember(&archive, "What's a good film?", &reply).await;
+
+        let recall = memory
+            .recall(
+                "What film did you recommend last time?",
+                Speaker::Jarvis,
+                &[],
+            )
+            .await;
+
+        assert_eq!(recall.source_ids, vec![film], "{label}");
+        let text = &recall.documents[0].text;
+        assert!(
+            text.starts_with("User: What's a good film?\nJarvis: "),
+            "{text}"
+        );
+        assert!(text.ends_with(" [cut]"), "{text}");
+        assert_eq!(text.contains("Arrival"), is_named, "{label}");
+
+        drop(memory);
+        drop(archive);
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[tokio::test]
+async fn filler_around_the_subject_is_not_required_of_jarviss_reply() {
+    let server = embedding_server(503).await;
+    let (path, archive, memory, _) = open_with_one_memory("filler", &server.uri()).await;
+    let film = remember(&archive, "What's a good film?", "Try Arrival, master.").await;
+
+    for prompt in [
+        "What film did you recommend again?",
+        "What was that film you recommended earlier, Jarvis?",
+        "You have suggested a film before",
+        "You've said something about a film",
+        "Remind me what film you recommended",
+        "Can you tell me what film you recommended?",
+        "Do you know what film you recommended?",
+    ] {
+        assert_eq!(
+            RecallMode::for_prompt(prompt),
+            RecallMode::Search(Speaker::Jarvis),
+            "{prompt:?}"
+        );
+        let recall = memory.recall(prompt, Speaker::Jarvis, &[]).await;
+        assert_eq!(recall.source_ids, vec![film], "{prompt:?}");
+    }
 
     drop(memory);
     drop(archive);
