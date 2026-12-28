@@ -603,7 +603,9 @@ impl SpeechOutput {
                 self.active = None;
                 Ok(())
             }
-            None => self.finish_pending_player_initialization().await,
+            // At most the device is still opening. That is left to finish, however slow,
+            // and the next answer picks it up; only `shutdown` has to wait for it.
+            None => Ok(()),
         }
     }
 
@@ -671,6 +673,7 @@ impl SpeechOutput {
     }
 
     async fn ensure_player(&mut self) -> Result<(), SpeechError> {
+        self.adopt_finished_initialization().await;
         if self.player.is_some() {
             return Ok(());
         }
@@ -706,6 +709,18 @@ impl SpeechOutput {
                 self.health.record_failure();
                 Err(SpeechError::PlaybackInitializationTaskFailed)
             }
+        }
+    }
+
+    /// Takes the result of an opening that finished while nobody waited for it (at
+    /// startup, or after a cancel). A failure is dropped, not reported: the device may
+    /// be back by now, so the caller opens it again and reports what happens then.
+    async fn adopt_finished_initialization(&mut self) {
+        if let Some(task) = self
+            .player_initialization
+            .take_if(|task| task.is_finished())
+        {
+            self.player = task.await.ok().and_then(Result::ok);
         }
     }
 

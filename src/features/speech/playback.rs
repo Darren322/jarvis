@@ -103,8 +103,10 @@ impl AudioPlayer {
         let callback_state = Arc::clone(&device_failed);
         let mut sink = DeviceSinkBuilder::from_device(device)
             .map_err(PlaybackError::OpenDevice)?
-            .with_error_callback(move |_| {
-                callback_state.store(true, Ordering::Release);
+            .with_error_callback(move |error| {
+                if ends_the_stream(&error) {
+                    callback_state.store(true, Ordering::Release);
+                }
             })
             .open_sink_or_fallback()
             .map_err(PlaybackError::OpenDevice)?;
@@ -227,6 +229,18 @@ impl Drop for AudioPlayer {
         if self.has_device_failed() {
             release_failed_output(std::mem::replace(&mut self.output, Box::new(())));
         }
+    }
+}
+
+/// Whether a stream error means the device must be opened again. cpal reports an
+/// underrun too, but recovers from it itself: the sound may glitch and plays on. If
+/// that recovery fails, cpal reports a second error, which does end the stream.
+fn ends_the_stream(error: &cpal::StreamError) -> bool {
+    match error {
+        cpal::StreamError::BufferUnderrun => false,
+        cpal::StreamError::DeviceNotAvailable
+        | cpal::StreamError::StreamInvalidated
+        | cpal::StreamError::BackendSpecific { .. } => true,
     }
 }
 

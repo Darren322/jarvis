@@ -373,3 +373,26 @@ fn a_player_whose_device_failed_is_dropped_without_waiting_for_its_output_stream
         .recv_timeout(Duration::from_secs(5))
         .expect("the stream is dropped once it can be");
 }
+
+#[test]
+fn only_an_underrun_leaves_the_stream_usable() {
+    use cpal::{BackendSpecificError, StreamError};
+
+    let cases = [
+        (StreamError::BufferUnderrun, false),
+        (StreamError::DeviceNotAvailable, true),
+        (StreamError::StreamInvalidated, true),
+        (
+            StreamError::BackendSpecific {
+                err: BackendSpecificError {
+                    description: "No such device".to_owned(),
+                },
+            },
+            true,
+        ),
+    ];
+
+    for (error, ends) in cases {
+        assert_eq!(ends_the_stream(&error), ends, "{error}");
+    }
+}

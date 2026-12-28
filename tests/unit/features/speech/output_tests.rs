@@ -1025,3 +1025,51 @@ async fn a_failure_on_the_second_chunk_ends_the_answer_counts_once_and_the_next_
         .expect("the next answer is spoken");
     assert_eq!(harness.speech.health, SpeechHealth::Ready);
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_while_the_device_opens_keeps_speech_on_and_the_next_answer_gets_the_device() {
+    let mut speech = idle_speech();
+    let (open_device, device_opens) = oneshot::channel::<()>();
+    speech.player_initialization = Some(tokio::spawn(async move {
+        device_opens.await.expect("the test opens the device");
+        let (mixer, _source) = mixer::mixer(
+            1.try_into().expect("nonzero channel count"),
+            rate(44_100).for_rodio(),
+        );
+        Ok(AudioPlayer::from_mixer(
+            mixer,
+            (),
+            Arc::new(AtomicBool::new(false)),
+        ))
+    }));
+
+    speech.cancel().await.expect("a cancel is not a failure");
+
+    assert_eq!(speech.health, SpeechHealth::Ready);
+    assert!(speech.player.is_none(), "the device is still opening");
+    open_device.send(()).expect("the opening is still owned");
+    speech.ensure_player().await.expect("the device opened");
+    assert!(speech.player.is_some());
+}
+
+#[tokio::test]
+async fn an_opening_that_failed_while_nobody_waited_is_dropped_so_the_device_is_opened_again() {
+    let mut speech = idle_speech();
+    speech.player_initialization = Some(tokio::spawn(async {
+        Err(PlaybackError::RequestedDeviceNotFound("speaker".to_owned()))
+    }));
+    while !speech
+        .player_initialization
+        .as_ref()
+        .is_some_and(JoinHandle::is_finished)
+    {
+        tokio::task::yield_now().await;
+    }
+
+    speech.cancel().await.expect("a cancel is not a failure");
+    speech.adopt_finished_initialization().await;
+
+    assert!(speech.player_initialization.is_none());
+    assert!(speech.player.is_none());
+    assert_eq!(speech.health, SpeechHealth::Ready);
+}
