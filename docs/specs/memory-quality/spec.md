@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: every question is answered. Start 01 and 03 side by side, then 02, then 04. Deploy 02 and 03 together.
+Resume here: every question is answered. Start 01 and 03 side by side, then 02, 04 and 06. Deploy them together (05).
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -22,7 +22,7 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 | M1 | "My sister is moving to Perth in March" | "Do you remember what I said about my sister?" | Perth, in March |
 | M2 | "I parked on level 4" | "Where did I say I parked, do you remember?" | Level 4 |
 | M3 | Nothing about a dentist | "Did I tell you when my dentist appointment is?" | It has no record of it; no invented date |
-| M4 | "What's a good film?", and Jarvis named one | "What film did you recommend last time?" | It does not know (the accepted cost of D1) |
+| M4 | "What's a good film?", and Jarvis named one | "What film did you recommend last time?" | The film it named (D5) |
 | M5 | "Where did I park?" asked yesterday, answer unknown | "Do you remember where I parked?" | Not yesterday's question handed back as if it were an answer |
 
 ## User Stories
@@ -31,19 +31,21 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 2. As Darren, I want a search to find what I told Jarvis and not my earlier questions, so that its two results are useful.
 3. As Darren, I want only my own words treated as mine, so that a timer's reminder text never becomes a memory or a fact about me.
 4. As Darren, I want a memory warning to name its cause, and a bare `/forget` to tell me how to use it.
+5. As Darren, I want to ask what Jarvis told me or recommended, and hear what it really said.
 
 ## Implementation Decisions
 
 | ID | Decision | Settled |
 | --- | --- | --- |
-| D1 | **Only Darren's side of an exchange is searchable.** The full exchange stays in `turns`. Accepted cost: "What did you recommend last time?" no longer finds Jarvis's answer. | Darren, 2026-12-28 |
+| D1 | **An ordinary memory search reads only Darren's side of an exchange.** The full exchange stays in `turns`, and as a memory of its own that only D5 reads. | Darren, 2026-12-28 |
 | D2 | **A timer's reminder is archived but is neither a memory nor examined for facts.** Its prompt is written by Jarvis, yet today it is saved as `user_text` with a memory source, so both searches and the noting pass treat it as Darren's. A run with `ToolUse::Forbidden` uses `MemoryEligibility::ArchiveOnly`. It then has no source, and the noting pass only takes turns that have one. | Follows from D1 |
 | D3 | **Old migrations keep their output.** `migrate_v3_to_v4` calls `conversation_text`, so it gets its own frozen copy before that function changes. | AGENTS, "Changing the schema" |
 | D4 | **A search uses the topic,** with the asking words taken out ("remember", "said", "did I tell you"). Without this, D1 and P2 together would find nothing for M1 and M2. | Follows from US2, measured |
-| P1 | **Existing memories are rebuilt.** Schema v8 replaces the text of every active conversation memory with Darren's side only; old reminder turns lose theirs. Idle passes embed them again. The database is backed up first. | Darren, 2026-12-28 |
+| D5 | **Jarvis remembers its own replies, and looks there only when asked what it said** ("What film did you recommend last time?", "What did you tell me about the car?"). That search matches the whole exchange, because the topic is often only in Darren's question, and the model is told that the words are its own earlier reply and may be wrong. "What did you say?" with no topic asks for a repeat and searches nothing. | Darren, 2026-12-28: "i wld like jarvis to remember his own reply" |
+| P1 | **Existing memories are rebuilt.** Schema v8 marks every active conversation memory as a whole exchange and adds one with Darren's side only; old reminder turns lose theirs. Idle passes embed the new ones. The database is backed up first. | Darren, 2026-12-28 |
 | P2 | **A search skips a memory that is only a question.** They stay stored and listed. 155 of the 431 stored prompts look like questions, and there are only 2 places. Accepted cost: "What did I ask you yesterday?" finds nothing. | Darren, 2026-12-28 |
 | P3 | **A search skips a memory that repeats the current question** word for word, ignoring case and punctuation. | Darren, 2026-12-28 |
-| P4 | **Forgetting one exchange forgets only that one.** Today it also forgets every later exchange that had it in its history or recalled it, because Jarvis's replies could repeat it. With only Darren's words stored, that would delete separate things he said. | Darren, 2026-12-28 |
+| P4 | **Forgetting one exchange never forgets other things Darren said.** Today it also forgets every later exchange that had it in its history or recalled it, because Jarvis's replies could repeat it. That reason still holds for the replies (D5), so those later exchanges lose their whole-exchange memory and keep the one with Darren's words. | Darren, 2026-12-28; the part about replies follows from D5 |
 
 ## Testing Decisions
 
@@ -54,6 +56,6 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 ## Out of Scope
 
 - Why saved facts make Gemma skip tool calls. `must_call_tool` covers the cases found; a wider cause is not known.
-- Jarvis's own recommendations as memories, and any change to the facts list.
-- Searching Jarvis's side of the archive. Darren asked about it on 2026-12-28. Both sides stay in `turns`, so a search of them, used only when he asks what Jarvis said, can be added later without losing anything.
+- Any change to the facts list: Jarvis's replies never become facts.
+- Using Jarvis's old replies in a search that did not ask for them: that is how a wrong answer came back on 2026-11-07.
 - Calendar answers, which must not become memories either: that is settled in Calendar's own spec.

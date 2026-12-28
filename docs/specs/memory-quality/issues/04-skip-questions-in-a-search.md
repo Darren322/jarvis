@@ -9,7 +9,7 @@ Traces to: P2, P3
 
 **Answered by Darren on 2026-12-28:** yes to P2 and P3.
 
-**What to build:** `select_context` passes over a conversation memory that is only a question, and one whose words equal the current prompt's. Imported documents are never skipped. One pure function decides "only a question": every sentence ends in "?", or the text opens with a question word and has no other sentence (typed prompts often have no "?").
+**What to build:** `select_context` passes over a memory of Darren's words that is only a question, and one whose words equal the current prompt's. Imported documents are never skipped. One pure function decides "only a question": every sentence ends in "?", or the text opens with a question word and has no other sentence (typed prompts often have no "?").
 
 Each index returns at most `SEARCH_LIMIT` (20) candidates before this filter. If questions fill them, raise the limit or filter in SQL; measure first.
 

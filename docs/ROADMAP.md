@@ -36,7 +36,7 @@ Written 2026-12-28. This order replaces the numbers below, which stay as names b
 | Wave | Work | Spec | Needs first |
 | --- | --- | --- | --- |
 | 1 | Memory messages, then search by topic (01, 02). Beside them: why the camera reply fails (jarvis-ui 19) | [memory-quality](specs/memory-quality/spec.md) | Nothing |
-| 2 | Only Darren's words, skipped questions, deploy (03 to 05) | [memory-quality](specs/memory-quality/spec.md) | His answers P1 to P4, a backup |
+| 2 | Darren's words kept apart from Jarvis's, skipped questions, what Jarvis said, deploy (03 to 06) | [memory-quality](specs/memory-quality/spec.md) | Wave 1, a backup |
 | 3 | Turn reports. Beside them: the Calendar login and client (A, B) | [turn-reports](specs/turn-reports/spec.md), [calendar](specs/calendar/spec.md) | Wave 2 (both change the schema); the Calendar grilling and opt-in |
 | 4 | The context budget (4C), then Jarvis knows itself. The Calendar tool and Panel (C, D) | [self-knowledge](specs/self-knowledge/spec.md), [calendar](specs/calendar/spec.md) | Wave 3. The model checks run one after the other: both change the prompt |
 | 5 | Touching the Panels. Creating events with approval (8B) | [panel-touch](specs/panel-touch/spec.md), [calendar](specs/calendar/spec.md) | Wave 4 |

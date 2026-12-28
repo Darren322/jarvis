@@ -1,8 +1,8 @@
 # 05: Check it on Darren's data and deploy
 
 Status: needs-info
-Stories: US1, US2, US3
-Blocked by: 01, 02, 03, 04
+Stories: US1, US2, US3, US5
+Blocked by: 01, 02, 03, 04, 06
 Assignee: unassigned
 Owns: this file
 
