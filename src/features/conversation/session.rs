@@ -154,10 +154,16 @@ impl ConversationSession {
             )
             .await;
 
+        // A run Jarvis starts itself (a timer's reminder) is archived, but its
+        // prompt is not Darren's, so it is no memory (memory-quality D2).
+        let completed_eligibility = match tools {
+            ToolUse::Forbidden => MemoryEligibility::ArchiveOnly,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required => MemoryEligibility::Eligible,
+        };
         let (outcome, eligibility) = match &run {
             Ok(run) => (
                 ArchiveOutcome::Completed(run.response.output().to_owned()),
-                MemoryEligibility::Eligible,
+                completed_eligibility,
             ),
             Err(error) => (archive_outcome(error), MemoryEligibility::ArchiveOnly),
         };
@@ -191,7 +197,13 @@ impl ConversationSession {
             match &run {
                 Ok(run) => self.history.record_success(
                     run.response.messages(),
-                    &recall.source_ids,
+                    // A turn's own source links to what its answer was built on.
+                    // With no source (a reminder), the history has to keep that
+                    // itself, or it is lost when the older exchanges are trimmed.
+                    match current_source {
+                        Some(_) => &recall.source_ids,
+                        None => &dependencies,
+                    },
                     current_source,
                 ),
                 Err(_) => Recorded::Kept,
@@ -206,18 +218,14 @@ impl ConversationSession {
         if run.is_ok() {
             self.last_answer_at = Some(Instant::now());
         }
-        let current_source_id = if run.is_ok() && !lineage_suppressed {
-            current_source
-        } else {
-            None
-        };
-
         ConversationTurn {
             run,
             context_warning,
             archive_error,
             memory_state,
-            current_source_id,
+            // Set for a suppressed turn too: Darren's words are saved, so "forget
+            // that" has to reach them. Only a completed, eligible turn has one.
+            current_source_id: current_source,
             cache_warmup,
         }
     }

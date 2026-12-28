@@ -35,8 +35,8 @@ pub(crate) struct Examination {
 
 /// The oldest turn that is still to be examined. Keep the predicate in step with the
 /// partial index `turns_awaiting_facts`. A turn qualifies only while its conversation
-/// source is active: a turn Darren made Jarvis forget, or whose answer was built on
-/// something forgotten, is never mined for facts again.
+/// source is active: a turn Darren made Jarvis forget is never mined for facts again.
+/// One whose answer was built on something forgotten still is, for Darren's words.
 const OPEN_TURN: &str = "t.facts_examined = 0 AND t.outcome = 'completed'
      AND EXISTS (SELECT 1 FROM sources s WHERE s.turn_id = t.id AND s.state = 'active')";
 

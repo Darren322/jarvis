@@ -2,8 +2,9 @@ use rusqlite::Connection;
 
 use super::{
     CREATE_SCHEMA_V1, MIGRATE_V1_TO_V2, MIGRATE_V2_TO_V3, MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6,
-    OpenResult, SCHEMA_VERSION, initialize,
+    MIGRATE_V6_TO_V7, OpenResult, SCHEMA_VERSION, initialize, is_reminder_before_v8,
 };
+use crate::storage::sqlite_vec::vector_blob;
 
 /// A v3 database with one of each case the migration must handle.
 fn v3_database() -> Connection {
@@ -122,7 +123,8 @@ fn migrates_v3_memory_into_the_v4_store() {
 
     // One excerpt per active turn, the import chunk, and the active fact; the
     // forgotten turn's fact is dropped and v3 source excerpts are not copied.
-    assert_eq!(count(&connection, "SELECT COUNT(*) FROM memories"), 4);
+    // v8 then adds Darren's words beside each of the two exchanges.
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM memories"), 6);
     assert_eq!(
         count(
             &connection,
@@ -142,21 +144,21 @@ fn migrates_v3_memory_into_the_v4_store() {
             &connection,
             "SELECT COUNT(*) FROM memories_fts WHERE memories_fts MATCH 'miso'"
         ),
-        2
+        3
     );
     assert_eq!(
         count(
             &connection,
             "SELECT COUNT(*) FROM memories_fts WHERE memories_fts MATCH 'hiking'"
         ),
-        1
+        2
     );
     assert_eq!(
         count(
             &connection,
             "SELECT COUNT(*) FROM memories WHERE embedding_model IS NULL"
         ),
-        4
+        6
     );
 }
 
@@ -213,11 +215,10 @@ fn migrates_v4_to_v5_keeping_every_row_and_adding_an_empty_facts_table() {
     ));
 
     assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
-    // The new initialization opens one more session; everything else is as it was.
-    let mut rows_after = before(&connection);
-    assert_eq!(rows_after[0], rows_before[0] + 1);
-    rows_after[0] = rows_before[0];
-    assert_eq!(rows_after, rows_before);
+    // The new initialization opens one more session, and v8 adds Darren's words
+    // beside each of the four exchanges (one says "Mia"); everything else is as
+    // it was.
+    assert_eq!(before(&connection), [3, 6, 6, 2, 10, 2]);
     assert_eq!(
         count(
             &connection,
@@ -302,7 +303,8 @@ fn migrates_v5_to_v6_marking_every_existing_turn_examined_and_keeping_every_row(
     ));
 
     assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
-    assert_eq!(before(&connection), rows_before);
+    // v8 adds Darren's words beside each of the four exchanges.
+    assert_eq!(before(&connection), [6, 6, 10, 2, 1]);
     // The turns the database already held are not mined on the first idle.
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM turns"), 6);
     assert_eq!(
@@ -387,11 +389,11 @@ fn migrates_v6_to_v7_keeping_every_row_and_adding_an_empty_timers_table() {
         OpenResult::Ready(_)
     ));
 
-    assert_eq!(SCHEMA_VERSION, 7);
-    assert_eq!(count(&connection, "PRAGMA user_version"), 7);
-    // The migration's own session is the only new row.
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    // The migration's own session, and v8's copy of Darren's words beside each of
+    // the four exchanges, are the only new rows.
     let after = tables.map(|sql| count(&connection, sql));
-    assert_eq!(after, [3, 6, 6, 6, 2, 6]);
+    assert_eq!(after, [3, 6, 6, 10, 2, 6]);
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM timers"), 0);
     assert_eq!(
         count(
@@ -436,7 +438,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 8);
+    assert_eq!(SCHEMA_VERSION + 1, 9);
 }
 
 #[test]
@@ -449,4 +451,298 @@ fn fresh_databases_start_at_the_current_version() {
     ));
     assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM memories"), 0);
+}
+
+/// Every row `sql` returns, its columns joined by `|`, so a test can compare whole
+/// tables before and after a migration.
+fn rows(connection: &Connection, sql: &str) -> Vec<String> {
+    let mut statement = connection.prepare(sql).expect("row query prepares");
+    let columns = statement.column_count();
+    statement
+        .query_map([], |row| {
+            (0..columns)
+                .map(|column| {
+                    row.get::<_, rusqlite::types::Value>(column)
+                        .map(|value| match value {
+                            rusqlite::types::Value::Null => "-".to_owned(),
+                            rusqlite::types::Value::Integer(value) => value.to_string(),
+                            rusqlite::types::Value::Real(value) => value.to_string(),
+                            rusqlite::types::Value::Text(value) => value,
+                            rusqlite::types::Value::Blob(value) => format!("{value:?}"),
+                        })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map(|columns| columns.join("|"))
+        })
+        .expect("row query runs")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("rows read")
+}
+
+#[test]
+fn a_v3_database_still_migrates_to_the_same_v4_text() {
+    let mut connection = v3_database();
+    let transaction = connection
+        .transaction()
+        .expect("fixture transaction starts");
+    super::migrate_v3_to_v4(&transaction).expect("v3 fixture migrates to v4");
+    transaction.commit().expect("v4 fixture commits");
+
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT source_id, kind, text FROM memories ORDER BY id"
+        ),
+        [
+            "1|excerpt|User: My cat is called Miso.\nJarvis: Noted, master.",
+            "4|excerpt|User: I enjoy hiking in the alps.\nJarvis: Lovely.",
+            "3|excerpt|Tomatoes need full sun.",
+            "1|fact|The user's cat is named Miso.",
+        ]
+    );
+}
+
+fn vector(axis: usize) -> Vec<u8> {
+    let mut vector = vec![0.0; 384];
+    vector[axis] = 1.0;
+    vector_blob(&vector)
+}
+
+/// A v7 database as Jarvis has run it: the v6 fixture (exchanges, a forgotten
+/// source, an import, a fact-kind memory, links, facts) plus a timer's reminder in
+/// today's form, one in the older form, and a sentence of Darren's that looks like
+/// one. Four memories have vectors.
+fn v7_database() -> Connection {
+    let connection = v6_database();
+    connection
+        .execute_batch(MIGRATE_V6_TO_V7)
+        .expect("v7 schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO turns (id, session_id, created_at_unix_ms, user_text, assistant_text, outcome)
+             VALUES
+                 (7, 2, 701, 'My timer ''Tea'', set at 3:05 pm, has just ended. Tell me now that it is up and what it was for, in a sentence or two.', 'Your tea is ready.', 'completed'),
+                 (8, 2, 702, 'My timer ended 40 minutes ago, while you were off. Remind me in a sentence or two.', 'A timer ended.', 'completed'),
+                 (9, 2, 703, 'My timer has just ended, what was it for?', 'For the pasta.', 'completed');
+             INSERT INTO sources (id, kind, turn_id, created_at_unix_ms) VALUES
+                 (30, 'conversation', 7, 701),
+                 (31, 'conversation', 8, 702),
+                 (32, 'conversation', 9, 703);
+             INSERT INTO source_links (source_id, depends_on_source_id) VALUES
+                 (30, 20),
+                 (32, 30);
+             INSERT INTO memories (id, source_id, kind, text, created_at_unix_ms, embedding_model) VALUES
+                 (100, 30, 'excerpt', 'User: My timer ''Tea'' has just ended.\nJarvis: Your tea is ready.', 701, 'bge-test'),
+                 (101, 31, 'excerpt', 'User: My timer ended.\nJarvis: A timer ended.', 702, NULL),
+                 (102, 32, 'excerpt', 'User: My timer has just ended, what was it for?\nJarvis: For the pasta.', 703, 'bge-test');
+             UPDATE memories SET embedding_model = 'bge-test'
+                 WHERE source_id IN (SELECT id FROM sources WHERE kind = 'import');",
+        )
+        .expect("v7 fixture rows insert");
+    for (axis, sql) in [
+        "SELECT id FROM memories WHERE source_id = 20",
+        "SELECT id FROM memories WHERE text = 'Tomatoes need full sun.'",
+        "SELECT 100",
+        "SELECT 102",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = count(&connection, sql);
+        connection
+            .execute(
+                "INSERT INTO memory_vectors (rowid, embedding) VALUES (?1, ?2)",
+                rusqlite::params![id, vector(axis)],
+            )
+            .expect("v7 vector inserts");
+    }
+    assert_eq!(count(&connection, "PRAGMA user_version"), 7);
+    connection
+}
+
+#[test]
+fn migrates_v7_to_v8_keeping_what_was_there_and_adding_darrens_words() {
+    let mut connection = v7_database();
+    let untouched = [
+        "SELECT * FROM sources ORDER BY id",
+        "SELECT * FROM source_links ORDER BY source_id, depends_on_source_id",
+        "SELECT * FROM facts ORDER BY id",
+        "SELECT * FROM timers ORDER BY id",
+        "SELECT id, session_id, created_at_unix_ms, user_text, assistant_text, outcome
+         FROM turns ORDER BY id",
+        // Imports, extracted facts, and every exchange that is not a reminder.
+        "SELECT id, source_id, kind, text, created_at_unix_ms, embedding_model
+         FROM memories WHERE source_id NOT IN (30, 31) AND id <= 102 ORDER BY id",
+        "SELECT rowid, embedding FROM memory_vectors WHERE rowid <> 100 ORDER BY rowid",
+    ];
+    let before = untouched.map(|sql| rows(&connection, sql));
+
+    assert!(matches!(
+        initialize(&mut connection, 800).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(SCHEMA_VERSION, 8);
+    assert_eq!(count(&connection, "PRAGMA user_version"), 8);
+    assert_eq!(untouched.map(|sql| rows(&connection, sql)), before);
+
+    // Each active conversation memory is an exchange; imports and facts are neither.
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT source_id FROM memories WHERE conversation_text = 'exchange' ORDER BY source_id"
+        ),
+        ["1", "4", "20", "21", "32"]
+    );
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT s.kind, m.kind FROM memories m JOIN sources s ON s.id = m.source_id
+             WHERE m.conversation_text IS NULL ORDER BY m.id"
+        ),
+        ["import|excerpt", "conversation|fact"]
+    );
+    // Darren's side of each, from the turn, waiting for a vector.
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT source_id, text, created_at_unix_ms, embedding_model FROM memories
+             WHERE conversation_text = 'user' ORDER BY source_id"
+        ),
+        [
+            "1|My cat is called Miso.|101|-",
+            "4|I enjoy hiking in the alps.|103|-",
+            "20|My sister is called Mia.|201|-",
+            "21|What is the time?|202|-",
+            "32|My timer has just ended, what was it for?|703|-",
+        ]
+    );
+    // Both reminders are gone and the noting pass will not read them; Darren's
+    // lookalike is still to be examined.
+    assert_eq!(
+        count(
+            &connection,
+            "SELECT COUNT(*) FROM memories WHERE source_id IN (30, 31)"
+        ),
+        0
+    );
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT id, facts_examined FROM turns WHERE id >= 7 ORDER BY id"
+        ),
+        ["7|1", "8|1", "9|0"]
+    );
+    // Only the new rows wait for a vector beyond those that already did.
+    assert_eq!(
+        count(
+            &connection,
+            "SELECT COUNT(*) FROM memories m WHERE m.embedding_model IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM memory_vectors v WHERE v.rowid = m.id)"
+        ),
+        0
+    );
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM memory_vectors"), 3);
+    // Deleting a memory still removes its vector.
+    connection
+        .execute("DELETE FROM memories WHERE id = 102", [])
+        .expect("a memory deletes");
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM memory_vectors"), 2);
+    assert!(
+        connection
+            .execute(
+                "UPDATE memories SET conversation_text = 'assistant' WHERE id = 1",
+                []
+            )
+            .is_err(),
+        "the marker is constrained"
+    );
+}
+
+#[test]
+fn only_the_exact_reminder_prompts_count_as_old_reminders() {
+    let cases = [
+        // Today's form, labelled and not, on time and late, with and without "set at".
+        (
+            "My timer 'Tea', set at 3:05 pm, has just ended. Tell me now that it is up and what it was for, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer, set at 11:59 am, has just ended. Tell me now that it is up, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer 'Tea' has just ended. Tell me now that it is up and what it was for, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer has just ended. Tell me now that it is up, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer 'Mum's pills', set at 6:00 pm, ended 40 minutes ago, while you were off. Tell me now that it is up and what it was for, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer ended 1 minute ago, while you were off. Tell me now that it is up, in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer, set at 6:00 pm, ended less than a minute ago, while you were off. Tell me now that it is up, in a sentence or two.",
+            true,
+        ),
+        // The form before aa2dba8 asked the same way with and without a label.
+        (
+            "My timer 'Tea', set at 3:05 pm, has just ended. Remind me in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer has just ended. Remind me in a sentence or two.",
+            true,
+        ),
+        (
+            "My timer ended 125 minutes ago, while you were off. Remind me in a sentence or two.",
+            true,
+        ),
+        // Darren's own sentences, and near misses.
+        ("My timer has just ended, what was it for?", false),
+        ("My timer has just ended.", false),
+        (
+            "My timer for tea has just ended. Remind me in a sentence or two.",
+            false,
+        ),
+        (
+            "My timer has just ended. Remind me in a sentence or two. Thanks.",
+            false,
+        ),
+        (
+            "Set a timer. My timer has just ended. Remind me in a sentence or two.",
+            false,
+        ),
+        (
+            "My timer ended ages ago, while you were off. Remind me in a sentence or two.",
+            false,
+        ),
+        (
+            "My timer, set at teatime, has just ended. Remind me in a sentence or two.",
+            false,
+        ),
+        (
+            "My timer '' has just ended. Remind me in a sentence or two.",
+            false,
+        ),
+        // The new ask names a label only when there is one.
+        (
+            "My timer 'Tea' has just ended. Tell me now that it is up, in a sentence or two.",
+            false,
+        ),
+        (
+            "My timer has just ended. Tell me now that it is up and what it was for, in a sentence or two.",
+            false,
+        ),
+        ("Remind me in a sentence or two.", false),
+    ];
+    for (prompt, expected) in cases {
+        assert_eq!(is_reminder_before_v8(prompt), expected, "{prompt}");
+    }
 }

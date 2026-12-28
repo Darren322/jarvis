@@ -1,4 +1,4 @@
-use rusqlite::{TransactionBehavior, params, params_from_iter};
+use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use crate::storage::sqlite_vec::{EMBEDDING_DIMENSIONS, vector_blob};
 use crate::storage::{
@@ -10,9 +10,16 @@ const MAX_LIST_ITEMS: usize = 50;
 const MAX_SEARCH_RESULTS: usize = 50;
 const MAX_EMBEDDING_PAGE: usize = 32;
 
+/// How many memories the selected rows are to Darren: the two sides of an
+/// exchange, however many chunks, are one; every other row is its own.
+pub(super) const LISTED_MEMORIES: &str = "COUNT(*) FILTER (WHERE conversation_text IS NULL)
+    + COUNT(DISTINCT source_id) FILTER (WHERE conversation_text IS NOT NULL)";
+
 impl MemoryRepository {
     /// Lists the newest memories, optionally filtered by a case-insensitive
-    /// substring.
+    /// substring. A conversation is listed once: as its exchange when it still
+    /// has one, else as Darren's words, and with a filter as the chunk that
+    /// matches, so that what only Jarvis said can still be found and forgotten.
     pub(crate) async fn list_memories(
         &self,
         query: Option<String>,
@@ -23,9 +30,18 @@ impl MemoryRepository {
             .connection
             .call(move |connection| {
                 let mut statement = connection.prepare(
-                    "SELECT id, source_id, kind, text FROM memories
-                     WHERE ?1 IS NULL OR instr(lower(text), lower(?1)) > 0
-                     ORDER BY id DESC LIMIT ?2",
+                    "SELECT id, source_id, kind, text FROM (
+                         SELECT id, source_id, kind, text, created_at_unix_ms,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY CASE WHEN conversation_text IS NULL
+                                                      THEN id ELSE -source_id END
+                                    ORDER BY conversation_text IS 'exchange' DESC, id
+                                ) AS place
+                         FROM memories
+                         WHERE ?1 IS NULL OR instr(lower(text), lower(?1)) > 0
+                     )
+                     WHERE place = 1
+                     ORDER BY created_at_unix_ms DESC, id DESC LIMIT ?2",
                 )?;
                 statement
                     .query_map(params![query, limit], |row| {
@@ -55,14 +71,15 @@ impl MemoryRepository {
                         .map(|count| count.max(0) as usize)
                 };
                 Ok(MemoryStats {
-                    memories: count("SELECT COUNT(*) FROM memories", &[])?,
+                    memories: count(&format!("SELECT {LISTED_MEMORIES} FROM memories"), &[])?,
                     pending_embeddings: count(
                         "SELECT COUNT(*) FROM memories WHERE embedding_model IS NOT ?1",
                         &[&embedding_model],
                     )?,
                     conversation_sources: count(
-                        "SELECT COUNT(*) FROM sources
-                         WHERE kind = 'conversation' AND state = 'active'",
+                        "SELECT COUNT(*) FROM sources s
+                         WHERE s.kind = 'conversation' AND s.state = 'active'
+                           AND EXISTS (SELECT 1 FROM memories m WHERE m.source_id = s.id)",
                         &[],
                     )?,
                     import_sources: count(
@@ -118,19 +135,24 @@ impl MemoryRepository {
             .call(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let updated = transaction.execute(
-                    "UPDATE memories SET embedding_model = ?2 WHERE id = ?1",
-                    params![id.0, embedding_model],
-                )?;
-                if updated == 1 {
+                let is_exchange: Option<bool> = transaction
+                    .query_row(
+                        "UPDATE memories SET embedding_model = ?2 WHERE id = ?1
+                         RETURNING conversation_text IS 'exchange'",
+                        params![id.0, embedding_model],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(is_exchange) = is_exchange {
                     transaction.execute("DELETE FROM memory_vectors WHERE rowid = ?1", [id.0])?;
                     transaction.execute(
-                        "INSERT INTO memory_vectors (rowid, embedding) VALUES (?1, ?2)",
-                        params![id.0, blob],
+                        "INSERT INTO memory_vectors (rowid, embedding, is_exchange)
+                         VALUES (?1, ?2, ?3)",
+                        params![id.0, blob, is_exchange],
                     )?;
                 }
                 transaction.commit()?;
-                Ok(updated == 1)
+                Ok(is_exchange.is_some())
             })
             .await?;
         Ok(stored)
@@ -155,7 +177,8 @@ impl MemoryRepository {
         Ok(reset)
     }
 
-    /// BM25-ranked ids for an FTS5 `MATCH` expression, best first.
+    /// BM25-ranked ids for an FTS5 `MATCH` expression, best first. Never an
+    /// exchange memory.
     pub(crate) async fn search_keyword(
         &self,
         fts_query: String,
@@ -166,8 +189,10 @@ impl MemoryRepository {
             .connection
             .call(move |connection| {
                 let mut statement = connection.prepare(
-                    "SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?1
-                     ORDER BY rank LIMIT ?2",
+                    "SELECT m.id FROM memories_fts
+                     JOIN memories m ON m.id = memories_fts.rowid
+                     WHERE memories_fts MATCH ?1 AND m.conversation_text IS NOT 'exchange'
+                     ORDER BY memories_fts.rank LIMIT ?2",
                 )?;
                 statement
                     .query_map(params![fts_query, limit], |row| Ok(MemoryId(row.get(0)?)))?
@@ -177,8 +202,10 @@ impl MemoryRepository {
         Ok(ids)
     }
 
-    /// Nearest memories by cosine similarity, best first. Vectors from another
-    /// embedding model are ignored until they are re-embedded.
+    /// Nearest memories by cosine similarity, best first. Never an exchange
+    /// memory: those are left out inside the KNN, so they take none of its `limit`
+    /// places. Vectors from another embedding model are ignored until they are
+    /// re-embedded.
     pub(crate) async fn search_vector(
         &self,
         vector: Vec<f32>,
@@ -198,7 +225,7 @@ impl MemoryRepository {
                 let mut statement = connection.prepare(
                     "WITH nearest AS (
                         SELECT rowid, distance FROM memory_vectors
-                        WHERE embedding MATCH ?1 AND k = ?2
+                        WHERE embedding MATCH ?1 AND k = ?2 AND is_exchange = 0
                      )
                      SELECT n.rowid, n.distance FROM nearest n
                      JOIN memories m ON m.id = n.rowid AND m.embedding_model = ?3

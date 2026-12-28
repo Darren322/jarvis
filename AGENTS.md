@@ -168,7 +168,7 @@ Read `ui/CLAUDE.md` before working in `ui/`. Every npm package needs Darren's ap
 
 - SQLite (`data/jarvis.sqlite3`) is the only durable store. The FTS5 index (`memories_fts`) and sqlite-vec index (`memory_vectors`) live in the same file and are kept in sync by triggers. Don't add a second store that must be kept consistent with it.
 - All SQL lives in `src/storage/`. Write paths use `TransactionBehavior::Immediate`. An archived turn and its memory source commit in one transaction.
-- Memory text is immutable (a trigger enforces this). To change a memory, delete it and insert a new row. Forgetting deletes memory rows and marks sources `forgotten`, cascading through `source_links`. Archived `turns` are kept.
+- Memory text is immutable (a trigger enforces this). To change a memory, delete it and insert a new row. A conversation has two memories: Darren's words (`user`), which an ordinary search reads, and the whole `exchange`, which it never does. Forgetting a source deletes its memories and marks it `forgotten`; every source that depends on it through `source_links` stays active and loses only its `exchange` memories, whose replies could repeat it. Archived `turns` are kept.
 - Embeddings come from the BGE server on the 16 GB Pi through `clients/remote_embeddings.rs`, one request at a time. The server rejects input over 512 tokens, so the client tokenizes long text and keeps the first 511 tokens plus [SEP]. Any success marks the embedder ready again; idle embedding waits while it is unavailable.
 - `memories.embedding_model` records which model made each vector. A new embedder fingerprint makes every row pending, and idle passes re-embed it. Vectors are 384-dimensional (`EMBEDDING_DIMENSIONS`).
 - **Changing the schema:**

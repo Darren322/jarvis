@@ -1,9 +1,9 @@
 # 04: A search skips questions
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US2
 Blocked by: 02, 03
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/features/memory/recall.rs`, `tests/unit/features/memory/{recall,memory}_tests.rs`
 Traces to: P2, P3
 

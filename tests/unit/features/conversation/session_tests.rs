@@ -50,6 +50,24 @@ impl ConversationSession {
             .await
     }
 
+    /// A run Jarvis starts by itself, as the REPL runs a timer's reminder.
+    async fn remind(&mut self, assistant: &Assistant, prompt: &str) -> ConversationTurn {
+        let (deltas, mut receiver) = mpsc::channel(16);
+        let drain = async { while receiver.recv().await.is_some() {} };
+        let (turn, ()) = tokio::join!(
+            self.respond_stream(
+                assistant,
+                None,
+                RecallMode::Skip,
+                ToolUse::Forbidden,
+                prompt,
+                deltas
+            ),
+            drain
+        );
+        turn
+    }
+
     async fn respond_in_mode(
         &mut self,
         assistant: &Assistant,
@@ -161,15 +179,20 @@ async fn history_only_answer_keeps_recalled_source_lineage_for_forget_cascade() 
             |row| row.get(0),
         )
         .expect("C lineage is queryable");
-    let child_is_suppressed: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sources WHERE id = ?1 AND state = 'forgotten')",
-            [answer_c_source.0],
-            |row| row.get(0),
+    // C stays, with Darren's words; its exchange, which holds the answer, is gone.
+    let child_memories: Vec<String> = connection
+        .prepare(
+            "SELECT m.text FROM memories m JOIN sources s ON s.id = m.source_id
+             WHERE s.id = ?1 AND s.state = 'active' ORDER BY m.id",
         )
-        .expect("C suppression is queryable");
+        .and_then(|mut statement| {
+            statement
+                .query_map([answer_c_source.0], |row| row.get(0))?
+                .collect()
+        })
+        .expect("C memories are queryable");
     assert!(child_depends_on_recalled);
-    assert!(child_is_suppressed);
+    assert_eq!(child_memories, ["And when is that?"]);
 
     drop(connection);
     remove_archive(&path);
@@ -879,5 +902,154 @@ async fn a_remark_is_archived_without_the_note_the_model_was_sent() {
         .expect("the turn is readable");
     assert_eq!(prompt, "Time to sleep");
     drop(connection);
+    remove_archive(&path);
+}
+
+const REMINDER: &str = "My timer has just ended. Tell me now that it is up, in a sentence or two.";
+
+fn assistant_answering(answers: usize) -> (Assistant, MockCompletionModel) {
+    let model = MockCompletionModel::from_stream_turns(
+        (0..answers).map(|index| answer(&format!("answer {index}"))),
+    );
+    let handle = model.clone();
+    let assistant = Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+        )
+        .build(),
+    );
+    (assistant, handle)
+}
+
+#[tokio::test]
+async fn a_reminder_is_archived_and_joins_the_history_but_is_no_memory() {
+    let (assistant, model) = assistant_answering(2);
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+
+    let reminder = session.remind(&assistant, REMINDER).await;
+    assert!(reminder.run.is_ok());
+    assert_eq!(reminder.memory_state, Some(MemorySaveState::NotEligible));
+    assert_eq!(reminder.current_source_id, None);
+    let facts = session.facts_repository().expect("archive is open");
+    assert_eq!(
+        facts
+            .next_unexamined_turn(&[])
+            .await
+            .expect("turns are readable"),
+        None
+    );
+    session.respond(&assistant, "what was that?").await;
+    let next_request = serde_json::to_string(
+        &model
+            .requests()
+            .last()
+            .expect("a second request")
+            .chat_history,
+    )
+    .expect("history serializes");
+    assert!(next_request.contains(REMINDER));
+
+    drop(facts);
+    drop(session);
+    let connection = Connection::open(&path).expect("archive database opens");
+    let count = |sql: &str| -> i64 {
+        connection
+            .query_row(sql, [], |row| row.get(0))
+            .expect("count query runs")
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM turns"), 2);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM sources WHERE turn_id = 1"),
+        0,
+        "the reminder has no source"
+    );
+    assert_eq!(count("SELECT COUNT(DISTINCT source_id) FROM memories"), 1);
+
+    drop(connection);
+    remove_archive(&path);
+}
+
+/// A reminder has no source to carry its links, so its place in the history has
+/// to remember what its answer was built on.
+#[tokio::test]
+async fn what_informed_a_reminder_is_still_linked_after_its_exchange_is_trimmed() {
+    let (assistant, _model) = assistant_answering(14);
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+
+    let first = session.respond(&assistant, "my cat is Miso").await;
+    let first_source = first.current_source_id.expect("first turn has a source");
+    for turn in 0..6 {
+        session.respond(&assistant, &format!("filler {turn}")).await;
+    }
+    session.remind(&assistant, REMINDER).await;
+    // The thirteenth exchange trims the history to its newest six: the first is
+    // dropped and the reminder stays.
+    for turn in 0..5 {
+        session.respond(&assistant, &format!("later {turn}")).await;
+    }
+    let last = session.respond(&assistant, "and then?").await;
+    let last_source = last.current_source_id.expect("last turn has a source");
+
+    drop(session);
+    let connection = Connection::open(&path).expect("archive database opens");
+    let linked: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM source_links
+             WHERE source_id = ?1 AND depends_on_source_id = ?2)",
+            rusqlite::params![last_source.0, first_source.0],
+            |row| row.get(0),
+        )
+        .expect("lineage is queryable");
+    assert!(linked);
+
+    drop(connection);
+    remove_archive(&path);
+}
+
+/// Darren's words are saved even when the exchange is not, so "forget that" has
+/// to reach them.
+#[tokio::test]
+async fn a_suppressed_turn_clears_the_history_and_still_names_its_source() {
+    let (assistant, _model) = assistant_answering(2);
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+
+    let first = session.respond(&assistant, "my cat is Miso").await;
+    let first_source = first.current_source_id.expect("first turn has a source");
+    // Forgotten behind the session's back, so its history still depends on it.
+    session
+        .memory_repository()
+        .expect("archive is open")
+        .forget_source(first_source)
+        .await
+        .expect("forget runs");
+    let second = session.respond(&assistant, "what is my cat called?").await;
+
+    assert_eq!(second.memory_state, Some(MemorySaveState::Suppressed));
+    assert!(second.context_warning.is_some());
+    assert!(session.history.source_ids().is_empty());
+    let source = second.current_source_id.expect("Darren's words are saved");
+    let memories = session
+        .memory_repository()
+        .expect("archive is open")
+        .list_memories(None, 10)
+        .await
+        .expect("memories list");
+    assert_eq!(
+        memories
+            .into_iter()
+            .map(|memory| (memory.source_id, memory.text))
+            .collect::<Vec<_>>(),
+        [(source, "what is my cat called?".to_owned())]
+    );
+
+    drop(session);
     remove_archive(&path);
 }

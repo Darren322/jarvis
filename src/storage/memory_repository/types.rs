@@ -40,6 +40,25 @@ impl MemoryKind {
     }
 }
 
+/// Which text of an exchange a conversation memory holds. Imports and extracted
+/// facts have neither.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ConversationText {
+    /// Darren's words alone: what an ordinary search reads.
+    User,
+    /// Both sides, so it repeats what Jarvis said.
+    Exchange,
+}
+
+impl ConversationText {
+    pub(super) fn as_sql(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Exchange => "exchange",
+        }
+    }
+}
+
 /// What happened to the memory side of an archived turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MemorySaveState {
@@ -48,6 +67,7 @@ pub(crate) enum MemorySaveState {
     /// The turn is searchable by keyword now and by meaning once embedded.
     Saved,
     /// A memory this answer depended on was forgotten while it was generated.
+    /// Darren's words are saved; the exchange, which holds the answer, is not.
     Suppressed,
 }
 
@@ -67,6 +87,9 @@ pub(crate) struct ImportReceipt {
     pub(crate) chunks: usize,
 }
 
+/// What a forget removed, counted as the memory list shows it: an exchange is one
+/// memory. Turns built on the forgotten source are counted in `affected_turns`,
+/// though they keep Darren's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ForgetReceipt {
     pub(crate) forgotten_memories: usize,
@@ -102,8 +125,11 @@ pub(crate) struct RecalledMemory {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct MemoryStats {
+    /// As the memory list shows them: an exchange is one.
     pub(crate) memories: usize,
+    /// Stored rows without a vector. An exchange has at least two rows.
     pub(crate) pending_embeddings: usize,
+    /// Active conversations that still hold a memory.
     pub(crate) conversation_sources: usize,
     pub(crate) import_sources: usize,
 }

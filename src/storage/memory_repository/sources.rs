@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
+use super::memories::LISTED_MEMORIES;
+use super::types::ConversationText;
 use crate::storage::chunking::{MAX_CHUNK_BYTES, conversation_text, split};
 use crate::storage::time::unix_time_ms;
 use crate::storage::{
@@ -109,7 +111,7 @@ impl MemoryRepository {
                 }
 
                 let chunk_count = chunks.len();
-                insert_memories(&transaction, source_id, &chunks, now)?;
+                insert_memories(&transaction, source_id, None, &chunks, now)?;
                 transaction.commit()?;
                 Ok(ImportReceipt {
                     source_id,
@@ -121,7 +123,7 @@ impl MemoryRepository {
         Ok(receipt)
     }
 
-    /// Forgets the source a memory belongs to, and everything built from it.
+    /// Forgets the source a memory belongs to, as `forget_source` does.
     pub(crate) async fn forget_memory(&self, id: MemoryId) -> Result<ForgetReceipt, StorageError> {
         let receipt = self
             .connection
@@ -148,7 +150,8 @@ impl MemoryRepository {
         Ok(receipt)
     }
 
-    /// Forgets a source and every source that recalled it, transitively.
+    /// Forgets a source. Every source that recalled it, transitively, loses its
+    /// exchange memory, whose reply could repeat it, and keeps Darren's words.
     pub(crate) async fn forget_source(
         &self,
         source_id: SourceId,
@@ -168,8 +171,9 @@ impl MemoryRepository {
 }
 
 /// Records a completed turn as a conversation source in the archive's
-/// transaction. If any recalled dependency was forgotten meanwhile, the turn
-/// is archived but its source starts out forgotten.
+/// transaction, with a memory of Darren's words and one of the whole exchange.
+/// If any recalled dependency was forgotten meanwhile, the exchange is not saved:
+/// the answer could repeat what was forgotten.
 pub(in crate::storage) fn insert_conversation_source(
     transaction: &Transaction<'_>,
     turn_id: i64,
@@ -209,65 +213,83 @@ pub(in crate::storage) fn insert_conversation_source(
         }
     }
 
+    // Darren's words go first: rows are embedded oldest first, and only these
+    // are searched by an ordinary question.
+    insert_memories(
+        transaction,
+        source_id,
+        Some(ConversationText::User),
+        &split(user_text, MAX_CHUNK_BYTES),
+        created_at_unix_ms,
+    )?;
     if !dependencies_valid {
-        transaction.execute(
-            "UPDATE sources SET state = 'forgotten' WHERE id = ?1",
-            [source_id.0],
-        )?;
         return Ok((source_id, MemorySaveState::Suppressed));
     }
-    let chunks = split(
-        &conversation_text(user_text, assistant_text),
-        MAX_CHUNK_BYTES,
-    );
-    insert_memories(transaction, source_id, &chunks, created_at_unix_ms)?;
+    let exchange = conversation_text(user_text, assistant_text);
+    insert_memories(
+        transaction,
+        source_id,
+        Some(ConversationText::Exchange),
+        &split(&exchange, MAX_CHUNK_BYTES),
+        created_at_unix_ms,
+    )?;
     Ok((source_id, MemorySaveState::Saved))
 }
 
 fn insert_memories(
     transaction: &Transaction<'_>,
     source_id: SourceId,
+    conversation_text: Option<ConversationText>,
     chunks: &[String],
     created_at_unix_ms: i64,
 ) -> Result<(), rusqlite::Error> {
+    let marker = conversation_text.map(ConversationText::as_sql);
     let mut statement = transaction.prepare(
-        "INSERT INTO memories (source_id, kind, text, created_at_unix_ms)
-         VALUES (?1, 'excerpt', ?2, ?3)",
+        "INSERT INTO memories (source_id, kind, text, created_at_unix_ms, conversation_text)
+         VALUES (?1, 'excerpt', ?2, ?3, ?4)",
     )?;
     for chunk in chunks {
-        statement.execute(params![source_id.0, chunk, created_at_unix_ms])?;
+        statement.execute(params![source_id.0, chunk, created_at_unix_ms, marker])?;
     }
     Ok(())
 }
 
-/// Marks `root` and its descendants with `state` and deletes their memories;
-/// the delete trigger removes the matching keyword and vector rows.
+/// Marks `root` with `state` and deletes its memories. Its descendants stay as
+/// they are and lose only their exchange memories, which hold replies that could
+/// repeat the root; Darren's own words in them stay. The delete trigger removes
+/// the matching keyword and vector rows.
 fn retire_lineage(
     transaction: &Transaction<'_>,
     root: SourceId,
     state: &str,
 ) -> Result<ForgetReceipt, rusqlite::Error> {
     let count = |sql: &str| -> rusqlite::Result<usize> {
-        let count: i64 =
-            transaction.query_row(&format!("{DESCENDANTS}{sql}"), [root.0], |row| row.get(0))?;
+        let count: i64 = transaction.query_row(sql, [root.0], |row| row.get(0))?;
         Ok(count.max(0) as usize)
     };
-    let forgotten_memories =
-        count("SELECT COUNT(*) FROM memories WHERE source_id IN (SELECT id FROM affected)")?;
-    let affected_turns = count(
-        "SELECT COUNT(*) FROM sources
-         WHERE id IN (SELECT id FROM affected) AND turn_id IS NOT NULL",
-    )?;
+    let forgotten_memories = count(&format!(
+        "SELECT {LISTED_MEMORIES} FROM memories WHERE source_id = ?1"
+    ))?;
+    let affected_turns = count(&format!(
+        "{DESCENDANTS}SELECT COUNT(*) FROM sources s
+         WHERE s.id IN (SELECT id FROM affected) AND s.turn_id IS NOT NULL
+           AND (s.id = ?1 OR EXISTS (
+               SELECT 1 FROM memories m
+               WHERE m.source_id = s.id AND m.conversation_text = 'exchange'))"
+    ))?;
     transaction.execute(
-        &format!("{DESCENDANTS}DELETE FROM memories WHERE source_id IN (SELECT id FROM affected)"),
+        &format!(
+            "{DESCENDANTS}DELETE FROM memories
+             WHERE source_id = ?1
+                OR (conversation_text = 'exchange'
+                    AND source_id IN (SELECT id FROM affected))"
+        ),
         [root.0],
     )?;
     // Superseding never overwrites a forgotten source.
     let forgotten_sources = transaction.execute(
-        &format!(
-            "{DESCENDANTS}UPDATE sources SET state = ?2
-             WHERE id IN (SELECT id FROM affected) AND state <> 'forgotten' AND state <> ?2"
-        ),
+        "UPDATE sources SET state = ?2
+         WHERE id = ?1 AND state <> 'forgotten' AND state <> ?2",
         params![root.0, state],
     )?;
     Ok(ForgetReceipt {

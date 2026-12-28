@@ -1,9 +1,9 @@
 # 01: Store turn reports
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US1
 Blocked by: memory-quality 03
-Assignee: unassigned
+Assignee: agent:sonnet
 Owns: `src/storage/{schema,archive,mod}.rs`, `src/storage/turn_reports.rs` (new), `src/storage/migrations/v9.sql` (new), and the tests that mirror them
 Traces to: D1 to D6
 

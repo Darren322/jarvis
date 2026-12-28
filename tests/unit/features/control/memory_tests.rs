@@ -121,6 +121,30 @@ async fn a_listing_focuses_one_result_but_not_zero_or_two() {
     assert!(says(&notices, "nothing was forgotten"));
 }
 
+/// A reminder has no source, so the REPL focuses `None` after it.
+#[tokio::test]
+async fn forget_that_right_after_a_reminder_forgets_nothing_and_says_so() {
+    let mut fixture = Fixture::open("forget-reminder").await;
+    let mut control = MemoryControl::default();
+    let cat = fixture.remember("My cat is Miso.").await;
+    control.focus_on_turn(Some(cat));
+    control.focus_on_turn(None);
+
+    let notices = fixture.run(&mut control, MemoryCommand::ForgetFocus).await;
+
+    assert!(says(&notices, "no current memory"));
+    assert!(says(&notices, "nothing was forgotten"));
+    assert_eq!(
+        fixture
+            .memory
+            .list(None, 10)
+            .await
+            .expect("memories list")
+            .len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn forget_that_targets_the_last_turn_then_clears_the_focus() {
     let mut fixture = Fixture::open("forget-focus").await;

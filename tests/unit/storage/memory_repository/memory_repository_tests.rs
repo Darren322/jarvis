@@ -62,6 +62,46 @@ impl Fixture {
             .expect("keyword search runs")
     }
 
+    /// The stored text of each of `ids`, in the order given.
+    async fn texts(&self, ids: Vec<MemoryId>) -> Vec<String> {
+        let memories = self
+            .repository
+            .hydrate(ids.clone())
+            .await
+            .expect("memories hydrate");
+        ids.iter()
+            .filter_map(|id| memories.iter().find(|memory| memory.id == *id))
+            .map(|memory| memory.text.clone())
+            .collect()
+    }
+
+    /// Every row waiting for a vector, oldest first.
+    async fn pending(&self) -> Vec<(MemoryId, String)> {
+        self.repository
+            .pending_embeddings(MODEL, 32)
+            .await
+            .expect("pending memories load")
+    }
+
+    async fn embed(&self, id: MemoryId, vector: Vec<f32>) {
+        assert!(
+            self.repository
+                .store_embedding(id, MODEL, vector)
+                .await
+                .expect("vector stores")
+        );
+    }
+
+    async fn listed(&self, query: Option<&str>) -> Vec<(SourceId, String)> {
+        self.repository
+            .list_memories(query.map(str::to_owned), 50)
+            .await
+            .expect("memories list")
+            .into_iter()
+            .map(|memory| (memory.source_id, memory.text))
+            .collect()
+    }
+
     fn sql_count(&self, sql: &str) -> i64 {
         let connection = rusqlite::Connection::open(&self.path).expect("fixture database opens");
         connection
@@ -107,7 +147,7 @@ async fn completed_turns_become_keyword_searchable_and_failed_turns_do_not() {
 
     let stats = fixture.repository.stats(MODEL).await.expect("stats load");
     assert_eq!(stats.memories, 1);
-    assert_eq!(stats.pending_embeddings, 1);
+    assert_eq!(stats.pending_embeddings, 2);
     assert_eq!(stats.conversation_sources, 1);
 }
 
@@ -119,15 +159,25 @@ async fn long_turns_are_split_into_bounded_chunks() {
         .remember("Tell me a long story.", &answer, &[])
         .await;
 
+    let chunks = fixture.pending().await;
+    assert!(chunks.len() >= 4);
+    assert!(chunks.iter().all(|(_, text)| text.len() <= 1500));
+    assert_eq!(chunks[0].1, "Tell me a long story.");
+    // The exchange is cut at its own line break first.
+    assert_eq!(chunks[1].1, "User: Tell me a long story.");
+    assert!(chunks[2].1.starts_with("Jarvis: This"));
+    assert_eq!(
+        fixture.sql_count("SELECT COUNT(DISTINCT source_id) FROM memories"),
+        1
+    );
     let memories = fixture
         .repository
         .list_memories(None, 50)
         .await
         .expect("memories list");
-    assert!(memories.len() >= 3);
-    assert!(memories.iter().all(|memory| memory.source_id == source
-        && memory.kind == MemoryKind::Excerpt
-        && memory.text.len() <= 1500));
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].source_id, source);
+    assert_eq!(memories[0].kind, MemoryKind::Excerpt);
 }
 
 #[tokio::test]
@@ -140,7 +190,7 @@ async fn vectors_are_stored_searched_and_scoped_to_their_model() {
         .pending_embeddings(MODEL, 10)
         .await
         .expect("pending memories load");
-    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.len(), 4);
     for (axis, (id, _)) in pending.iter().enumerate() {
         assert!(
             fixture
@@ -159,12 +209,15 @@ async fn vectors_are_stored_searched_and_scoped_to_their_model() {
             .is_empty()
     );
 
+    // Rows 0 and 2 are Darren's words; 1 and 3 are the exchanges, which an
+    // ordinary search never returns, however near.
     let hits = fixture
         .repository
-        .search_vector(unit_vector(1), MODEL, 10)
+        .search_vector(unit_vector(2), MODEL, 10)
         .await
         .expect("vector search runs");
-    assert_eq!(hits[0].0, pending[1].0);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].0, pending[2].0);
     assert!((hits[0].1 - 1.0).abs() < 1e-5);
     assert!(hits[1].1.abs() < 1e-5);
 
@@ -184,12 +237,12 @@ async fn vectors_are_stored_searched_and_scoped_to_their_model() {
             .await
             .expect("stats load")
             .pending_embeddings,
-        2
+        4
     );
 
     assert_eq!(
         fixture.repository.reset_embeddings().await.expect("reset"),
-        2
+        4
     );
     assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM memory_vectors"), 0);
 }
@@ -228,43 +281,51 @@ async fn rejects_wrong_dimensions_and_skips_deleted_memories() {
 }
 
 #[tokio::test]
-async fn forgetting_cascades_to_answers_that_recalled_the_source() {
+async fn forgetting_an_exchange_keeps_darrens_words_in_those_that_recalled_it() {
     let fixture = Fixture::open("cascade").await;
     let cat = fixture.remember("My cat is Miso.", "Noted.", &[]).await;
     let derived = fixture
         .remember("What is my cat called?", "Your cat Miso.", &[cat])
         .await;
+    let second_hand = fixture
+        .remember("Say it again.", "Still Miso.", &[derived])
+        .await;
     let unrelated = fixture.remember("I like hiking.", "Noted.", &[]).await;
-    let (cat_memory, _) = fixture
-        .repository
-        .pending_embeddings(MODEL, 1)
-        .await
-        .expect("pending")[0]
-        .clone();
-    fixture
-        .repository
-        .store_embedding(cat_memory, MODEL, unit_vector(0))
-        .await
-        .expect("vector stores");
+    for (axis, (id, _)) in fixture.pending().await.into_iter().enumerate() {
+        fixture.embed(id, unit_vector(axis)).await;
+    }
+    let cat_memory = fixture.keyword("\"miso\"").await[0];
 
     let receipt = fixture
         .repository
         .forget_memory(cat_memory)
         .await
         .expect("forget runs");
-    assert_eq!(receipt.forgotten_sources, 2);
-    assert_eq!(receipt.forgotten_memories, 2);
-    assert_eq!(receipt.affected_turns, 2);
+    assert_eq!(receipt.forgotten_sources, 1);
+    assert_eq!(receipt.forgotten_memories, 1);
+    assert_eq!(receipt.affected_turns, 3);
 
-    assert!(fixture.keyword("\"miso\"").await.is_empty());
-    assert_eq!(fixture.keyword("\"hiking\"").await.len(), 1);
-    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM memory_vectors"), 0);
+    // The forgotten exchange keeps nothing. Those built on it lose Jarvis's
+    // replies, which could repeat it, and keep what Darren said.
+    assert_eq!(
+        fixture.listed(None).await,
+        [
+            (unrelated, "User: I like hiking.\nJarvis: Noted.".to_owned()),
+            (second_hand, "Say it again.".to_owned()),
+            (derived, "What is my cat called?".to_owned()),
+        ]
+    );
+    assert!(fixture.listed(Some("miso")).await.is_empty());
+    assert_eq!(fixture.keyword("\"again\"").await.len(), 1);
+    // Two rows of `unrelated`, and Darren's words in the two that depended on it.
+    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM memory_vectors"), 4);
     assert_eq!(
         fixture.sql_count("SELECT COUNT(*) FROM sources WHERE state = 'forgotten'"),
-        2
+        1
     );
+    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM source_links"), 2);
     // Archived turns themselves are kept.
-    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM turns"), 3);
+    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM turns"), 4);
 
     let again = fixture
         .repository
@@ -272,11 +333,43 @@ async fn forgetting_cascades_to_answers_that_recalled_the_source() {
         .await
         .expect("forget runs");
     assert!(again.is_empty());
-    let _ = (derived, unrelated);
 }
 
 #[tokio::test]
-async fn an_answer_built_on_a_forgotten_source_is_not_remembered() {
+async fn replacing_an_import_keeps_darrens_words_in_what_recalled_it() {
+    let fixture = Fixture::open("replace").await;
+    let import = |text: &str| {
+        fixture.repository.import_source(
+            "/notes/garden.md".to_owned(),
+            "garden.md".to_owned(),
+            text.to_owned(),
+        )
+    };
+    let first = import("Tomatoes need sun.").await.expect("import runs");
+    let asked = fixture
+        .remember(
+            "What do tomatoes need?",
+            "Full sunshine.",
+            &[first.source_id],
+        )
+        .await;
+
+    import("Tomatoes need shade.").await.expect("import runs");
+
+    assert!(fixture.keyword("\"sunshine\"").await.is_empty());
+    assert!(fixture.listed(Some("sunshine")).await.is_empty());
+    assert_eq!(
+        fixture.listed(Some("what do")).await,
+        [(asked, "What do tomatoes need?".to_owned())]
+    );
+    assert_eq!(
+        fixture.sql_count("SELECT COUNT(*) FROM sources WHERE state = 'active'"),
+        2
+    );
+}
+
+#[tokio::test]
+async fn an_answer_built_on_a_forgotten_source_keeps_only_darrens_words() {
     let fixture = Fixture::open("suppressed").await;
     let cat = fixture.remember("My cat is Miso.", "Noted.", &[]).await;
     fixture
@@ -285,30 +378,31 @@ async fn an_answer_built_on_a_forgotten_source_is_not_remembered() {
         .await
         .expect("forget runs");
 
-    let receipt = fixture
-        .archive
-        .append_turn(
-            "What is my cat called?",
-            ArchiveOutcome::Completed("Miso.".to_owned()),
-            MemoryEligibility::Eligible,
-            &[cat],
-        )
-        .await
-        .expect("turn is archived");
-    assert_eq!(receipt.memory, MemorySaveState::Suppressed);
-    assert_eq!(fixture.sql_count("SELECT COUNT(*) FROM memories"), 0);
-
-    let unknown = fixture
-        .archive
-        .append_turn(
-            "Hello",
-            ArchiveOutcome::Completed("Hi.".to_owned()),
-            MemoryEligibility::Eligible,
-            &[SourceId(9_999)],
-        )
-        .await
-        .expect("turn is archived");
-    assert_eq!(unknown.memory, MemorySaveState::Suppressed);
+    for (prompt, dependency) in [("What is my cat called?", cat), ("Hello", SourceId(9_999))] {
+        let receipt = fixture
+            .archive
+            .append_turn(
+                prompt,
+                ArchiveOutcome::Completed("Miso.".to_owned()),
+                MemoryEligibility::Eligible,
+                &[dependency],
+            )
+            .await
+            .expect("turn is archived");
+        assert_eq!(receipt.memory, MemorySaveState::Suppressed);
+        let source = receipt.source_id.expect("an eligible turn has a source");
+        let listed = fixture.listed(None).await;
+        assert_eq!(listed.first(), Some(&(source, prompt.to_owned())));
+    }
+    assert_eq!(fixture.listed(None).await.len(), 2);
+    assert_eq!(
+        fixture.sql_count("SELECT COUNT(*) FROM memories WHERE conversation_text = 'exchange'"),
+        0
+    );
+    assert_eq!(
+        fixture.sql_count("SELECT COUNT(*) FROM sources WHERE state = 'active'"),
+        2
+    );
 }
 
 #[tokio::test]
@@ -455,4 +549,211 @@ async fn imports_may_be_at_most_one_mebibyte() {
             .await,
         Err(StorageError::SourceTooLarge(_))
     ));
+}
+
+#[tokio::test]
+async fn an_ordinary_search_reads_only_what_darren_said() {
+    let fixture = Fixture::open("darrens-words").await;
+    fixture
+        .remember(
+            "  Which film should I watch?  ",
+            "I recommend Casablanca.",
+            &[],
+        )
+        .await;
+    for (axis, (id, _)) in fixture.pending().await.into_iter().enumerate() {
+        fixture.embed(id, unit_vector(axis)).await;
+    }
+
+    assert!(fixture.keyword("\"casablanca\"").await.is_empty());
+    let by_word = fixture.keyword("\"film\"").await;
+    assert_eq!(fixture.texts(by_word).await, ["Which film should I watch?"]);
+    // The query is the exchange's own vector.
+    let by_meaning = fixture
+        .repository
+        .search_vector(unit_vector(1), MODEL, 10)
+        .await
+        .expect("vector search runs")
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        fixture.texts(by_meaning).await,
+        ["Which film should I watch?"]
+    );
+}
+
+#[tokio::test]
+async fn exchanges_never_take_the_places_of_darrens_words_in_a_search() {
+    let fixture = Fixture::open("places").await;
+    let sister = "My sister is moving to Perth in March.";
+    fixture.remember(sister, "Noted.", &[]).await;
+    // Darren's vector is the farther one: cosine 0 to the query.
+    let darrens = fixture.pending().await[0].0;
+    fixture.embed(darrens, unit_vector(1)).await;
+    // More exchanges than a search returns, each nearer by both measures.
+    for _ in 0..25 {
+        fixture
+            .remember("Tell me something.", "Perth Perth Perth Perth.", &[])
+            .await;
+        let newest_exchange =
+            fixture.sql_count("SELECT MAX(id) FROM memories WHERE conversation_text = 'exchange'");
+        fixture
+            .embed(MemoryId(newest_exchange), unit_vector(0))
+            .await;
+    }
+
+    let by_word = fixture
+        .repository
+        .search_keyword("\"perth\"".to_owned(), 20)
+        .await
+        .expect("keyword search runs");
+    assert_eq!(by_word, [darrens]);
+    let by_meaning = fixture
+        .repository
+        .search_vector(unit_vector(0), MODEL, 20)
+        .await
+        .expect("vector search runs");
+    assert_eq!(
+        by_meaning.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        [darrens]
+    );
+}
+
+#[tokio::test]
+async fn the_vector_filter_holds_past_one_chunk_of_the_vector_table() {
+    let fixture = Fixture::open("vector-chunks").await;
+    let source = fixture.remember("Seed.", "Noted.", &[]).await;
+    // vec0 keeps 1,024 vectors to a chunk: fill one with nearer exchanges, so
+    // that Darren's words land in the next.
+    let connection = rusqlite::Connection::open(&fixture.path).expect("fixture database opens");
+    let near = crate::storage::sqlite_vec::vector_blob(&unit_vector(0));
+    let transaction = connection
+        .unchecked_transaction()
+        .expect("transaction starts");
+    for _ in 0..1_030 {
+        transaction
+            .execute(
+                "INSERT INTO memories
+                     (source_id, kind, text, created_at_unix_ms, embedding_model,
+                      conversation_text)
+                 VALUES (?1, 'excerpt', 'filler', 1, ?2, 'exchange')",
+                rusqlite::params![source.0, MODEL],
+            )
+            .expect("filler inserts");
+        transaction
+            .execute(
+                "INSERT INTO memory_vectors (rowid, embedding, is_exchange) VALUES (?1, ?2, 1)",
+                rusqlite::params![transaction.last_insert_rowid(), near],
+            )
+            .expect("filler vector inserts");
+    }
+    transaction.commit().expect("filler commits");
+    let darrens = fixture.pending().await[0].0;
+    fixture.embed(darrens, unit_vector(1)).await;
+
+    let hits = fixture
+        .repository
+        .search_vector(unit_vector(0), MODEL, 20)
+        .await
+        .expect("vector search runs");
+    assert_eq!(
+        hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        [darrens]
+    );
+}
+
+#[tokio::test]
+async fn the_list_and_the_counts_show_each_exchange_once() {
+    let fixture = Fixture::open("once").await;
+    let long_reply = format!(
+        "{}The last word is zebra.",
+        "This sentence fills the answer. ".repeat(60)
+    );
+    let story = fixture
+        .remember("Tell me a story about a zoo.", &long_reply, &[])
+        .await;
+    let cat = fixture.remember("My cat is Miso.", "Noted.", &[]).await;
+    let import = fixture
+        .repository
+        .import_source(
+            "/notes/long.md".to_owned(),
+            "long.md".to_owned(),
+            "A line of the zoo notes. ".repeat(80),
+        )
+        .await
+        .expect("import runs");
+    assert_eq!(import.chunks, 2);
+
+    // Newest first; the import keeps one row per chunk.
+    let listed = fixture.listed(None).await;
+    assert_eq!(
+        listed.iter().map(|(source, _)| *source).collect::<Vec<_>>(),
+        [import.source_id, import.source_id, cat, story]
+    );
+    assert_eq!(listed[2].1, "User: My cat is Miso.\nJarvis: Noted.");
+    assert!(listed[3].1.starts_with("User: Tell me a story"));
+    // A filter shows the chunk that matches, so what only Jarvis said is found.
+    let zebra = fixture.listed(Some("ZEBRA")).await;
+    assert_eq!(zebra.len(), 1);
+    assert_eq!(zebra[0].0, story);
+    assert!(zebra[0].1.ends_with("The last word is zebra."));
+    assert_eq!(fixture.listed(Some("miso")).await.len(), 1);
+
+    let stats = fixture.repository.stats(MODEL).await.expect("stats load");
+    assert_eq!(stats.memories, 4);
+    assert_eq!(stats.conversation_sources, 2);
+    assert_eq!(stats.import_sources, 1);
+    assert_eq!(
+        stats.pending_embeddings as i64,
+        fixture.sql_count("SELECT COUNT(*) FROM memories")
+    );
+
+    let receipt = fixture
+        .repository
+        .forget_source(story)
+        .await
+        .expect("forget runs");
+    assert_eq!(receipt.forgotten_memories, 1);
+}
+
+#[tokio::test]
+async fn a_source_with_no_memory_is_not_counted_as_a_conversation() {
+    let fixture = Fixture::open("empty-source").await;
+    fixture.remember("My cat is Miso.", "Noted.", &[]).await;
+    // What v8 leaves of an old timer reminder.
+    rusqlite::Connection::open(&fixture.path)
+        .expect("fixture database opens")
+        .execute("DELETE FROM memories", [])
+        .expect("memories delete");
+
+    let stats = fixture.repository.stats(MODEL).await.expect("stats load");
+    assert_eq!(stats.memories, 0);
+    assert_eq!(stats.conversation_sources, 0);
+}
+
+#[tokio::test]
+async fn a_re_embedded_memory_stays_out_of_or_in_ordinary_search() {
+    let fixture = Fixture::open("re-embed").await;
+    fixture.remember("I like hiking.", "Noted.", &[]).await;
+    for round in 0..2 {
+        let pending = fixture.pending().await;
+        assert_eq!(pending.len(), 2, "round {round}");
+        for (id, _) in &pending {
+            fixture.embed(*id, unit_vector(0)).await;
+            // Storing over an existing vector replaces it.
+            fixture.embed(*id, unit_vector(0)).await;
+        }
+        let hits = fixture
+            .repository
+            .search_vector(unit_vector(0), MODEL, 10)
+            .await
+            .expect("vector search runs");
+        assert_eq!(
+            hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [pending[0].0],
+            "round {round}"
+        );
+        fixture.repository.reset_embeddings().await.expect("reset");
+    }
 }

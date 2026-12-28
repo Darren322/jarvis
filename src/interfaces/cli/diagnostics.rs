@@ -26,7 +26,7 @@ pub(super) fn report_turn_warnings(
     }
     if matches!(memory_state, Some(MemorySaveState::Suppressed)) {
         eprintln!(
-            "This answer used a memory that was forgotten while it ran, so it was not remembered."
+            "This answer used a memory that was forgotten while it ran, so the answer was not remembered."
         );
     }
 }

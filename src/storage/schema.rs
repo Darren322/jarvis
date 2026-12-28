@@ -1,8 +1,8 @@
 use rusqlite::{Transaction, TransactionBehavior, params};
 
-use super::chunking::{MAX_CHUNK_BYTES, conversation_text, split};
+use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 7;
+pub(super) const SCHEMA_VERSION: i64 = 8;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -38,6 +38,16 @@ const MIGRATE_V5_TO_V6: &str = include_str!("migrations/v6.sql");
 /// pending and running timers and the label length are enforced by the callers
 /// (`storage/timers/`, the timer tool), so changing one never needs a table rebuild.
 const MIGRATE_V6_TO_V7: &str = include_str!("migrations/v7.sql");
+
+/// v8 marks a conversation memory as Darren's words (`user`) or the whole
+/// exchange (`exchange`); imports and extracted facts have no marker. Every
+/// conversation memory that exists is a whole exchange.
+const MARK_V8_EXCHANGES: &str = include_str!("migrations/v8_mark_exchanges.sql");
+
+/// A vector search takes its nearest rows before any join, so the vector table
+/// itself has to know which rows are exchanges. vec0 cannot add a column: the
+/// table is rebuilt around the vectors it holds.
+const REBUILD_V8_VECTORS: &str = include_str!("migrations/v8_rebuild_vectors.sql");
 
 pub(super) enum OpenResult {
     Ready(i64),
@@ -79,6 +89,9 @@ pub(super) fn initialize(
     }
     if version < 7 {
         transaction.execute_batch(MIGRATE_V6_TO_V7)?;
+    }
+    if version < 8 {
+        migrate_v7_to_v8(&transaction)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 
@@ -154,7 +167,7 @@ fn migrate_v3_to_v4(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error
     };
     for (source_id, created_at, user_text, assistant_text) in turns {
         for chunk in split(
-            &conversation_text(&user_text, &assistant_text),
+            &conversation_text_v4(&user_text, &assistant_text),
             MAX_CHUNK_BYTES,
         ) {
             transaction.execute(
@@ -186,6 +199,166 @@ fn migrate_v3_to_v4(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error
     )?;
 
     transaction.execute_batch(DROP_V3_TABLES)
+}
+
+/// `chunking::conversation_text` as it was when v4 was written. Frozen, so that
+/// an old migration keeps its output.
+fn conversation_text_v4(user_text: &str, assistant_text: &str) -> String {
+    format!(
+        "User: {}\nJarvis: {}",
+        user_text.trim(),
+        assistant_text.trim()
+    )
+}
+
+/// Keeps Darren's words as a memory of their own beside each exchange, so that an
+/// ordinary search never reads what Jarvis said (memory-quality D1), and stops
+/// old timer reminders from being memories (D2).
+fn migrate_v7_to_v8(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    transaction.execute_batch(MARK_V8_EXCHANGES)?;
+    // Before the vector table is rebuilt: the delete trigger removes their vectors.
+    drop_reminder_memories(transaction)?;
+    transaction.execute_batch(REBUILD_V8_VECTORS)?;
+    add_user_words(transaction)
+}
+
+/// Deletes the memories of every archived timer reminder and marks its turn
+/// examined, or the noting pass would still read Jarvis's line as Darren's. The
+/// source and its links stay as they are.
+fn drop_reminder_memories(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    let turns = {
+        let mut statement = transaction.prepare("SELECT id, user_text FROM turns")?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (turn_id, user_text) in turns {
+        if !is_reminder_before_v8(&user_text) {
+            continue;
+        }
+        transaction.execute(
+            "DELETE FROM memories WHERE source_id IN (SELECT id FROM sources WHERE turn_id = ?1)",
+            [turn_id],
+        )?;
+        transaction.execute(
+            "UPDATE turns SET facts_examined = 1 WHERE id = ?1",
+            [turn_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds the `user` memory of every exchange, from the archived turn. The new rows
+/// have no vector yet; idle passes embed them.
+fn add_user_words(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    let turns = {
+        let mut statement = transaction.prepare(
+            "SELECT s.id, s.created_at_unix_ms, t.user_text
+             FROM sources s JOIN turns t ON t.id = s.turn_id
+             WHERE EXISTS (SELECT 1 FROM memories m
+                           WHERE m.source_id = s.id AND m.conversation_text = 'exchange')
+             ORDER BY s.id",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (source_id, created_at, user_text) in turns {
+        for chunk in split(&user_text, MAX_CHUNK_BYTES) {
+            transaction.execute(
+                "INSERT INTO memories
+                     (source_id, kind, text, created_at_unix_ms, conversation_text)
+                 VALUES (?1, 'excerpt', ?2, ?3, 'user')",
+                params![source_id, chunk, created_at],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `prompt` is a timer reminder that was archived before v8. These are the
+/// forms `reminder_prompt` has had, frozen here (storage cannot import from
+/// features): `My timer['<label>'][, set at 3:05 pm,] <ended>. <ask>`. The whole
+/// prompt has to match, so a sentence of Darren's that starts alike is kept.
+fn is_reminder_before_v8(prompt: &str) -> bool {
+    // Since `aa2dba8` the ask tells whether there was a label; before it, it did not.
+    let asks = [
+        (
+            ". Tell me now that it is up and what it was for, in a sentence or two.",
+            Some(true),
+        ),
+        (
+            ". Tell me now that it is up, in a sentence or two.",
+            Some(false),
+        ),
+        (". Remind me in a sentence or two.", None),
+    ];
+    let Some((rest, has_label)) = asks
+        .into_iter()
+        .find_map(|(ask, has_label)| Some((prompt.strip_suffix(ask)?, has_label)))
+    else {
+        return false;
+    };
+    let Some(rest) = without_ending(rest) else {
+        return false;
+    };
+    match without_set_time(rest)
+        .unwrap_or(rest)
+        .strip_prefix("My timer")
+    {
+        Some("") => has_label != Some(true),
+        Some(tail) => {
+            has_label != Some(false)
+                && tail
+                    .strip_prefix(" '")
+                    .and_then(|tail| tail.strip_suffix('\''))
+                    .is_some_and(|label| !label.is_empty())
+        }
+        None => false,
+    }
+}
+
+/// `text` without "has just ended" or "ended <how long> ago, while you were off".
+fn without_ending(text: &str) -> Option<&str> {
+    if let Some(rest) = text.strip_suffix(" has just ended") {
+        return Some(rest);
+    }
+    let late = text.strip_suffix(" ago, while you were off")?;
+    let rest = if let Some(rest) = late
+        .strip_suffix(" less than a minute")
+        .or_else(|| late.strip_suffix(" 1 minute"))
+    {
+        rest
+    } else {
+        let (rest, minutes) = late.strip_suffix(" minutes")?.rsplit_once(' ')?;
+        if !is_number(minutes) {
+            return None;
+        }
+        rest
+    };
+    rest.strip_suffix(" ended")
+}
+
+/// `text` without a trailing ", set at 3:05 pm,".
+fn without_set_time(text: &str) -> Option<&str> {
+    let text = text
+        .strip_suffix(" am,")
+        .or_else(|| text.strip_suffix(" pm,"))?;
+    let (rest, clock) = text.rsplit_once(", set at ")?;
+    let (hour, minute) = clock.split_once(':')?;
+    (is_number(hour) && is_number(minute)).then_some(rest)
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(super) fn create_session(
