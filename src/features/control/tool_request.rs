@@ -38,6 +38,16 @@ const CLOCK_QUESTIONS: &[&str] = &[
     "the current date",
     "what month is it",
     "what year is it",
+    "what day is it tomorrow",
+    "what day is tomorrow",
+    "what day will it be tomorrow",
+    "what day of the week is it tomorrow",
+    "what is the date tomorrow",
+    "what the date tomorrow",
+    "whats the date tomorrow",
+    "what date is it tomorrow",
+    "what date is tomorrow",
+    "tomorrow date",
     "the date and time",
     "the time and date",
 ];
@@ -58,8 +68,8 @@ const PI_STATUS_QUESTIONS: &[&str] = &[
 ];
 
 /// Words that may follow a question without changing it. Anything else does
-/// change it: "what time is it in Tokyo" is not for the Pi's clock, and for "what day
-/// is it tomorrow" Gemma was given today's date and said that was tomorrow's.
+/// change it: "what time is it in Tokyo" is not for the Pi's clock. "Tomorrow" is not
+/// one of these, because only the date questions can be asked about it.
 const TRAILING_WORDS: &[&str] = &["now", "right", "today", "please", "jarvis"];
 
 /// Whether `prompt` asks for something only a tool can answer or do.

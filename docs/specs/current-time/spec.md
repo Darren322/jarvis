@@ -1,7 +1,7 @@
 # Jarvis knows the time
 
 Status: active
-Resume here: 02 (clock and Pi status questions must call a tool) is in review on `dev`, uncommitted: Darren reviews and commits it, then deploy it to the Pi. 01 is done and on the Pi.
+Resume here: 02 (clock and Pi status questions must call a tool) and 03 (tomorrow's date) are in review on `dev`, uncommitted: Darren reviews and commits them, then deploy them to the Pi. 01 is done and on the Pi.
 
 Written 2026-11-21 from Darren's decisions. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -23,6 +23,7 @@ Settled with Darren on 2026-11-21 ("okay sure ig").
 | D2 | **`jiff` reads the clock and the time zone** (`jiff = "=0.2.37"`, default features, approved by Darren). On the Pi it reads the system zone from `/etc/localtime` and the zone data from `/usr/share/zoneinfo`; nothing is bundled. std cannot give local time. |
 | D3 | **Output:** one small JSON object with the local time, the weekday, the date and the time zone, shaped like `system_status`'s output. The model turns it into speech. |
 | D4 | **Clock and Pi status questions must call a tool** (Darren, 2026-12-28, "lets do both"). With any fact saved Gemma invented the time, and no wording or place tried for the facts fixed it (ticket 02). Forced for whole questions only (`control::must_call_tool`), not for every prompt with "time" in it. |
+| D5 | **`part: "date"` returns today and tomorrow, each labelled** (2026-12-28, ticket 03). Given only today, Gemma called it tomorrow; a separate `part` for tomorrow was not picked reliably. |
 
 ## Testing Decisions
 

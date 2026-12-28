@@ -179,12 +179,15 @@ fn current_time_tool_has_expected_contract() {
 
 #[test]
 fn each_part_returns_only_what_it_names() {
-    let at = || format_current_time(&zoned("2026-11-21T19:38:00[Asia/Singapore]"));
+    let now = zoned("2026-11-21T19:38:00[Asia/Singapore]");
     let cases = [
         (TimePart::Time, json!({ "time": "7:38 PM" })),
         (
             TimePart::Date,
-            json!({ "weekday": "Saturday", "date": "21 November 2026" }),
+            json!({
+                "today": { "weekday": "Saturday", "date": "21 November 2026" },
+                "tomorrow": { "weekday": "Sunday", "date": "22 November 2026" }
+            }),
         ),
         (
             TimePart::All,
@@ -198,7 +201,57 @@ fn each_part_returns_only_what_it_names() {
         ),
     ];
     for (part, expected) in cases {
-        assert_eq!(answer(at(), part), expected, "{part:?}");
+        assert_eq!(answer(&now, part), expected, "{part:?}");
+    }
+}
+
+#[test]
+fn tomorrow_is_the_next_calendar_day() {
+    // (now, tomorrow's weekday, tomorrow's date)
+    let cases = [
+        (
+            "2026-12-28T00:00:00[Asia/Singapore]",
+            "Tuesday",
+            "29 December 2026",
+        ),
+        (
+            "2026-12-28T23:59:59[Asia/Singapore]",
+            "Tuesday",
+            "29 December 2026",
+        ),
+        (
+            "2026-11-30T12:00:00[Asia/Singapore]",
+            "Tuesday",
+            "1 December 2026",
+        ),
+        (
+            "2026-12-31T23:59:00[Asia/Singapore]",
+            "Friday",
+            "1 January 2027",
+        ),
+        (
+            "2027-02-28T12:00:00[Asia/Singapore]",
+            "Monday",
+            "1 March 2027",
+        ),
+        (
+            "2028-02-28T12:00:00[Asia/Singapore]",
+            "Tuesday",
+            "29 February 2028",
+        ),
+        // The clocks go back that night, so 24 hours later is still 1 November.
+        (
+            "2026-11-01T00:30:00[America/New_York]",
+            "Monday",
+            "2 November 2026",
+        ),
+    ];
+    for (now, weekday, date) in cases {
+        assert_eq!(
+            answer(&zoned(now), TimePart::Date)["tomorrow"],
+            json!({ "weekday": weekday, "date": date }),
+            "{now}"
+        );
     }
 }
 

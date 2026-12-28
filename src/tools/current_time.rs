@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use jiff::Zoned;
+use jiff::{ToSpan, Zoned, civil::Date};
 use rig_agent::tool::{Tool, ToolContext};
 use rig_core::serde_json::{Value, json};
 use serde::Serialize;
@@ -34,7 +34,7 @@ pub struct CurrentTimeArgs {
 pub enum TimePart {
     /// The time of day only.
     Time,
-    /// The weekday and the date only.
+    /// The weekday and the date only, for today and for tomorrow.
     Date,
     /// Everything, with the time zone.
     #[default]
@@ -71,13 +71,29 @@ pub(crate) fn format_current_time(now: &Zoned) -> CurrentTime {
     }
 }
 
-/// The part of `reading` that `part` asks for, as the tool's JSON output.
-pub(crate) fn answer(reading: CurrentTime, part: TimePart) -> Value {
+/// The part of the clock at `now` that `part` asks for, as the tool's JSON output.
+///
+/// `date` names both days: given only today's, Gemma said it was tomorrow's
+/// ("It will be Monday tomorrow", on a Monday). A `part` for tomorrow alone did
+/// not work, because Gemma still picked `date` for "What's tomorrow's date?"
+/// (measured on the Pi on 2026-12-28; current-time ticket 03).
+pub(crate) fn answer(now: &Zoned, part: TimePart) -> Value {
     match part {
-        TimePart::Time => json!({ "time": reading.time }),
-        TimePart::Date => json!({ "weekday": reading.weekday, "date": reading.date }),
-        TimePart::All => json!(reading),
+        TimePart::Time => json!({ "time": format_current_time(now).time }),
+        TimePart::Date => {
+            let today = now.date();
+            json!({ "today": day(today), "tomorrow": day(today.saturating_add(1.day())) })
+        }
+        TimePart::All => json!(format_current_time(now)),
     }
+}
+
+/// One calendar day as the model is told it.
+fn day(date: Date) -> Value {
+    json!({
+        "weekday": date.strftime(WEEKDAY_FORMAT).to_string(),
+        "date": date.strftime(DATE_FORMAT).to_string(),
+    })
 }
 
 /// Tells the model the real time, so it never guesses it.
@@ -118,7 +134,7 @@ impl Tool for CurrentTimeTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        Ok(answer(format_current_time(&Zoned::now()), args.part))
+        Ok(answer(&Zoned::now(), args.part))
     }
 }
 
