@@ -135,6 +135,7 @@ impl MemoryService {
             prompt,
             &TimeZone::system(),
             &ordered,
+            &candidates.keyword,
             hydrated,
             excluded,
         ))

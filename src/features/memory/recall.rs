@@ -1,12 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet, VecDeque},
+};
 
 use jiff::{Timestamp, tz::TimeZone};
 use rig_core::completion::Document;
 
 use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind, Speaker};
 
-/// Candidates fetched from each index before fusion.
-pub(super) const SEARCH_LIMIT: usize = 20;
+/// Candidates fetched from each index before fusion: the most storage allows. The
+/// newest statement may rank low, and questions are dropped only after the search.
+pub(super) const SEARCH_LIMIT: usize = 50;
 /// A search hands the model at most this many memories, and at most
 /// [`MAX_CONTEXT_BYTES`] of them. The model reads about 58 tokens a second on the
 /// Pi and recalled text is never in its cache, so five memories (4,096 bytes) cost
@@ -647,10 +651,15 @@ impl Candidates {
 
 /// Turns fused, hydrated memories into bounded run-local Rig documents for the
 /// run that answers `prompt`. Exchanges are dated in `time_zone`.
+///
+/// The first memory accepted is the best match in fused order. After it the
+/// `keyword` matches come first, newest first, so a newer statement is not lost
+/// behind older ones; the rest, and equal times, keep their fused order.
 pub(super) fn select_context(
     prompt: &str,
     time_zone: &TimeZone,
     ordered: &[MemoryId],
+    keyword: &[MemoryId],
     hydrated: Vec<RecalledMemory>,
     excluded_sources: &[SourceId],
 ) -> (Vec<Document>, Vec<SourceId>) {
@@ -659,18 +668,18 @@ pub(super) fn select_context(
         .into_iter()
         .map(|memory| (memory.id, memory))
         .collect::<HashMap<_, _>>();
+    let mut waiting = ordered
+        .iter()
+        .filter_map(|id| by_id.remove(id))
+        .collect::<VecDeque<_>>();
     let mut seen_text = HashSet::new();
     let mut documents = Vec::new();
     let mut source_ids = Vec::new();
     let mut bytes = 0usize;
 
-    for id in ordered {
-        if documents.len() >= MAX_CONTEXT_DOCUMENTS {
-            break;
-        }
-        let Some(memory) = by_id.remove(id) else {
-            continue;
-        };
+    while documents.len() < MAX_CONTEXT_DOCUMENTS
+        && let Some(memory) = waiting.pop_front()
+    {
         // Sources already in the active history are in the model's context. A
         // memory that is passed over must not mark its text as seen: an import
         // may say the same.
@@ -696,6 +705,17 @@ pub(super) fn select_context(
         documents.push(document);
         if !source_ids.contains(&source_id) {
             source_ids.push(source_id);
+        }
+        // Reached once with one document: every skip above continues.
+        if documents.len() == 1 {
+            // `None`, for a match by meaning alone, sorts after every time.
+            waiting.make_contiguous().sort_by_key(|memory| {
+                Reverse(
+                    keyword
+                        .contains(&memory.id)
+                        .then_some(memory.source_created_at_unix_ms),
+                )
+            });
         }
     }
     (documents, source_ids)

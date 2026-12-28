@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: 01 to 04 and 06 are done. 05 is deployed (`e4d8e1d`) and waits for Darren's voice check. M1 still fails on his data; see its Comments.
+Resume here: 07 (the newest statement gets a place) is done and M1 passes on a copy of Darren's data. 08 (say the newer of two that disagree) is being built. Both are deployed together. 01 to 04 and 06 are done. 05 is deployed (`e4d8e1d`) and waits for Darren's voice check, which he will do later.
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -42,6 +42,7 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 | D3 | **Old migrations keep their output.** `migrate_v3_to_v4` calls `conversation_text`, so it gets its own frozen copy before that function changes. | AGENTS, "Changing the schema" |
 | D4 | **A search uses the topic,** with the asking words taken out ("remember", "said", "did I tell you"). Without this, D1 and P2 together would find nothing for M1 and M2. | Follows from US2, measured |
 | D5 | **Jarvis remembers its own replies, and looks there only when asked what it said** ("What film did you recommend last time?", "What did you tell me about the car?"). That search matches the whole exchange, because the topic is often only in Darren's question, and the model is told that the words are its own earlier reply and may be wrong. "What did you say?" with no topic asks for a repeat and searches nothing. | Darren, 2026-12-28: "i wld like jarvis to remember his own reply" |
+| D6 | **Newer statements win only as a tie-breaker.** The best match keeps one of the two places. The newest other statement with every word of the topic takes the second (07). | Darren, 2026-12-29: "yes" |
 | P1 | **Existing memories are rebuilt.** Schema v8 marks every active conversation memory as a whole exchange and adds one with Darren's side only; old reminder turns lose theirs. Idle passes embed the new ones. The database is backed up first. | Darren, 2026-12-28 |
 | P2 | **A search skips a memory that is only a question.** They stay stored and listed. 155 of the 431 stored prompts look like questions, and there are only 2 places. Accepted cost: "What did I ask you yesterday?" finds nothing. | Darren, 2026-12-28 |
 | P3 | **A search skips a memory that repeats the current question** word for word, ignoring case and punctuation. | Darren, 2026-12-28 |

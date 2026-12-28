@@ -211,6 +211,45 @@ async fn a_question_about_something_darren_said_finds_the_statement_by_keyword()
 }
 
 #[tokio::test]
+async fn the_newest_statement_is_recalled_beside_the_best_match() {
+    let server = embedding_server(503).await;
+    // With no vectors the order is BM25's, which puts the shorter first.
+    let (path, archive, memory, best) =
+        open_with_statement("newest-statement", &server.uri(), "My sister, my sister").await;
+    let older = remember(&archive, "My sister is called Mei", "Noted, master.").await;
+    let newest = remember(
+        &archive,
+        "My sister told me over dinner that she is moving to Perth some time in March",
+        "Noted, master.",
+    )
+    .await;
+    // Turns can be archived within one millisecond, so the times are set here.
+    let connection = rusqlite::Connection::open(&path).expect("database opens");
+    for (source, said_at) in [(best, 1_000), (older, 2_000), (newest, 3_000)] {
+        connection
+            .execute(
+                "UPDATE sources SET created_at_unix_ms = ?2 WHERE id = ?1",
+                [source.0, said_at],
+            )
+            .expect("time is set");
+    }
+    drop(connection);
+
+    let recall = memory
+        .recall(
+            "Do you remember what I said about my sister?",
+            Speaker::Darren,
+            &[],
+        )
+        .await;
+    assert_eq!(recall.source_ids, vec![best, newest]);
+
+    drop(memory);
+    drop(archive);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn yesterdays_question_is_not_handed_back_as_an_answer() {
     let server = embedding_server(503).await;
     let (path, archive, memory, _) =

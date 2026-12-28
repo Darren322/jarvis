@@ -26,7 +26,7 @@ fn rendered_exchanges(replies: &[&str]) -> Vec<String> {
         .map(|(id, reply)| exchange(id, "Which film?", reply))
         .collect::<Vec<_>>();
     let ordered = hydrated.iter().map(|memory| memory.id).collect::<Vec<_>>();
-    let (documents, _) = select_context("", &UTC, &ordered, hydrated, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, &[], hydrated, &[]);
     documents.iter().map(ToString::to_string).collect()
 }
 
@@ -88,7 +88,7 @@ fn context_follows_fused_order_and_skips_excluded_and_duplicate_text() {
         // Memory 4 was forgotten after search, so it is missing here.
     ];
 
-    let (documents, sources) = select_context("", &UTC, &ordered, hydrated, &[SourceId(30)]);
+    let (documents, sources) = select_context("", &UTC, &ordered, &[], hydrated, &[SourceId(30)]);
 
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "1");
@@ -104,7 +104,7 @@ fn a_search_keeps_at_most_two_memories() {
         let hydrated = (1..=available)
             .map(|id| memory(id, id, &format!("memory number {id}")))
             .collect();
-        let (documents, sources) = select_context("", &UTC, &ordered, hydrated, &[]);
+        let (documents, sources) = select_context("", &UTC, &ordered, &[], hydrated, &[]);
         assert_eq!(documents.len(), kept, "{available} available");
         assert_eq!(sources.len(), kept, "{available} available");
     }
@@ -113,7 +113,7 @@ fn a_search_keeps_at_most_two_memories() {
 #[test]
 fn a_search_keeps_at_most_1024_bytes_of_documents() {
     // The bytes counted are the rendered document, so measure its fixed overhead.
-    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], &[], vec![memory(1, 1, "x")], &[]);
     let overhead = probe[0].to_string().len() - 1;
     // Two documents of 512 bytes each: 1,024 in total.
     let text_of = |letter: &str, extra: usize| letter.repeat(512 - overhead + extra);
@@ -123,7 +123,7 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 0)),
     ];
-    let (documents, _) = select_context("", &UTC, &ordered, exactly, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, &[], exactly, &[]);
     assert_eq!(documents.len(), 2);
     assert_eq!(
         documents.iter().map(|d| d.to_string().len()).sum::<usize>(),
@@ -135,14 +135,53 @@ fn a_search_keeps_at_most_1024_bytes_of_documents() {
         memory(1, 1, &text_of("a", 0)),
         memory(2, 2, &text_of("b", 1)),
     ];
-    let (documents, _) = select_context("", &UTC, &ordered, one_over, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, &[], one_over, &[]);
     assert_eq!(documents.len(), 1);
 
     // A document too big for the budget is skipped, and a smaller one after it still fits.
     let oversized = vec![memory(1, 1, &text_of("a", 600)), memory(2, 2, "small")];
-    let (documents, _) = select_context("", &UTC, &ordered, oversized, &[]);
+    let (documents, _) = select_context("", &UTC, &ordered, &[], oversized, &[]);
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].id, "2");
+}
+
+#[rustfmt::skip]
+#[test]
+fn the_second_place_goes_to_the_newest_other_keyword_match() {
+    const STATED: &str = "statement";
+    const ASKED: &str = "Where did I park?";
+    // (case, memories in fused order as (id, said at, text), keyword matches, kept)
+    type Case = (&'static str, &'static [(i64, i64, &'static str)], &'static [i64], [i64; 2]);
+    let cases: &[Case] = &[
+        ("the best match, then the newest over an older one ranked higher",
+            &[(1, 20, STATED), (2, 10, STATED), (3, 30, STATED)], &[1, 2, 3], [1, 3]),
+        ("an older best match is kept beside two newer ones",
+            &[(1, 10, STATED), (2, 20, STATED), (3, 30, STATED)], &[1, 2, 3], [1, 3]),
+        ("a newer match by meaning alone takes no keyword match's place",
+            &[(1, 20, STATED), (2, 30, STATED), (3, 10, STATED)], &[1, 3], [1, 3]),
+        ("with no other keyword match the fused order stands",
+            &[(1, 20, STATED), (2, 10, STATED), (3, 30, STATED)], &[1], [1, 2]),
+        ("equal times keep the fused order",
+            &[(1, 10, STATED), (3, 20, STATED), (2, 20, STATED)], &[2, 1, 3], [1, 3]),
+        ("a question ranked first is not the best match",
+            &[(1, 40, ASKED), (2, 10, STATED), (3, 20, STATED), (4, 30, STATED)], &[1, 2, 3, 4], [2, 4]),
+    ];
+    let ids = |ids: &[i64]| ids.iter().copied().map(MemoryId).collect::<Vec<_>>();
+    for (case, fused, keyword, kept) in cases {
+        let hydrated = fused
+            .iter()
+            .map(|&(id, said_at, text)| {
+                // Statements differ, so none is skipped as a repeat of another.
+                let text = if text == STATED { format!("{STATED} {id}") } else { text.to_owned() };
+                RecalledMemory { source_created_at_unix_ms: said_at, ..memory(id, id, &text) }
+            })
+            .collect();
+        let ordered = fused.iter().map(|&(id, ..)| MemoryId(id)).collect::<Vec<_>>();
+
+        let (_, sources) = select_context("", &UTC, &ordered, &ids(keyword), hydrated, &[]);
+
+        assert_eq!(sources, kept.map(SourceId), "{case}");
+    }
 }
 
 #[rustfmt::skip]
@@ -427,7 +466,7 @@ fn a_memory_is_only_a_question_when_it_states_nothing() {
 
 #[test]
 fn a_skipped_memory_takes_none_of_the_places_or_bytes() {
-    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], &[], vec![memory(1, 1, "x")], &[]);
     let overhead = probe[0].to_string().len() - 1;
     // Two statements that fill the 1,024 bytes exactly, ranked below two
     // questions and a repeat of the prompt.
@@ -446,6 +485,7 @@ fn a_skipped_memory_takes_none_of_the_places_or_bytes() {
         "tell me about my CAT remember",
         &UTC,
         &ordered,
+        &[],
         hydrated,
         &[],
     );
@@ -487,7 +527,7 @@ fn only_a_memory_of_darrens_words_is_passed_over() {
             kind,
             ..memory(1, 1, text)
         }];
-        let (documents, _) = select_context(prompt, &UTC, &[MemoryId(1)], hydrated, &[]);
+        let (documents, _) = select_context(prompt, &UTC, &[MemoryId(1)], &[], hydrated, &[]);
         assert_eq!(
             documents.len(),
             usize::from(kept),
@@ -504,7 +544,7 @@ fn a_skipped_question_does_not_hide_an_import_with_the_same_text() {
     };
     let hydrated = vec![memory(1, 1, "Where did I park?"), imported];
 
-    let (_, sources) = select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+    let (_, sources) = select_context("", &UTC, &[MemoryId(1), MemoryId(2)], &[], hydrated, &[]);
 
     assert_eq!(sources, vec![SourceId(2)]);
 }
@@ -515,6 +555,7 @@ fn an_ordinary_memory_reads_as_it_always_has() {
         "",
         &UTC,
         &[MemoryId(1)],
+        &[],
         vec![memory(1, 1, "My cat is Miso.")],
         &[],
     );
@@ -532,6 +573,7 @@ fn an_exchange_reads_as_jarviss_own_dated_words() {
             "",
             &time_zone,
             &[MemoryId(7)],
+            &[],
             vec![exchange(7, "What's a good film?", "Try Arrival, master.")],
             &[],
         );
@@ -575,7 +617,7 @@ fn an_exchange_is_cut_at_a_character_boundary() {
 
 #[test]
 fn an_exchange_takes_only_what_the_first_memory_left() {
-    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], vec![memory(1, 1, "x")], &[]);
+    let (probe, _) = select_context("", &UTC, &[MemoryId(1)], &[], vec![memory(1, 1, "x")], &[]);
     let ordinary_overhead = probe[0].to_string().len() - 1;
     let exchange_overhead = rendered_exchanges(&[""])[0].len();
     let user_line = "User: Which film?".len();
@@ -589,7 +631,7 @@ fn an_exchange_takes_only_what_the_first_memory_left() {
             exchange(2, "Which film?", &"long ".repeat(100)),
         ];
         let (documents, sources) =
-            select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+            select_context("", &UTC, &[MemoryId(1), MemoryId(2)], &[], hydrated, &[]);
 
         assert_eq!(documents.len(), 1 + usize::from(kept), "{left} left");
         assert_eq!(sources.len(), documents.len(), "{left} left");
@@ -612,6 +654,7 @@ fn only_a_repeat_of_the_prompt_passes_over_an_exchange() {
             prompt,
             &UTC,
             &[MemoryId(1)],
+            &[],
             vec![exchange(1, asked, "Shall I pick Arrival?")],
             &[],
         );
@@ -628,7 +671,8 @@ fn two_chunks_of_one_exchange_take_one_place() {
     };
     let hydrated = vec![exchange(1, "Which film?", "Try Arrival."), other_chunk];
 
-    let (documents, sources) = select_context("", &UTC, &[MemoryId(1), MemoryId(2)], hydrated, &[]);
+    let (documents, sources) =
+        select_context("", &UTC, &[MemoryId(1), MemoryId(2)], &[], hydrated, &[]);
 
     assert_eq!(documents.len(), 1);
     assert_eq!(sources, vec![SourceId(1)]);
