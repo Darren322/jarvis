@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: 01 to 04 and 06 are done. 05 (deploy) waits for Darren's yes, because M1 fails on his data; the checks and the steps are in its Comments.
+Resume here: 01 to 04 and 06 are done. 05 is deployed (`e4d8e1d`) and waits for Darren's voice check. M1 still fails on his data; see its Comments.
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 

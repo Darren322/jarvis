@@ -14,7 +14,7 @@ Owns: this file
 - [x] The migration runs on the copy; counts of sources, imports, facts and links match before and after.
 - [ ] Every example sentence gives the expected answer because the search found it: check what was recalled, since the facts list can hold the same thing and hide a failed search.
 - [x] The regular 22-question model check passes.
-- [ ] `data/jarvis.sqlite3` is backed up on the Pi before the new binary opens it: an older binary refuses schema v8, so going back needs the backup.
+- [x] `data/jarvis.sqlite3` is backed up on the Pi before the new binary opens it: an older binary refuses schema v8, so going back needs the backup.
 - [ ] The idle passes finish embedding the rebuilt memories (`/memory status`).
 - [ ] Darren checks one of his sentences by voice.
 
@@ -35,3 +35,4 @@ Owns: this file
   - Migration from v7 to v9 on a fresh copy (`e4d8e1d`): turns 456, sources 454, links 2,180, facts 5 and timers 3 unchanged; 432 memories became 429 exchanges and 429 of Darren's words; integrity ok, no foreign-key errors.
   - `/report` matched the `Run diagnostics` lines of the same answer. First audio is still unchecked: the check ran without speech.
   - The deploy steps are in `notes/deploy_2026-12-28.sh`. The service has no keyboard, so embedding starts only after the first spoken sentence.
+- 2026-12-28: Darren said "yes redeploy", knowing M1 fails. `e4d8e1d` is deployed on the 8 GB Pi with `notes/deploy_2026-12-28.sh`: the service is active with no restarts, port 8765 listens, the database is at v9 with 456 turns, 5 facts and 3 timers as before. Backups: `~/jarvis-ab264ef.bak` and `data/jarvis.sqlite3.bak-2026-12-28`, to be restored together. Left: his first sentence starts the embedding of 429 memories, his voice check, and first audio in `/report` against the journal.

@@ -4,7 +4,7 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-28 every build ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is done on `dev`, with jarvis-ui 18 and 19. None of it is deployed: memory-quality 05 waits for Darren's yes, because example sentence M1 still fails on his data (its Comments say why, and that the deployed version fails it too). Steps: `notes/deploy_2026-12-28.sh`.
+- As of 2026-12-28 every build ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is done on `dev`, with jarvis-ui 18 and 19. Deployed to the 8 GB Pi at `e4d8e1d` with Darren's yes, although example sentence M1 still fails on his data. Left in memory-quality 05: his voice check, the embedding after his first sentence, and first audio in `/report`.
 - Open for Darren: should a search prefer newer statements? Today two older ones can take both places (M1).
 - Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
 - The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `calendar`, `self-knowledge`, `panel-touch`, `code-questions` and `self-change` have draft specs (`parked`): nothing in them is settled, and each starts with a grilling before any ticket file. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
