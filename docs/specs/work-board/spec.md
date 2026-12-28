@@ -1,7 +1,7 @@
 # The work board
 
 Status: parked
-Resume here: Darren asked for it on 2026-12-29. A clickable prototype comes first, then the grilling, then ticket files. UI work goes to an Opus agent.
+Resume here: the clickable prototype is done (2026-12-29, `notes/work-board-prototype/index.html` on the Mac, made-up cards). Next: Darren tries it, then the grilling, then ticket files. UI work goes to an Opus agent.
 
 **Nothing below is settled:** every row is a recommendation.
 
@@ -43,3 +43,15 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 ## Needs from Darren
 
 - What he wants to do with a card besides moving it.
+- **Three columns or one?** In the prototype `#columns` shows three states at once and `#swipe` shows one large list under four tabs. The builder prefers one column: beside running timers the Panel is 432 px wide, and three columns then drop to 14 px titles that are cut.
+- Does the board close by itself after 30 seconds and on a tap outside, as the stats do? A drag that misses ends outside.
+- Does Done belong on the small screen?
+- Does the order inside a column mean anything? The ticket files hold none.
+- Where does a proposed change go after No?
+
+## What the prototype showed
+
+- Rules made up for it, to confirm: Yes is off while a check fails. A proposed change leaves its column only with an answer. Darren can tick only his own checks. No can be undone, Yes cannot.
+- On a proposed change the wording and the files start below the fold at 800 x 480. Beside timers the checks do too, so Yes can be tapped without seeing them.
+- Two Panels side by side are readable: a small one under the Orb and a large one beside it.
+- Checked in headless Chrome with mouse, touch and keys (123 checks). Not on the real screen, with a real finger, or for speed on the Pi.
