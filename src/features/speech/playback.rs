@@ -35,7 +35,7 @@ const KEEP_AWAKE_BUFFER_SECONDS: u32 = 1;
 #[derive(Debug, Error)]
 pub(crate) enum PlaybackError {
     #[error("failed to list audio output devices")]
-    EnumerateDevices(#[source] cpal::DevicesError),
+    EnumerateDevices(#[source] cpal::Error),
     #[error("failed to open audio output device")]
     OpenDevice(#[source] DeviceSinkError),
     #[error("configured audio output device identifier or name was not found: {0}")]
@@ -232,25 +232,25 @@ impl Drop for AudioPlayer {
     }
 }
 
-/// Whether a stream error means the device must be opened again. cpal reports an
-/// underrun too, but recovers from it itself: the sound may glitch and plays on. If
-/// that recovery fails, cpal reports a second error, which does end the stream.
-fn ends_the_stream(error: &cpal::StreamError) -> bool {
-    match error {
-        cpal::StreamError::BufferUnderrun => false,
-        cpal::StreamError::DeviceNotAvailable
-        | cpal::StreamError::StreamInvalidated
-        | cpal::StreamError::BackendSpecific { .. } => true,
-    }
+/// Whether a stream error means the device must be opened again. cpal also reports
+/// things it carries on from: an underrun (the sound may glitch and plays on), a
+/// stream it moved to another device, and a refused real-time priority. If recovering
+/// from an underrun fails, cpal reports a second error, which does end the stream.
+fn ends_the_stream(error: &cpal::Error) -> bool {
+    !matches!(
+        error.kind(),
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
+    )
 }
 
 /// Drops a failed device's output stream on its own thread, so the caller never waits on it.
 ///
-/// After a write error that is not an underrun, cpal 0.17.3's ALSA worker retries the
-/// write in a loop that never checks the stop flag, and the stream's `Drop` joins that
-/// worker: dropping it on the caller's thread froze Jarvis for good (seen on the Pi on
-/// 2026-11-26). The released thread may wait forever too; the caller goes on and opens
-/// a new player. If no thread can be started, the stream is leaked rather than waited on.
+/// The stream's `Drop` joins cpal's ALSA worker. In cpal 0.17.3 that worker never
+/// stopped after the speaker dropped off, so dropping the stream on the caller's thread
+/// froze Jarvis for good (seen on the Pi on 2026-11-26). Since 0.18 the worker ends when
+/// the device is gone, but a driver call on a failed device may still take its time, so
+/// the caller goes on and opens a new player meanwhile. If no thread can be started, the
+/// stream is leaked rather than waited on.
 fn release_failed_output(output: Box<dyn Any + Send>) {
     let output = std::mem::ManuallyDrop::new(output);
     // On a spawn error the closure is dropped, and `ManuallyDrop` keeps the stream alive.

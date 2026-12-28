@@ -14,7 +14,7 @@ orb-protocol = { path = "crates/orb-protocol" }
 reqwest = { version = "0.13.5", features = ["json"] }
 rig-agent = "=0.42.0"
 rig-core = "=0.42.0"
-rodio = { version = "=0.22.2", default-features = false, features = ["playback", "wav"] }
+rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

@@ -375,24 +375,20 @@ fn a_player_whose_device_failed_is_dropped_without_waiting_for_its_output_stream
 }
 
 #[test]
-fn only_an_underrun_leaves_the_stream_usable() {
-    use cpal::{BackendSpecificError, StreamError};
+fn a_stream_error_cpal_carries_on_from_leaves_the_device_usable() {
+    use cpal::ErrorKind;
 
     let cases = [
-        (StreamError::BufferUnderrun, false),
-        (StreamError::DeviceNotAvailable, true),
-        (StreamError::StreamInvalidated, true),
-        (
-            StreamError::BackendSpecific {
-                err: BackendSpecificError {
-                    description: "No such device".to_owned(),
-                },
-            },
-            true,
-        ),
+        (ErrorKind::Xrun, false),
+        (ErrorKind::DeviceChanged, false),
+        (ErrorKind::RealtimeDenied, false),
+        (ErrorKind::DeviceNotAvailable, true),
+        (ErrorKind::StreamInvalidated, true),
+        (ErrorKind::BackendError, true),
+        (ErrorKind::Other, true),
     ];
 
-    for (error, ends) in cases {
-        assert_eq!(ends_the_stream(&error), ends, "{error}");
+    for (kind, ends) in cases {
+        assert_eq!(ends_the_stream(&kind.into()), ends, "{kind}");
     }
 }
