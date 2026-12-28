@@ -14,9 +14,10 @@ use super::{ShowPanelArgs, ShowPanelTool};
 use crate::features::{
     assistant::Assistant,
     panel::{PANEL_TIMEOUT, channel},
+    stats::machine::SystemMachine,
 };
 use crate::interfaces::orb::OrbHandle;
-use crate::tools::{ALLOWED_TOOLS, allowed_tool, register};
+use crate::tools::{ALLOWED_TOOLS, allowed_tool, register, system_status_tool::SystemStatusTool};
 
 #[test]
 fn a_panel_of_stats_or_camera_is_accepted_and_nothing_else_is() {
@@ -143,6 +144,19 @@ fn the_description_says_the_camera_cannot_be_seen_by_the_model() {
     let description = ShowPanelTool::new(panels).description();
     assert!(description.contains("`camera`"), "{description}");
     assert!(description.contains("cannot see"), "{description}");
+}
+
+/// Without this, Gemma opened the stats panel for "What's the CPU temperature?" and
+/// never said it (measured on the Pi, jarvis-ui 18).
+#[test]
+fn the_description_sends_questions_about_a_figure_to_the_status_tool() {
+    let (panels, _inbox) = channel();
+    let description = ShowPanelTool::new(panels).description();
+    let status_tool = SystemStatusTool::<SystemMachine>::NAME;
+    assert!(
+        description.contains(&format!("use {status_tool} instead")),
+        "{description}"
+    );
 }
 
 fn call_turn(id: &str) -> Vec<MockStreamEvent> {

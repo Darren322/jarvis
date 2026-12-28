@@ -38,7 +38,9 @@ impl Tool for ShowPanelTool {
          camera's live picture to the user and stays until the user closes it; you cannot see \
          that picture, so never describe what the camera shows. The user can close a panel \
          without telling you, so call this tool every time the user asks for a panel, even if \
-         you showed it earlier. Never say a panel is shown unless this tool has just succeeded."
+         you showed it earlier. Never say a panel is shown unless this tool has just succeeded. \
+         For a question about a figure, such as \"what's the CPU temperature?\", use \
+         system_status instead."
             .to_string()
     }
 
