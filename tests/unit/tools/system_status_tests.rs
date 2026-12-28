@@ -284,7 +284,7 @@ fn the_widest_output_stays_under_100_tokens() {
         storage_used_gb: Figure::Known(9_999),
         storage_total_gb: Figure::Known(9_999),
         // The longer of the two periods, with more answers than are ever counted.
-        time_to_answer: time_to_answer(&FirstSounds {
+        how_fast_you_are: time_to_answer(&FirstSounds {
             average: Average {
                 mean: Duration::from_millis(999_900),
                 counted: 99_999,
@@ -302,7 +302,7 @@ fn the_widest_output_stays_under_100_tokens() {
         memory_total_gb: Figure::Unavailable,
         storage_used_gb: Figure::Unavailable,
         storage_total_gb: Figure::Unavailable,
-        time_to_answer: NOT_MEASURED.to_owned(),
+        how_fast_you_are: NOT_MEASURED.to_owned(),
     };
 
     for status in [numbers, unavailable] {
@@ -404,7 +404,7 @@ async fn today_starts_at_midnight_in_the_zone_of_now() {
         archive
             .time_to_answer("2026-12-28T21:00:00Z", far_east())
             .await,
-        "2.6 seconds on average today (2 answers), 3.1 seconds the last time"
+        "2.6 seconds to answer on average today (2 answers), 3.1 seconds the last time"
     );
 }
 
@@ -418,11 +418,11 @@ async fn at_midnight_the_day_before_is_no_longer_today() {
     let cases = [
         (
             "2026-12-28T10:59:59.999Z",
-            "3 seconds on average today (2 answers), 4 seconds the last time",
+            "3 seconds to answer on average today (2 answers), 4 seconds the last time",
         ),
         (
             "2026-12-28T11:00:00Z",
-            "3 seconds on average, 4 seconds the last time (latest 2 answers, none today)",
+            "3 seconds to answer on average, 4 seconds the last time (latest 2 answers, none today)",
         ),
     ];
     for (now, said) in cases {
@@ -450,7 +450,7 @@ async fn a_measured_time_has_one_decimal_and_never_reads_as_0() {
             .await;
 
         let expected = format!(
-            "{seconds} seconds on average today (1 answer), {seconds} seconds the last time"
+            "{seconds} seconds to answer on average today (1 answer), {seconds} seconds the last time"
         );
         assert_eq!(said, expected, "{sound} ms");
     }

@@ -26,7 +26,7 @@ const UNAVAILABLE: &str = "unavailable";
 
 /// The time to answer when there is none. Told only "unavailable", Gemma made one
 /// up: "about 1.5 seconds".
-const NOT_MEASURED: &str = "not measured yet, so you do not know it";
+const NOT_MEASURED: &str = "not measured yet. Tell the user it is not measured yet.";
 
 /// One figure, or the statement that it could not be read.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,10 +57,12 @@ fn time_to_answer(sounds: &FirstSounds) -> String {
     };
     match sounds.period {
         AnswerPeriod::Today => {
-            format!("{average} seconds on average today ({counted}), {last} seconds the last time")
+            format!(
+                "{average} seconds to answer on average today ({counted}), {last} seconds the last time"
+            )
         }
         AnswerPeriod::Latest => format!(
-            "{average} seconds on average, {last} seconds the last time (latest {counted}, none today)"
+            "{average} seconds to answer on average, {last} seconds the last time (latest {counted}, none today)"
         ),
     }
 }
@@ -68,6 +70,9 @@ fn time_to_answer(sounds: &FirstSounds) -> String {
 /// The Pi's state as the model reads it. The unit is in each figure's name.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct SystemStatus {
+    /// First, and named as it is asked for: as `time_to_answer` at the end, "How fast
+    /// are you today?" could still get "a very respectable speed" and no figure.
+    pub(crate) how_fast_you_are: String,
     pub hostname: Option<String>,
     /// In words: given seconds, Gemma read out "over 3.7 million seconds".
     pub uptime: String,
@@ -77,12 +82,12 @@ pub struct SystemStatus {
     pub memory_total_gb: Figure<f64>,
     pub storage_used_gb: Figure<u64>,
     pub storage_total_gb: Figure<u64>,
-    pub(crate) time_to_answer: String,
 }
 
 impl SystemStatus {
     fn from_reading(reading: Option<MachineReading>) -> Self {
         let mut status = Self {
+            how_fast_you_are: NOT_MEASURED.to_owned(),
             hostname: System::host_name(),
             uptime: in_words(System::uptime()),
             cpu_percent: Figure::Unavailable,
@@ -91,7 +96,6 @@ impl SystemStatus {
             memory_total_gb: Figure::Unavailable,
             storage_used_gb: Figure::Unavailable,
             storage_total_gb: Figure::Unavailable,
-            time_to_answer: NOT_MEASURED.to_owned(),
         };
         let Some(reading) = reading else {
             return status;

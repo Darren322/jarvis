@@ -119,13 +119,13 @@ async fn reports_handed_over_after_the_tool_is_built_are_read() {
     let mut context = ToolContext::new();
 
     let before = tool.call(&mut context, SystemStatusArgs {}).await.unwrap();
-    assert!(before.time_to_answer.starts_with("not measured"));
+    assert!(before.how_fast_you_are.starts_with("not measured"));
 
     assert!(slot.set(reports).is_ok());
     let after = tool.call(&mut context, SystemStatusArgs {}).await.unwrap();
     // The period depends on the real clock, so it is tested with fixed times elsewhere.
-    let said = &after.time_to_answer;
-    assert!(said.starts_with("6 seconds on average"), "{said}");
+    let said = &after.how_fast_you_are;
+    assert!(said.starts_with("6 seconds to answer on average"), "{said}");
     assert!(said.contains("1 answer"), "{said}");
     assert_eq!(after.cpu_percent, Figure::Known(7));
 }

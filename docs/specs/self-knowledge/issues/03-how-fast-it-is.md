@@ -28,6 +28,13 @@ Traces to: Q3
   - The four ways of asking force a call, as "How is the Pi doing?" does.
   - The tools are registered before the archive opens, so `tools::register` takes a cell that `App::run` fills. If the archive only opens later (`/reset`), the figure stays "unavailable" until a restart.
   - No test runs `App::run`, so the check on the Pi has to show a number.
-- 2026-12-29, on the Pi (`speed_probe.py`, the second turn, with Darren's facts and without):
-  - Given `{"average": 7.7, "last_timed": 5.2, ...}`, two of the three questions got no figure ("a very respectable speed"). The figure is now one sentence, "7.7 seconds on average today (14 answers), 5.2 seconds the last time", and every answer names it.
-  - Given "unavailable", Gemma made one up both times ("about 1.5 seconds"). It now reads "not measured yet, so you do not know it".
+- 2026-12-29, on the Pi, the second turn replayed with other tool results (`speed_probe.py`, `speed2.py`, `speed3.py`), with Darren's facts and without:
+
+  | The figure is | Speed questions that got it |
+  | --- | --- |
+  | `{"average": 7.7, "last_timed": 5.2, ...}` (as built) | 2 of 6 |
+  | `time_to_answer`, one sentence, last | 5 of 6 |
+  | The same, first | 6 of 6 |
+  | `how_fast_you_are`, one sentence, first (chosen) | 6 of 6, and "How is the Pi doing?" stays as it was |
+
+  With nothing measured, "unavailable" got "about 1.5 seconds" and "so you do not know it" was read out. "Tell the user it is not measured yet" got a true answer 4 of 4 times.

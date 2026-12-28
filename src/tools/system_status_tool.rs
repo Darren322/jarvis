@@ -73,12 +73,12 @@ impl<M: Machine> Tool for SystemStatusTool<M> {
         let now = Zoned::now();
         let mut machine = self.machine.lock().await;
         // Together, so the reports add nothing to the CPU's warm-up wait.
-        let (status, time_to_answer) = tokio::join!(
+        let (status, how_fast_you_are) = tokio::join!(
             collect_system_status(&mut *machine),
             collect_time_to_answer(self.reports.get(), &now),
         );
         Ok(SystemStatus {
-            time_to_answer,
+            how_fast_you_are,
             ..status
         })
     }
