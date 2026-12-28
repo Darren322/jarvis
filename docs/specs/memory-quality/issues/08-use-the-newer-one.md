@@ -48,7 +48,7 @@ The one it misses is "Do you remember where I left my keys?" (it says that it ha
 
 ## Acceptance criteria
 - [x] At least 6 of the 8 questions are right in Jarvis itself (7), and M1 to M5 still pass.
-- [ ] The full model check passes, since this changes what the model sees.
+- [x] The full model check passes, since this changes what the model sees (22 of 22).
 - [x] `scripts/verify.sh` passes.
 
 ## Comments

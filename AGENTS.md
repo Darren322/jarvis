@@ -4,11 +4,11 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-28 every build ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is done on `dev`, with jarvis-ui 18 and 19. Deployed to the 8 GB Pi at `e4d8e1d` with Darren's yes, although example sentence M1 still fails on his data. Left: his voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18). He had not spoken to Jarvis since the deploy by 00:12 on 2026-12-29.
-- Open for Darren: should a search prefer newer statements? Today two older ones can take both places (M1).
-- The context budget is measured (self-knowledge, "Measured on 2026-12-29"): no trimming code looks necessary; Q0 there needs his answer.
+- As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. Deployed to the 8 GB Pi at `3a2341d` on 2026-12-29. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
+- `calendar` (step 5) is in progress: the login helper and the client are done, 03 (the tool) and 04 (the Panel) are being built. Darren still has to log in, and his OK is needed before the login file and a build with the tool go to the Pi.
+- `self-knowledge` (step 9) is settled (Q0 to Q4, 2026-12-29) and is next: write its ticket files, then build.
 - Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
-- The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `calendar`, `self-knowledge`, `panel-touch`, `code-questions` and `self-change` have draft specs (`parked`): nothing in them is settled, and each starts with a grilling before any ticket file. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
+- The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `panel-touch`, `code-questions` and `self-change` have draft specs (`parked`), and each starts with a grilling before any ticket file. For `self-change` Darren has agreed to plan it around Claude Code on the Mac. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
 - The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. The wider cause is out of scope for memory-quality.
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
