@@ -532,10 +532,9 @@ async fn recalled_memory_is_sent_with_the_run_but_never_stored_in_history() {
         format!("{:?}", requests[0].chat_history[0]).contains("Miso"),
         "recalled memory should reach the model"
     );
-    assert_eq!(
-        requests[0].chat_history[1],
-        user_message("What is my cat called?")
-    );
+    // The prompt is sent with a note about the one memory.
+    let sent = format!("{:?}", requests[0].chat_history[1]);
+    assert!(sent.contains("What is my cat called?") && sent.contains("file above"));
     // ...but the stored batch is only the prompt and the answer, so the second
     // request starts with exactly that batch and no memory message.
     assert_eq!(first_batch.len(), 2);

@@ -1821,9 +1821,10 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
     );
     // `/recall` searches, and the question reaches the model without the command.
     assert!(mentions(1, "Miso"));
-    assert_eq!(
-        requests[1].chat_history.last(),
-        Some(&user_message("What is my cat called?"))
+    let asked = format!("{:?}", requests[1].chat_history.last());
+    assert!(
+        asked.contains("What is my cat called?") && asked.contains("file above"),
+        "{asked}"
     );
     assert!(!format!("{:?}", requests[1].chat_history).contains("/recall"));
     // So does a prompt that asks Jarvis to remember.

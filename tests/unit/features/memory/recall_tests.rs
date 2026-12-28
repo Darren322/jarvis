@@ -97,6 +97,31 @@ fn context_follows_fused_order_and_skips_excluded_and_duplicate_text() {
 }
 
 #[test]
+fn the_kept_memories_come_out_oldest_first_whichever_matched_best() {
+    // (said at, by the best match and by the other one) -> the ids in order
+    for (best_said_at, other_said_at, order) in [
+        (10, 20, ["1", "2"]),
+        (20, 10, ["2", "1"]),
+        (10, 10, ["1", "2"]),
+    ] {
+        let said = |id, said_at| RecalledMemory {
+            source_created_at_unix_ms: said_at,
+            ..memory(id, id, &format!("I parked on level {id}"))
+        };
+        let hydrated = vec![said(1, best_said_at), said(2, other_said_at)];
+        let ordered = [MemoryId(1), MemoryId(2)];
+
+        let (documents, _) = select_context("", &UTC, &ordered, &ordered, hydrated, &[]);
+
+        let ids = documents
+            .iter()
+            .map(|document| document.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, order, "best {best_said_at}, other {other_said_at}");
+    }
+}
+
+#[test]
 fn a_search_keeps_at_most_two_memories() {
     // The last accepted count (2) and the first rejected one (3), plus fewer.
     for (available, kept) in [(1, 1), (2, 2), (3, 2), (6, 2)] {

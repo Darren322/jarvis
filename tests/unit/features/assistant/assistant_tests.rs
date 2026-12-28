@@ -35,7 +35,10 @@ use crate::{
     tools::system_status_tool::SystemStatusTool,
 };
 
-use super::{MAX_TEXT_DELTA_BYTES, ToolUse, consume_stream, send_text_deltas};
+use super::{
+    MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, ToolUse, consume_stream,
+    send_text_deltas,
+};
 
 impl Assistant {
     /// Runs the production streaming path and drains visible deltas, as the
@@ -477,6 +480,7 @@ async fn assistant_stream_keeps_documents_out_of_history_and_preserves_tool_repo
         )],
     };
     let prompt_message = Message::user("Check the system status.");
+    let noted_prompt = Message::user(format!("Check the system status.{RECALL_NOTE_FOR_ONE}"));
     // Turn 1: earlier history, memory, latest exchange, prompt. Turn 2 keeps
     // that order and appends the native tool call and its correlated result.
     let turn_one: Vec<Message> = requests[0].chat_history.to_vec();
@@ -488,7 +492,7 @@ async fn assistant_stream_keeps_documents_out_of_history_and_preserves_tool_repo
             memory_message.clone(),
             latest_exchange[0].clone(),
             latest_exchange[1].clone(),
-            prompt_message.clone()
+            noted_prompt
         ]
     );
     let turn_two: Vec<Message> = requests[1].chat_history.to_vec();
@@ -786,6 +790,9 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
         "<file id: m1>\nMy cat is Miso.\n</file>\n<file id: m2>\nI drink oolong.\n</file>\n";
     let system = || wire("system", "system prompt");
     let prompt = || wire("user", "new question");
+    // Memories were sent with it, so a note follows it.
+    let noted_prompt = || wire("user", &format!("new question{RECALL_NOTE_FOR_ONE}"));
+    let noted_for_two = || wire("user", &format!("new question{RECALL_NOTE}"));
 
     struct Case {
         name: &'static str,
@@ -800,7 +807,7 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
             earlier: vec![],
             latest: vec![],
             documents: vec![cat.clone()],
-            expected: vec![system(), wire("user", cat_text), prompt()],
+            expected: vec![system(), wire("user", cat_text), noted_prompt()],
         },
         Case {
             name: "one batch: memories go before it",
@@ -812,7 +819,7 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
                 wire("user", cat_text),
                 wire("user", "q1"),
                 wire("assistant", "a1"),
-                prompt(),
+                noted_prompt(),
             ],
         },
         Case {
@@ -827,7 +834,7 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
                 wire("user", both_text),
                 wire("user", "q2"),
                 wire("assistant", "a2"),
-                prompt(),
+                noted_for_two(),
             ],
         },
         Case {
@@ -844,7 +851,7 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
                 wire("assistant", ""),
                 wire("tool", "all systems nominal"),
                 wire("assistant", "a2"),
-                prompt(),
+                noted_prompt(),
             ],
         },
         Case {
@@ -874,6 +881,35 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
         let requests = wire_messages(&server).await;
         assert_eq!(requests, vec![case.expected], "{}", case.name);
     }
+}
+
+#[tokio::test]
+async fn a_remark_sent_with_a_memory_keeps_only_its_own_note_in_the_conversation() {
+    let server = answering_server("ok").await;
+    let assistant = wire_assistant(&server);
+    let (deltas, _receiver) = mpsc::channel(8);
+
+    let run = assistant
+        .respond_stream(
+            "Time to sleep",
+            ToolUse::Remark,
+            None,
+            &[],
+            &[],
+            &[recalled("m1", "My cat is Miso.")],
+            deltas,
+        )
+        .await
+        .expect("the run should succeed");
+
+    let remark = ToolUse::Remark.prompt_for_model("Time to sleep");
+    let sent = wire_messages(&server).await.remove(0);
+    assert_eq!(
+        sent.last(),
+        Some(&wire("user", &format!("{remark}{RECALL_NOTE_FOR_ONE}")))
+    );
+    let kept = run.response.messages().expect("the transcript is there");
+    assert_eq!(kept.first(), Some(&Message::user(remark)));
 }
 
 #[tokio::test]
@@ -935,7 +971,7 @@ async fn a_changed_recall_leaves_the_older_conversation_as_an_exact_prefix() {
             wire("user", "<file id: m>\nRecall number 3.\n</file>\n"),
             wire("user", "third question"),
             wire("assistant", "answer"),
-            wire("user", "fourth question"),
+            wire("user", &format!("fourth question{RECALL_NOTE_FOR_ONE}")),
         ]
     );
     assert!(
@@ -1173,7 +1209,7 @@ async fn the_facts_message_sits_directly_after_the_system_prompt_on_the_wire() {
                 wire("user", "<file id: m1>\nMy cat is Miso.\n</file>\n"),
                 wire("user", "q2"),
                 wire("assistant", "a2"),
-                wire("user", "new question"),
+                wire("user", &format!("new question{RECALL_NOTE_FOR_ONE}")),
             ],
         },
         Case {

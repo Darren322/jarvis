@@ -42,6 +42,17 @@ pub(crate) const SYSTEM_PREAMBLE: &str = include_str!("preamble.txt");
 const REMARK_NOTE: &str = "\n\n(Just chatting, no timer needed: reply with one short, playful sentence, and do not say \
      what time it is.)";
 
+/// Follows a prompt that several recalled memories are sent with. Without it Gemma
+/// named both of two that disagree ("level 2 and level 4"), and denied knowing what
+/// the search had just found. Dates and notes beside the memories did not help
+/// (measured on the Pi on 2026-12-29, memory-quality 08). It relies on the
+/// memories being sent oldest first. Like them, it is not kept in the conversation.
+const RECALL_NOTE: &str = "\n\n(The files above are what you remember, oldest first. Answer from them. If two disagree, \
+     give only the last one.)";
+
+/// The same for a single memory: told that two may disagree, Gemma denied the one.
+const RECALL_NOTE_FOR_ONE: &str = "\n\n(The file above is what you remember. Answer from it.)";
+
 const RUN_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_TEXT_DELTA_BYTES: usize = 1024;
 const MAX_RESPONSE_TOKENS: u64 = 1024;
@@ -179,7 +190,16 @@ impl Assistant {
         .await;
 
         match result {
-            Ok(Ok(response)) => finalize_response(response, observer, started_at.elapsed()),
+            Ok(Ok(mut response)) => {
+                // The next request will not hold these memories, so its history must
+                // not point to them. They already end the cached prompt before here.
+                if !documents.is_empty()
+                    && let Some(asked) = response.messages.as_mut().and_then(|m| m.first_mut())
+                {
+                    *asked = Message::user(tools.prompt_for_model(prompt));
+                }
+                finalize_response(response, observer, started_at.elapsed())
+            }
             Ok(Err(error)) => Err(Box::new(AssistantRunError {
                 error,
                 report: observer.finish(RunOutcome::PromptFailed, started_at.elapsed()),
@@ -253,8 +273,14 @@ impl Assistant {
         // recall messages ride inside that input history, so they are structurally
         // absent from the batch the session replays, without inspecting text.
         let request_history = request_history(facts, earlier_history, documents, latest_exchange);
+        let mut prompt = tools.prompt_for_model(prompt);
+        prompt.push_str(match documents.len() {
+            0 => "",
+            1 => RECALL_NOTE_FOR_ONE,
+            _ => RECALL_NOTE,
+        });
         self.agent
-            .runner(tools.prompt_for_model(prompt))
+            .runner(prompt)
             .history(request_history)
             .add_hook(observer.clone())
             .add_hook(JarvisPolicyHook { tools })

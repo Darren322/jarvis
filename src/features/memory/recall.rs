@@ -655,6 +655,9 @@ impl Candidates {
 /// The first memory accepted is the best match in fused order. After it the
 /// `keyword` matches come first, newest first, so a newer statement is not lost
 /// behind older ones; the rest, and equal times, keep their fused order.
+///
+/// The documents come out oldest first, whichever matched best: the assistant
+/// tells the model that the last one is the newest (memory-quality 08).
 pub(super) fn select_context(
     prompt: &str,
     time_zone: &TimeZone,
@@ -673,7 +676,7 @@ pub(super) fn select_context(
         .filter_map(|id| by_id.remove(id))
         .collect::<VecDeque<_>>();
     let mut seen_text = HashSet::new();
-    let mut documents = Vec::new();
+    let mut documents: Vec<(i64, Document)> = Vec::new();
     let mut source_ids = Vec::new();
     let mut bytes = 0usize;
 
@@ -690,6 +693,7 @@ pub(super) fn select_context(
             continue;
         }
         let source_id = memory.source_id;
+        let said_at = memory.source_created_at_unix_ms;
         let room = MAX_CONTEXT_BYTES - bytes;
         // An exchange is cut to fit, because skipping it would lose the reply.
         // Anything else that does not fit is skipped.
@@ -702,7 +706,7 @@ pub(super) fn select_context(
             continue;
         };
         bytes += document.to_string().len();
-        documents.push(document);
+        documents.push((said_at, document));
         if !source_ids.contains(&source_id) {
             source_ids.push(source_id);
         }
@@ -718,6 +722,11 @@ pub(super) fn select_context(
             });
         }
     }
+    documents.sort_by_key(|(said_at, _)| *said_at);
+    let documents = documents
+        .into_iter()
+        .map(|(_, document)| document)
+        .collect();
     (documents, source_ids)
 }
 
