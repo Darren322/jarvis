@@ -68,7 +68,7 @@ Read the file at the referenced path. Darren will normally pass the path or the 
 ## Implementing (`/implement-spec`, `/implement`)
 
 - The integration branch is `dev`. Never branch from, merge into, or open PRs against `main`.
-- Implementer worktrees start from `dev` (check `git log --oneline -1`; `git reset --hard dev` if not) and build with `CARGO_TARGET_DIR=<main checkout>/target`.
+- Implementer worktrees start from `dev` (check `git log --oneline -1`; `git reset --hard dev` if not) and build in their own `target`, cloned from a warm one with `cp -Rc`. A shared target can test another worktree's code.
 - The coordinator sets `Status:` and `Assignee:` in the main checkout; implementers don't edit ticket files. A ticket becomes `in-review` only after the coordinator has reviewed it and run `scripts/verify.sh` (see "Delivering a ticket").
 - **Implementers never commit.** They leave changes uncommitted in their worktree. Claude reviews and integrates the change into the `dev` working tree uncommitted; Darren reviews and commits it, then the ticket becomes `done`.
 
