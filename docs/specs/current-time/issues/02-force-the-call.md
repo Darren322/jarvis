@@ -1,6 +1,6 @@
 # 02: A clock or Pi status question must call a tool
 
-Status: in-review (deployed; waiting for Darren's voice check)
+Status: done
 Stories: US1
 Blocked by: 01
 Assignee: Claude (2026-12-28)
@@ -14,7 +14,7 @@ Traces to: D1, D4
 - [x] Prompts that only mention time stay unforced: "It's time to go to bed", "What time is it in Tokyo?", "What time does the sun set?", "Tell me a joke".
 - [x] `scripts/verify.sh` passes.
 - [x] The model check on the Pi passes with Darren's facts and with an empty database.
-- [ ] Deployed to the Pi, and Darren hears the right time.
+- [x] Deployed to the Pi, and Darren hears the right time.
 
 ## Comments
 - 2026-12-28 (Claude), measured before choosing. Jarvis's own request (captured on the Pi from a copy of Darren's database) was replayed to Gemma with one thing changed, looking at the first model turn only:
@@ -38,3 +38,4 @@ Traces to: D1, D4
   - **To check at deploy:** "What's the date and time?" (forced, never run on the Pi), and "How is the Pi doing?" by voice, since speech-to-text may write "pie".
   - `scripts/verify.sh` passed. Not deployed; waiting for Darren.
 - 2026-12-28 (Claude): committed as `0a1270d` and deployed to the 8 GB Pi at Darren's OK ("yes commit and redeploy"): `97a6afe` sent as a git bundle, release build 53.2 s, `jarvis.service` restarted at 15:14:37, active with no restarts. The full check on the deployed binary passed: 22 of 22, with "What's the date and time?" now covered. Waiting for Darren's voice check.
+- 2026-12-28 (Claude): Darren, asked to check it by voice on the Pi: "ok it works". Done.

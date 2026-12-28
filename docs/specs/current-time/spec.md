@@ -1,7 +1,7 @@
 # Jarvis knows the time
 
-Status: active
-Resume here: 02 (clock and Pi status questions must call a tool) and 03 (tomorrow's date) are committed and on the Pi (`97a6afe`), waiting for Darren's voice check: the time, tomorrow's day, and "How is the Pi doing?" (speech-to-text may write "pie"). 01 is done.
+Status: done
+Resume here: done on 2026-12-28. 01 to 03 are on the Pi (`97a6afe`) and Darren checked them by voice. Leftovers: "Is tomorrow a Tuesday?" is not forced, and the tool does not know yesterday or the day after tomorrow.
 
 Written 2026-11-21 from Darren's decisions. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
