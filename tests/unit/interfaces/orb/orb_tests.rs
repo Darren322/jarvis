@@ -1,6 +1,7 @@
 use std::{net::SocketAddr, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
+use orb_protocol::MenuPanel;
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async, connect_async,
@@ -29,6 +30,7 @@ pub(super) struct Served<'a> {
     pub(super) taps: &'a mut mpsc::Receiver<Tap>,
     pub(super) handle: &'a mut OrbHandle,
     pub(super) timer_taps: &'a mut TimerTaps,
+    pub(super) menu_taps: &'a mut mpsc::Receiver<MenuTap>,
 }
 
 /// A camera feed whose camera Panel is never shown, so `/camera` refuses every
@@ -53,8 +55,12 @@ pub(super) async fn serving_with<T>(
     let (tap_sender, mut taps) = mpsc::channel(TAP_QUEUE);
     let websocket = WebSocketEndpoint::bind(0).unwrap();
     let address = websocket.local_addr().unwrap();
-    let (server, mut handle, mut timer_taps) =
-        OrbServer::new(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
+    let OrbDoor {
+        server,
+        mut handle,
+        timers: mut timer_taps,
+        menu: mut menu_taps,
+    } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
         states: &states,
         mic_level,
@@ -69,6 +75,7 @@ pub(super) async fn serving_with<T>(
         taps: &mut taps,
         handle: &mut handle,
         timer_taps: &mut timer_taps,
+        menu_taps: &mut menu_taps,
     };
     tokio::select! {
         never = server.serve(feeds) => match never {},
@@ -429,8 +436,7 @@ async fn a_port_already_in_use_is_reported_once_and_serves_once_it_is_free() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         bound = OrbServer::bind(&config);
     }
-    let (server, _handle, _timer_taps) = bound.unwrap();
-    drop(server);
+    drop(bound.unwrap());
 }
 
 #[tokio::test(start_paused = true)]
@@ -546,40 +552,73 @@ async fn the_timer_messages_from_a_client_reach_the_timer_taps_and_neither_the_p
     .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_the_menu_reaches_the_menu_and_nothing_else() {
+    serving(async |served| {
+        let mut browser = Browser::connect(served.address).await;
+        assert_eq!(browser.read().await, state(OrbState::Idle));
+
+        browser
+            .send(r#"{"type":"open_panel","panel":"calendar"}"#)
+            .await;
+
+        assert_eq!(
+            timeout(WAIT, served.menu_taps.recv()).await,
+            Ok(Some(MenuTap::Open(MenuPanel::Calendar)))
+        );
+        assert!(served.handle.from_orb.try_recv().is_err());
+        assert!(served.taps.try_recv().is_err());
+    })
+    .await;
+}
+
 fn inbox() -> (
     Inbox,
     mpsc::Receiver<Tap>,
     mpsc::Receiver<FromOrb>,
+    mpsc::Receiver<MenuTap>,
     mpsc::Receiver<FromOrb>,
 ) {
     let (taps, tap_queue) = mpsc::channel(TAP_QUEUE);
     let (timers, timer_queue) = mpsc::channel(TIMER_QUEUE);
+    let (menu, menu_queue) = mpsc::channel(MENU_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
         Inbox {
             taps,
             timers,
+            menu,
             events,
         },
         tap_queue,
         timer_queue,
+        menu_queue,
         event_queue,
     )
 }
 
 #[test]
-fn each_message_from_an_orb_goes_to_exactly_one_queue() {
-    // (message, taps, timers, events)
+fn each_message_from_an_orb_goes_where_it_is_read() {
+    // (message, taps, timers, menu, events). A closed Panel is also news to the menu.
     let cases = [
-        (FromOrb::Tap {}, 1, 0, 0),
-        (FromOrb::PanelClosed {}, 0, 0, 1),
-        (FromOrb::PanelTouched {}, 0, 0, 1),
-        (FromOrb::ConfirmTimer { id: 1 }, 0, 1, 0),
-        (FromOrb::RejectTimer { id: 1 }, 0, 1, 0),
-        (FromOrb::CancelTimer { id: 1 }, 0, 1, 0),
+        (FromOrb::Tap {}, 1, 0, None, 0),
+        (FromOrb::PanelClosed {}, 0, 0, Some(MenuTap::Left), 1),
+        (FromOrb::PanelTouched {}, 0, 0, None, 1),
+        (
+            FromOrb::OpenPanel {
+                panel: MenuPanel::Board,
+            },
+            0,
+            0,
+            Some(MenuTap::Open(MenuPanel::Board)),
+            0,
+        ),
+        (FromOrb::ConfirmTimer { id: 1 }, 0, 1, None, 0),
+        (FromOrb::RejectTimer { id: 1 }, 0, 1, None, 0),
+        (FromOrb::CancelTimer { id: 1 }, 0, 1, None, 0),
     ];
-    for (message, in_taps, in_timers, in_events) in cases {
-        let (inbox, mut taps, mut timers, mut events) = inbox();
+    for (message, in_taps, in_timers, in_menu, in_events) in cases {
+        let (inbox, mut taps, mut timers, mut menu, mut events) = inbox();
         inbox.deliver(message);
         let mut counts = (0, 0, 0);
         while taps.try_recv().is_ok() {
@@ -592,6 +631,8 @@ fn each_message_from_an_orb_goes_to_exactly_one_queue() {
             counts.2 += 1;
         }
         assert_eq!(counts, (in_taps, in_timers, in_events), "{message:?}");
+        assert_eq!(menu.try_recv().ok(), in_menu, "{message:?}");
+        assert!(menu.try_recv().is_err(), "{message:?}");
     }
 }
 

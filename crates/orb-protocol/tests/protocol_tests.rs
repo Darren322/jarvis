@@ -1,6 +1,7 @@
 use orb_protocol::{
     CpuPercent, CpuPercentOutOfRange, FromOrb, Level, LevelOutOfRange, LevelSource, MAX_LINE_BYTES,
-    MAX_TO_ORB_LINE_BYTES, OrbState, PanelName, ProtocolError, ServiceHealth, StorageUsage, ToOrb,
+    MAX_TO_ORB_LINE_BYTES, MenuPanel, OrbState, PanelName, ProtocolError, ServiceHealth,
+    StorageUsage, ToOrb,
 };
 
 fn cpu(value: f32) -> CpuPercent {
@@ -81,6 +82,30 @@ fn every_panel_message_has_its_documented_line_and_round_trips() {
     for (message, wire) in [
         (FromOrb::PanelClosed {}, r#"{"type":"panel_closed"}"#),
         (FromOrb::PanelTouched {}, r#"{"type":"panel_touched"}"#),
+        (
+            FromOrb::OpenPanel {
+                panel: MenuPanel::Stats,
+            },
+            r#"{"type":"open_panel","panel":"stats"}"#,
+        ),
+        (
+            FromOrb::OpenPanel {
+                panel: MenuPanel::Camera,
+            },
+            r#"{"type":"open_panel","panel":"camera"}"#,
+        ),
+        (
+            FromOrb::OpenPanel {
+                panel: MenuPanel::Calendar,
+            },
+            r#"{"type":"open_panel","panel":"calendar"}"#,
+        ),
+        (
+            FromOrb::OpenPanel {
+                panel: MenuPanel::Board,
+            },
+            r#"{"type":"open_panel","panel":"board"}"#,
+        ),
     ] {
         let line = message.encode().expect("encodes");
         assert_eq!(line, format!("{wire}\n"));
@@ -483,6 +508,9 @@ fn unknown_fields_variants_and_malformed_lines_are_rejected() {
     let from_orb = [
         r#"{"type":"tap","extra":1}"#,
         r#"{"type":"panel_touched","extra":1}"#,
+        r#"{"type":"open_panel"}"#,
+        r#"{"type":"open_panel","panel":"built"}"#,
+        r#"{"type":"open_panel","panel":"board","extra":1}"#,
         r#"{"type":"swipe"}"#,
         r#"{"type":"state","state":"idle"}"#,
         r#"{}"#,

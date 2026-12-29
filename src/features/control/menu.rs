@@ -1,0 +1,90 @@
+//! The menu on the screen (panel-touch 01): a tap opens a Panel at once, without
+//! the model and without a word said.
+
+use std::path::Path;
+
+use orb_protocol::{MenuPanel, PanelName};
+use tokio::sync::mpsc;
+
+use super::{Notice, show_board, show_panel};
+use crate::features::panel::PanelHandle;
+use crate::tools::calendar::{CalendarAccess, open_calendar_week};
+
+const NO_CALENDAR: &str = "The calendar is not set up.";
+
+/// One tap on the menu. Untrusted input: it can only open or leave a Panel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MenuTap {
+    Open(MenuPanel),
+    /// The screen closed the Panel, so one still being read must not open.
+    Left,
+}
+
+/// Opens what is tapped until the screen's server is gone. A later tap drops an
+/// opening that is still reading, so the last one wins. Why a Panel did not open
+/// goes to `said`, for the loop to say once it is idle; a full queue drops it.
+///
+/// Safe to drop at any `.await`: opening a Panel stores nothing.
+pub(crate) async fn serve_menu(
+    mut taps: mpsc::Receiver<MenuTap>,
+    panels: &PanelHandle,
+    calendar: Option<&CalendarAccess>,
+    board_dir: &Path,
+    said: mpsc::Sender<Notice>,
+) {
+    let mut next = taps.recv().await;
+    while let Some(tap) = next {
+        next = tokio::select! {
+            biased;
+            newer = taps.recv() => newer,
+            () = open(tap, panels, calendar, board_dir, &said) => taps.recv().await,
+        };
+    }
+}
+
+async fn open(
+    tap: MenuTap,
+    panels: &PanelHandle,
+    calendar: Option<&CalendarAccess>,
+    board_dir: &Path,
+    said: &mpsc::Sender<Notice>,
+) {
+    let MenuTap::Open(panel) = tap else {
+        return;
+    };
+    let failure = match panel {
+        MenuPanel::Stats => refused(show_panel(panels, PanelName::Stats).await),
+        MenuPanel::Camera => refused(show_panel(panels, PanelName::Camera).await),
+        MenuPanel::Board => {
+            let reply = show_board(panels, board_dir).await;
+            for notice in reply.printed {
+                if let Notice::Warning(warning) = notice {
+                    eprintln!("Warning: {warning}");
+                }
+            }
+            reply.said
+        }
+        MenuPanel::Calendar => match calendar {
+            Some(access) => open_calendar_week(access, panels)
+                .await
+                .err()
+                .map(|failure| Notice::Warning(failure.line().to_owned())),
+            None => Some(Notice::Info(NO_CALENDAR.to_owned())),
+        },
+    };
+    if let Some(notice) = failure {
+        let _ = said.try_send(notice);
+    }
+}
+
+/// What is left to say of a Panel opened by name: that it opened can be seen.
+fn refused(notice: Notice) -> Option<Notice> {
+    match notice {
+        Notice::Info(_) => None,
+        Notice::Warning(_) => Some(notice),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/control/menu_tests.rs"]
+mod tests;

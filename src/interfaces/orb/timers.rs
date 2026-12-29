@@ -86,7 +86,10 @@ fn timer_tap(message: FromOrb) -> Option<TimerTap> {
         FromOrb::RejectTimer { id } => stored_id(id).map(TimerTap::Reject),
         FromOrb::CancelTimer { id } => stored_id(id).map(TimerTap::Cancel),
         // Never routed here; nothing to answer if one were.
-        FromOrb::Tap {} | FromOrb::PanelClosed {} | FromOrb::PanelTouched {} => None,
+        FromOrb::Tap {}
+        | FromOrb::PanelClosed {}
+        | FromOrb::PanelTouched {}
+        | FromOrb::OpenPanel { .. } => None,
     }
 }
 

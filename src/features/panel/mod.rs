@@ -340,6 +340,7 @@ impl PanelInbox {
                     }
                     // Routed elsewhere by the orb interface.
                     FromOrb::Tap {}
+                    | FromOrb::OpenPanel { .. }
                     | FromOrb::CancelTimer { .. }
                     | FromOrb::ConfirmTimer { .. }
                     | FromOrb::RejectTimer { .. } => {}

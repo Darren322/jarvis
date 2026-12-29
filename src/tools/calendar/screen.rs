@@ -33,6 +33,14 @@ pub(super) enum Screen {
     Quiet(CalendarPanel),
 }
 
+impl Screen {
+    pub(super) fn into_calendar(self) -> CalendarPanel {
+        match self {
+            Self::Told(calendar) | Self::Quiet(calendar) => calendar,
+        }
+    }
+}
+
 /// `None` when there is nothing to open.
 pub(super) fn panel(asked: &Asked, found: &Found<'_>, now: &Zoned) -> Option<Screen> {
     let told = found.events.len() >= MIN_EVENTS_ON_SCREEN;

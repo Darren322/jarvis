@@ -141,7 +141,7 @@ async fn call(access: CalendarAccess, arguments: Value) -> Called {
 }
 
 fn ready(server: &MockServer) -> CalendarAccess {
-    CalendarAccess::Ready(Box::new(GoogleCalendar::against(server)))
+    CalendarAccess::Ready(Arc::new(GoogleCalendar::against(server)))
 }
 
 /// The answer when Google's reads return `events` in turn.
@@ -813,4 +813,57 @@ async fn without_the_tool_a_calendar_call_runs_nothing() {
 
     assert!(run.is_err(), "the call is refused");
     assert_eq!(model.request_count(), 1);
+}
+
+/// What the menu opened at [`now`], and why it did not.
+async fn open_week(access: &CalendarAccess) -> (Result<(), CalendarFailure>, Option<ToOrb>) {
+    let (panels, mut to_orb, task) = panel_service();
+    let opened = open_week_at(&now(), access, &panels).await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    task.abort();
+    let _ = task.await;
+    (opened, to_orb.try_recv().ok())
+}
+
+#[tokio::test]
+async fn the_menu_opens_seven_days_as_a_ring_even_with_nothing_planned() {
+    for events in [
+        vec![],
+        vec![timed("Dentist", "2027-01-04T14:00", "2027-01-04T15:00")],
+    ] {
+        let planned = events.len();
+        let server = google(&[events]).await;
+
+        let (opened, shown) = open_week(&ready(&server)).await;
+
+        assert_eq!(opened, Ok(()));
+        let Some(ToOrb::ShowCalendar(calendar)) = shown else {
+            panic!("expected the calendar, got {shown:?}");
+        };
+        assert_eq!(calendar.view(), CalendarView::Ring);
+        assert_eq!(calendar.title(), "Next 7 days");
+        let labels: Vec<&str> = calendar.days().iter().map(|day| &*day.label).collect();
+        assert_eq!(labels.len(), 7);
+        assert_eq!((labels[0], labels[6]), ("Today", "Monday 4 January"));
+        assert_eq!(calendar.days()[6].events.len(), planned);
+    }
+}
+
+#[tokio::test]
+async fn a_calendar_the_menu_cannot_open_says_which_way_it_failed() {
+    let refusing = MockServer::start().await;
+    for (access, line) in [
+        (
+            CalendarAccess::Unusable(CalendarFailure::SignIn),
+            "Calendar needs signing in again.",
+        ),
+        (ready(&refusing), "I can't reach your calendar."),
+    ] {
+        let (opened, shown) = open_week(&access).await;
+
+        assert_eq!(opened.map_err(CalendarFailure::line), Err(line));
+        assert_eq!(shown, None);
+    }
 }

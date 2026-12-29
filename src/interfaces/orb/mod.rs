@@ -19,12 +19,13 @@
 //! or a timer message, without this module learning what the messages mean.
 //! Timers have their own routes ([`timers`]): the list goes out through the same
 //! `to_orb` queue, and a tap on a timer's Set, Don't or Cancel comes back as a
-//! [`TimerTaps`] item, so the panel loop never sees it.
+//! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu has its
+//! own queue too (`features::control::serve_menu` reads it).
 //!
 //! The orb is optional. No orb connected, an orb that disconnects, and an orb
 //! that sends rubbish are all normal and silent: orb input is untrusted, and the
 //! only thing it can cause is one `Tap` in a bounded queue or one event in a
-//! bounded handle or timer queue.
+//! bounded handle, timer or menu queue.
 
 mod camera;
 mod hub;
@@ -46,7 +47,7 @@ use crate::{
     config::OrbConfig,
     features::{
         camera::CameraFeed,
-        control::Tap,
+        control::{MenuTap, Tap},
         listening::LEVEL_INTERVAL,
         speech::LevelReceiver,
         state::{AssistantState, StateFeed, StateObserver},
@@ -76,6 +77,9 @@ const FROM_ORB_QUEUE: usize = 16;
 /// taps. When full, the newest are dropped: the row is still on the screen, and
 /// the orb must never be able to make Jarvis wait.
 const TIMER_QUEUE: usize = 8;
+/// Taps on the menu waiting to be handled. Each one replaces the one before, so
+/// they are taken at once; when full, the newest are dropped.
+const MENU_QUEUE: usize = 8;
 
 #[derive(Debug, Error)]
 pub(crate) enum OrbError {
@@ -111,11 +115,13 @@ pub(crate) struct OrbHandle {
     pub(crate) screens: watch::Receiver<usize>,
 }
 
-/// Where what an orb sends goes: taps, timer messages, and everything else.
+/// Where what an orb sends goes: taps, timer messages, menu taps, and everything
+/// else.
 #[derive(Clone)]
 struct Inbox {
     taps: mpsc::Sender<Tap>,
     timers: mpsc::Sender<FromOrb>,
+    menu: mpsc::Sender<MenuTap>,
     events: mpsc::Sender<FromOrb>,
 }
 
@@ -124,8 +130,8 @@ impl Inbox {
     /// thing is already waiting; a closed one means nobody acts on it. Neither is
     /// the orb's problem.
     ///
-    /// Taps and the three timer messages are told apart from the rest with
-    /// `matches!`, so a new kind of message from the orb reaches the handle
+    /// Taps, menu taps and the three timer messages are told apart from the rest,
+    /// so a new kind of message from the orb reaches the handle
     /// without this module changing.
     fn deliver(&self, message: FromOrb) {
         if matches!(message, FromOrb::Tap {}) {
@@ -137,10 +143,24 @@ impl Inbox {
                 | FromOrb::CancelTimer { .. }
         ) {
             let _ = self.timers.try_send(message);
+        } else if let FromOrb::OpenPanel { panel } = message {
+            let _ = self.menu.try_send(MenuTap::Open(panel));
         } else {
+            if matches!(message, FromOrb::PanelClosed {}) {
+                let _ = self.menu.try_send(MenuTap::Left);
+            }
             let _ = self.events.try_send(message);
         }
     }
+}
+
+/// The bound server and what features read and send through it.
+pub(crate) struct OrbDoor {
+    pub(crate) server: OrbServer,
+    pub(crate) handle: OrbHandle,
+    pub(crate) timers: TimerTaps,
+    /// Taps on the menu, and the Panel being left.
+    pub(crate) menu: mpsc::Receiver<MenuTap>,
 }
 
 /// The WebSocket door, bound. Dropping it (or the `serve` future) closes every
@@ -158,23 +178,23 @@ pub(crate) struct OrbServer {
     events: mpsc::Sender<FromOrb>,
     /// The other end of [`TimerTaps`].
     timers: mpsc::Sender<FromOrb>,
+    /// The other end of [`OrbDoor::menu`].
+    menu: mpsc::Sender<MenuTap>,
 }
 
 impl OrbServer {
     /// Opens the WebSocket port. If it cannot be opened the failure is reported
     /// and Jarvis runs without an orb. Must be called inside the Tokio runtime.
-    pub(crate) fn bind(config: &OrbConfig) -> Result<(Self, OrbHandle, TimerTaps), OrbError> {
+    pub(crate) fn bind(config: &OrbConfig) -> Result<OrbDoor, OrbError> {
         let websocket = WebSocketEndpoint::bind(config.port.get())?;
-        Ok(Self::new(websocket, config.allowed_origins.clone()))
+        Ok(Self::open(websocket, config.allowed_origins.clone()))
     }
 
-    fn new(
-        websocket: WebSocketEndpoint,
-        allowed_origins: Vec<String>,
-    ) -> (Self, OrbHandle, TimerTaps) {
+    fn open(websocket: WebSocketEndpoint, allowed_origins: Vec<String>) -> OrbDoor {
         let (to_orb, messages) = mpsc::channel(TO_ORB_QUEUE);
         let (events, from_orb) = mpsc::channel(FROM_ORB_QUEUE);
         let (timers, timer_taps) = mpsc::channel(TIMER_QUEUE);
+        let (menu, menu_taps) = mpsc::channel(MENU_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
         let server = Self {
@@ -184,16 +204,18 @@ impl OrbServer {
             messages,
             events,
             timers,
+            menu,
         };
-        (
+        OrbDoor {
             server,
-            OrbHandle {
+            handle: OrbHandle {
                 to_orb,
                 from_orb,
                 screens,
             },
-            TimerTaps::new(timer_taps),
-        )
+            timers: TimerTaps::new(timer_taps),
+            menu: menu_taps,
+        }
     }
 
     /// Serves orbs until dropped. It never completes and never fails.
@@ -209,6 +231,7 @@ impl OrbServer {
             messages,
             events,
             timers,
+            menu,
         } = self;
         let states = feeds.states.observe();
         hub.publish(ToOrb::State {
@@ -217,6 +240,7 @@ impl OrbServer {
         let inbox = Inbox {
             taps: feeds.taps.clone(),
             timers,
+            menu,
             events,
         };
         // Both never complete. `biased` makes the hub hear of a state change

@@ -1129,7 +1129,7 @@ async fn an_answer_from_the_calendar_is_archived_but_makes_no_memory_and_no_fact
 
     // A call that succeeds and one that fails are treated alike.
     for access in [
-        CalendarAccess::Ready(Box::new(GoogleCalendar::against(&server))),
+        CalendarAccess::Ready(std::sync::Arc::new(GoogleCalendar::against(&server))),
         CalendarAccess::Unusable(CalendarFailure::SignIn),
     ] {
         let model = MockCompletionModel::from_stream_turns([

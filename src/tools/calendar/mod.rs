@@ -5,9 +5,10 @@ mod answer;
 mod dates;
 mod screen;
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use jiff::Zoned;
+use orb_protocol::CalendarPanel;
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
@@ -48,6 +49,14 @@ pub(crate) enum CalendarFailure {
 }
 
 impl CalendarFailure {
+    /// What Jarvis says by itself, when no model is asked.
+    pub(crate) const fn line(self) -> &'static str {
+        match self {
+            Self::SignIn => "Calendar needs signing in again.",
+            Self::Unreachable => "I can't reach your calendar.",
+        }
+    }
+
     /// What the model is told to say.
     const fn to_say(self) -> &'static str {
         match self {
@@ -84,9 +93,10 @@ impl Answer {
     }
 }
 
-/// The calendar as it was found at startup.
+/// The calendar as it was found at startup. A clone uses the same login.
+#[derive(Clone)]
 pub(crate) enum CalendarAccess {
-    Ready(Box<GoogleCalendar>),
+    Ready(Arc<GoogleCalendar>),
     /// The login could not be used. The tool is still there, to say so.
     Unusable(CalendarFailure),
 }
@@ -114,6 +124,66 @@ fn warning(error: &CalendarToolError) -> Option<String> {
         CalendarToolError::Unusable(_) => return None,
     };
     Some(format!("Warning: the calendar could not be read: {cause}"))
+}
+
+impl From<CalendarToolError> for CalendarFailure {
+    fn from(error: CalendarToolError) -> Self {
+        match error {
+            CalendarToolError::Client(source) => Self::from(&source),
+            CalendarToolError::Unusable(failure) => failure,
+            CalendarToolError::TimedOut => Self::Unreachable,
+        }
+    }
+}
+
+/// Opens the coming seven days on the screen, for the menu (panel-touch 01). No
+/// model is involved.
+pub(crate) async fn open_calendar_week(
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+) -> Result<(), CalendarFailure> {
+    open_week_at(&Zoned::now(), access, panels).await
+}
+
+async fn open_week_at(
+    now: &Zoned,
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+) -> Result<(), CalendarFailure> {
+    let read = match access {
+        CalendarAccess::Ready(client) => {
+            within_call_deadline(async { Ok(read_week(client, now).await?) }).await
+        }
+        CalendarAccess::Unusable(failure) => Err(CalendarToolError::Unusable(*failure)),
+    };
+    let calendar = read
+        .inspect_err(|error| {
+            if let Some(warning) = warning(error) {
+                eprintln!("{warning}");
+            }
+        })?
+        .ok_or(CalendarFailure::Unreachable)?;
+    // A screen that left meanwhile has nothing to be told.
+    if let Err(error) = panels.show_calendar(calendar).await {
+        eprintln!("Warning: could not show the calendar: {error}");
+    }
+    Ok(())
+}
+
+/// `None` when Google said there is more but gave no event.
+async fn read_week(
+    client: &GoogleCalendar,
+    now: &Zoned,
+) -> Result<Option<CalendarPanel>, CalendarError> {
+    let asked = dates::coming_week(now);
+    let read = client.events(asked.range.from, asked.range.to).await?;
+    let found = Found {
+        scope: Scope::Range,
+        about: None,
+        events: read.events.iter().collect(),
+        has_more: read.has_more,
+    };
+    Ok(screen::panel(&asked, &found, now).map(Screen::into_calendar))
 }
 
 /// Reads the calendar. It changes nothing, so it needs no approval.

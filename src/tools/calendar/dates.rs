@@ -16,6 +16,8 @@ use serde::{
 
 /// How far `next_event` and a search by name look.
 pub(super) const DAYS_AHEAD: i64 = 60;
+/// How many days the calendar opened from the menu shows, today included.
+const WEEK_DAYS: i64 = 7;
 /// The end of the morning.
 const NOON_HOUR: i8 = 12;
 /// The end of the afternoon, and the start of tonight.
@@ -163,6 +165,19 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
             title: "Next event".to_owned(),
             words: "the next event".to_owned(),
         },
+    }
+}
+
+/// Today and the six days after it, from now on: what the menu opens.
+pub(super) fn coming_week(now: &Zoned) -> Asked {
+    let title = format!("Next {WEEK_DAYS} days");
+    Asked {
+        range: Range {
+            from: now.timestamp(),
+            to: at(later(now.date(), WEEK_DAYS), 0, now.time_zone()),
+        },
+        words: title.to_lowercase(),
+        title,
     }
 }
 

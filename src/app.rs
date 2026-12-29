@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use rig_agent::AgentBuilder;
 use tokio::{
@@ -19,7 +22,7 @@ use crate::features::{
     assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE},
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
-    control::answer_tap,
+    control::{answer_tap, serve_menu},
     conversation::ConversationSession,
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
@@ -36,9 +39,7 @@ use crate::interfaces::cli::{
     presentation::{StatePublishing, TerminalPresenter},
     repl::run_input_loop,
 };
-use crate::interfaces::orb::{
-    OrbFeeds, OrbHandle, OrbServer, TAP_QUEUE, TimerTaps, publish_timers,
-};
+use crate::interfaces::orb::{OrbDoor, OrbFeeds, OrbServer, TAP_QUEUE, publish_timers};
 use crate::tools::{self, calendar::CalendarAccess, system_status_tool::AnswerReports};
 
 /// The ALSA recording program; tests substitute a fake script.
@@ -82,6 +83,8 @@ pub struct App {
     bge_health: HealthCheck,
     /// Questions about the code, off without an OpenRouter key.
     code_questions: CodeQuestions,
+    /// The login the menu opens the calendar with, shared with the tool.
+    calendar: Option<CalendarAccess>,
 }
 
 impl App {
@@ -106,10 +109,11 @@ impl App {
             timers.clone(),
             answer_reports.clone(),
         );
-        let assistant = match &config.calendar {
-            Some(calendar) => {
-                let access = open_calendar(calendar);
-                let builder = tools::register_calendar(builder, access, panels.clone());
+        // One login, for the tool and for the menu on the screen.
+        let calendar = config.calendar.as_ref().map(open_calendar);
+        let assistant = match &calendar {
+            Some(access) => {
+                let builder = tools::register_calendar(builder, access.clone(), panels.clone());
                 Assistant::new(builder.build()).with_calendar()
             }
             None => Assistant::new(builder.build()),
@@ -148,6 +152,7 @@ impl App {
             llama_health: HealthCheck::new(&config.local_llm.base_url)?,
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
             code_questions,
+            calendar,
         })
     }
 
@@ -203,9 +208,14 @@ impl App {
         let states = StateFeed::new();
         let (mic_levels, mic_level) = watch::channel(0.0);
         let (tap_sender, tap_receiver) = mpsc::channel(TAP_QUEUE);
-        let (orb, orb_handle, timer_taps) = match self.open_orb() {
-            Some((orb, handle, taps)) => (Some(orb), Some(handle), Some(taps)),
-            None => (None, None, None),
+        let (orb, orb_handle, timer_taps, menu_taps) = match self.open_orb() {
+            Some(door) => (
+                Some(door.server),
+                Some(door.handle),
+                Some(door.timers),
+                Some(door.menu),
+            ),
+            None => (None, None, None, None),
         };
         let taps = match orb {
             Some(_) => Taps::new(tap_receiver),
@@ -298,6 +308,21 @@ impl App {
         let (camera_failures, announcements) = mpsc::channel(ANNOUNCEMENT_QUEUE);
         // What a tap on a timer says goes the same way, to be said once idle.
         let tap_announcements = camera_failures.clone();
+        // And why a Panel tapped on the menu did not open.
+        let menu_announcements = camera_failures.clone();
+        let serve_menu = async {
+            if let Some(taps) = menu_taps {
+                serve_menu(
+                    taps,
+                    &self.panels,
+                    self.calendar.as_ref(),
+                    &self.board_config.dir,
+                    menu_announcements,
+                )
+                .await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
         let serve_camera = async {
             if films_for_orb {
                 camera.run(camera_failures).await;
@@ -374,6 +399,7 @@ impl App {
             never = play_cues => match never {},
             never = serve_panels => match never {},
             never = serve_stats => match never {},
+            never = serve_menu => match never {},
             never = serve_camera => match never {},
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},
@@ -430,7 +456,7 @@ impl App {
 
     /// Opens the orb's WebSocket port. The orb is optional, so one that
     /// cannot be opened is a warning and Jarvis runs without it.
-    fn open_orb(&self) -> Option<(OrbServer, OrbHandle, TimerTaps)> {
+    fn open_orb(&self) -> Option<OrbDoor> {
         match OrbServer::bind(&self.orb_config) {
             Ok(opened) => Some(opened),
             Err(error) => {
@@ -460,7 +486,7 @@ impl App {
 /// tool then says so when asked.
 fn open_calendar(config: &CalendarConfig) -> CalendarAccess {
     match GoogleCalendar::new(config) {
-        Ok(client) => CalendarAccess::Ready(Box::new(client)),
+        Ok(client) => CalendarAccess::Ready(Arc::new(client)),
         Err(error) => {
             eprintln!(
                 "Warning: Google Calendar is unavailable: {}",

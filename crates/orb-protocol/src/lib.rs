@@ -1277,6 +1277,7 @@ pub enum ToOrb {
 /// ```text
 /// {"type":"tap"}
 /// {"type":"panel_touched"}
+/// {"type":"open_panel","panel":"calendar"}
 /// {"type":"cancel_timer","id":3}
 /// ```
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1290,6 +1291,9 @@ pub enum FromOrb {
     /// Darren touched the open panel, or used it by key, so its time starts
     /// again (calendar 07).
     PanelTouched {},
+    /// Darren tapped a Panel on the menu (panel-touch 01). Jarvis reads its
+    /// content and opens it, so the UI shows nothing until it is told to.
+    OpenPanel { panel: MenuPanel },
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },
@@ -1297,6 +1301,16 @@ pub enum FromOrb {
     ConfirmTimer { id: u64 },
     /// Darren answered no to a pending timer.
     RejectTimer { id: u64 },
+}
+
+/// A Panel the menu can open: each one Jarvis can fill without being told more.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuPanel {
+    Stats,
+    Camera,
+    Calendar,
+    Board,
 }
 
 #[derive(Debug, Error)]
