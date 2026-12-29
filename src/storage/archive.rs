@@ -7,8 +7,8 @@ use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
     BoardRepository, FactsRepository, MemoryRepository, MemorySaveState, SourceId,
-    TimersRepository, TurnId, TurnReport, TurnReportsRepository, memory_repository, schema,
-    sqlite_vec, turn_reports,
+    TimersRepository, TurnId, TurnReport, TurnReportsRepository, UnaskedRepository,
+    memory_repository, schema, sqlite_vec, turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -77,6 +77,13 @@ impl ConversationArchive {
     /// How each turn went (turn-reports spec), on the same SQLite worker.
     pub(crate) fn turn_reports_repository(&self) -> TurnReportsRepository {
         TurnReportsRepository {
+            connection: self.connection.clone(),
+        }
+    }
+
+    /// What was told unasked (speaks-first 01), on the same SQLite worker.
+    pub(crate) fn unasked_repository(&self) -> UnaskedRepository {
+        UnaskedRepository {
             connection: self.connection.clone(),
         }
     }

@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 10;
+pub(super) const SCHEMA_VERSION: i64 = 11;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -61,6 +61,10 @@ const MIGRATE_V8_TO_V9: &str = include_str!("migrations/v9.sql");
 /// so the ids order the moves, and deleting a row by id never takes a newer one.
 const MIGRATE_V9_TO_V10: &str = include_str!("migrations/v10.sql");
 
+/// v11 keeps what Jarvis told without being asked (speaks-first 01), `unasked_told`:
+/// one row per key and way of telling, so nothing is said twice after a restart.
+const MIGRATE_V10_TO_V11: &str = include_str!("migrations/v11.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -110,6 +114,9 @@ pub(super) fn initialize(
     }
     if version < 10 {
         transaction.execute_batch(MIGRATE_V9_TO_V10)?;
+    }
+    if version < 11 {
+        transaction.execute_batch(MIGRATE_V10_TO_V11)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

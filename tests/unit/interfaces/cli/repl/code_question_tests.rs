@@ -44,6 +44,7 @@ async fn run_code<S: SpeechControl>(
         &harness.panels,
         &NO_BOARD,
         None,
+        None,
         code,
     ));
     let user = async {
@@ -380,6 +381,7 @@ async fn exit_ends_the_wait_and_the_loop() {
             &harness.panels,
             &NO_BOARD,
             None,
+            None,
             &code,
         ),
         user
@@ -487,6 +489,7 @@ async fn piped_input_that_ends_while_waiting_still_gets_the_answer() {
         None,
         &harness.panels,
         &NO_BOARD,
+        None,
         None,
         &code,
     )
@@ -745,6 +748,7 @@ async fn the_prompt_comes_back_after_typing_over_the_spoken_answer() {
             None,
             &harness.panels,
             &NO_BOARD,
+            None,
             None,
             &code,
         ));

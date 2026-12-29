@@ -1104,3 +1104,25 @@ async fn a_close_that_still_waits_is_heard_before_the_month_is_turned() {
     assert_eq!(rig.panels.shown(), None);
     rig.nothing_sent();
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_panel_shown_for_a_time_stays_that_long_and_the_next_one_has_its_own() {
+    const STAYS: Duration = Duration::from_secs(20 * 60);
+    let rig = start();
+    let showing = rig.panels.show_built_for(facts(), STAYS).await;
+    assert_eq!(showing.expect("the panel task runs"), Showing::OnScreen);
+    settle().await;
+    tokio::time::sleep(STAYS - ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Built));
+    tokio::time::sleep(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+
+    let _ = rig.panels.show_built(facts()).await.expect("it runs");
+    settle().await;
+    tokio::time::sleep(PANEL_TIMEOUT).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.task.abort();
+}

@@ -15,6 +15,7 @@ use crate::storage::{
     ArchiveOutcome, BoardRepository, ConversationArchive, FactsRepository, MemoryEligibility,
     MemoryRepository, MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository,
     ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
+    UnaskedRepository,
 };
 use crate::tools::calendar::CalendarTool;
 
@@ -124,6 +125,13 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::board_repository)
+    }
+
+    /// What was told unasked is kept here (speaks-first 01).
+    pub(crate) fn unasked_repository(&self) -> Option<UnaskedRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::unasked_repository)
     }
 
     /// How each turn went, for `/report` (turn-reports 03).

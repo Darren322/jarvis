@@ -1,0 +1,115 @@
+//! Darren is told of a calendar event shortly before it starts (speaks-first 02).
+//!
+//! This is the producer of [`Topic::Events`]: it reads today's and tomorrow's
+//! events by itself (S2) and publishes what there is to say of them. When that is
+//! said is not its business, and it stores nothing.
+
+mod sayings;
+
+use std::{convert::Infallible, time::Duration};
+
+use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use thiserror::Error;
+use tokio::time::{sleep, timeout};
+
+use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalendar};
+use crate::error_chain::error_chain;
+use crate::features::timers::WallClock;
+use crate::features::unasked::{SayingsHandle, Topic};
+
+/// How long after one read ends the next begins (S2).
+const READ_EVERY: Duration = Duration::from_secs(10 * 60);
+/// The longest one read is waited for in all. The client's own limits are per
+/// request, and one read can make several.
+const READ_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Where the events come from: Google, or a test's script.
+pub(crate) trait EventSource {
+    /// The events that overlap `from` to `to`, in order of start.
+    async fn events_between(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<CalendarEvents, CalendarError>;
+}
+
+impl EventSource for GoogleCalendar {
+    async fn events_between(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<CalendarEvents, CalendarError> {
+        // A listing stops at 8, which finished and all-day events would fill.
+        self.events_to_search(from, to).await
+    }
+}
+
+/// Why a read gave no list.
+#[derive(Debug, Error)]
+enum ReadError {
+    #[error(transparent)]
+    Calendar(#[from] CalendarError),
+    #[error("no answer within {} s", READ_DEADLINE.as_secs())]
+    TimedOut,
+}
+
+/// Reads the calendar at once and then [`READ_EVERY`] after each read ends, and
+/// publishes each list read. A read that fails publishes nothing, so the last
+/// list stays; `warn` gets one line when reading starts to fail.
+///
+/// Never returns; safe to drop at any `.await`, as nothing is kept.
+pub(crate) async fn warn_of_events(
+    calendar: &impl EventSource,
+    zone: TimeZone,
+    clock: impl WallClock,
+    sayings: SayingsHandle,
+    warn: impl Fn(&str),
+) -> Infallible {
+    let now = || {
+        Timestamp::from_millisecond(clock.now_unix_ms())
+            .expect("a wall clock reads a time that jiff holds")
+    };
+    let mut is_failing = false;
+    loop {
+        match read(calendar, &zone, now()).await {
+            Ok(read) => {
+                is_failing = false;
+                // An event may have begun while it was read.
+                let warnings = sayings::event_sayings(&read.events, &zone, now());
+                sayings.publish(Topic::Events, warnings);
+            }
+            Err(error) => {
+                if !is_failing {
+                    warn(&format!(
+                        "Warning: the calendar could not be read for event warnings: {}",
+                        error_chain(&error)
+                    ));
+                }
+                is_failing = true;
+            }
+        }
+        sleep(READ_EVERY).await;
+    }
+}
+
+/// The events from the start of today to the end of tomorrow.
+async fn read(
+    calendar: &impl EventSource,
+    zone: &TimeZone,
+    now: Timestamp,
+) -> Result<CalendarEvents, ReadError> {
+    let today = now.to_zoned(zone.clone()).date();
+    let start_of = |date: jiff::civil::Date| {
+        date.to_zoned(zone.clone())
+            .expect("a day next to today is within jiff's range")
+            .timestamp()
+    };
+    let events = calendar.events_between(start_of(today), start_of(today.saturating_add(2.days())));
+    Ok(timeout(READ_DEADLINE, events)
+        .await
+        .map_err(|_| ReadError::TimedOut)??)
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/event_warnings/event_warnings_tests.rs"]
+mod tests;

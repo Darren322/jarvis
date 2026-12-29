@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use jiff::tz::TimeZone;
 use rig_agent::AgentBuilder;
 use tokio::{
     io::BufReader,
@@ -25,6 +26,7 @@ use crate::features::{
     code_questions::CodeQuestions,
     control::{answer_tap, serve_board, serve_menu},
     conversation::ConversationSession,
+    event_warnings::warn_of_events,
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
     panel::{self, PanelHandle, PanelInbox},
@@ -34,6 +36,7 @@ use crate::features::{
     timers::{
         self, SystemClock, TimerEvent, TimerLink, TimersHandle, TimersInbox, ring_when_timers_end,
     },
+    unasked::{self, Unasked},
 };
 use crate::interfaces::cli::{
     input::{Announcements, Taps},
@@ -381,6 +384,39 @@ impl App {
             events,
         });
 
+        // What Jarvis tells without being asked: the producers publish, and the REPL
+        // tells it while idle (speaks-first 01).
+        let (sayings, published) = unasked::channel();
+        let (unasked, error) = Unasked::open(
+            published,
+            session.unasked_repository(),
+            SystemClock,
+            TimeZone::system(),
+        )
+        .await;
+        if let Some(error) = error {
+            eprintln!(
+                "Warning: what was told before could not be read, so it may be told again: {}",
+                error_chain(&error)
+            );
+        }
+        // Without a calendar that can be read there is nothing to warn of.
+        let warn_of_events = async {
+            match &self.calendar {
+                Some(CalendarAccess::Ready(calendar)) => {
+                    warn_of_events(
+                        calendar.as_ref(),
+                        TimeZone::system(),
+                        SystemClock,
+                        sayings,
+                        |line| eprintln!("{line}"),
+                    )
+                    .await
+                }
+                Some(CalendarAccess::Unusable(_)) | None => std::future::pending().await,
+            }
+        };
+
         // Read before the loop borrows the session: the start of the first request,
         // sent ahead so the first question does not wait for a cold read.
         let startup_warmup = session.startup_warmup().await;
@@ -404,6 +440,7 @@ impl App {
                 &self.panels,
                 &board,
                 timer_link,
+                Some(unasked),
                 &self.code_questions,
             ) => result,
             never = serve_orb => match never {},
@@ -416,6 +453,7 @@ impl App {
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},
             never = ring_timers => match never {},
+            never = warn_of_events => match never {},
         }
     }
 

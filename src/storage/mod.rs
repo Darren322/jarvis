@@ -10,6 +10,7 @@ mod sqlite_vec;
 mod time;
 mod timers;
 mod turn_reports;
+mod unasked;
 
 pub(crate) use archive::{ArchiveOutcome, ConversationArchive, MemoryEligibility};
 pub(crate) use board::{
@@ -27,3 +28,4 @@ pub(crate) use turn_reports::{
     AVERAGED_ANSWERS, AnswerAverages, AnswerPeriod, Average, FirstSounds, ModelStageReport,
     SavedReport, ToolOutcome, ToolReport, TurnKind, TurnReport, TurnReportsRepository,
 };
+pub(crate) use unasked::{ToldHow, ToldRows, UnaskedRepository};

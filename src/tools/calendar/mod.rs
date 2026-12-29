@@ -15,6 +15,7 @@ use rig_core::serde_json::{Value, json};
 use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalendar};
 use crate::error_chain::error_chain;
 use crate::features::panel::{PanelHandle, Showing};
+pub(crate) use answer::one_line;
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
 use screen::Screen;

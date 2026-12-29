@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 11);
+    assert_eq!(SCHEMA_VERSION + 1, 12);
 }
 
 #[test]
@@ -756,8 +756,7 @@ fn migrates_v9_to_v10_keeping_every_row_and_adding_empty_board_tables() {
         OpenResult::Ready(_)
     ));
 
-    assert_eq!(SCHEMA_VERSION, 10);
-    assert_eq!(count(&connection, "PRAGMA user_version"), 10);
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
     let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
     assert_eq!(after[..sessions.len()], sessions[..]);
@@ -851,4 +850,49 @@ fn only_the_exact_reminder_prompts_count_as_old_reminders() {
     for (prompt, expected) in cases {
         assert_eq!(is_reminder_before_v8(prompt), expected, "{prompt}");
     }
+}
+
+#[test]
+fn migrates_v10_to_v11_keeping_every_row_and_adding_what_was_told() {
+    let mut connection = v9_database();
+    connection
+        .execute_batch(super::MIGRATE_V9_TO_V10)
+        .expect("v10 schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO board_moves (card, place, file_said)
+             VALUES ('calendar/06-adding', 'doing', 'todo');
+             INSERT INTO timers (label, ends_at_unix_ms, created_at_unix_ms, state)
+             VALUES ('Tea', 700, 600, 'running');",
+        )
+        .expect("rows of version 10");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 10);
+    let tables = [
+        "SELECT * FROM board_moves",
+        "SELECT * FROM timers",
+        "SELECT * FROM turns",
+        "SELECT * FROM memories",
+        "SELECT * FROM facts",
+        "SELECT * FROM turn_reports",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    assert!(before.iter().all(|table| !table.is_empty()));
+
+    assert!(matches!(
+        initialize(&mut connection, 800).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM unasked_told"), 0);
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO unasked_told (key, how, at_unix_ms) VALUES ('a', 'sung', 1)",
+                [],
+            )
+            .is_err(),
+        "how it was told is constrained"
+    );
 }

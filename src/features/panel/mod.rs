@@ -155,6 +155,8 @@ enum Request {
     Show {
         panel: ShownPanel,
         message: ToOrb,
+        /// Replaces the panel's own timeout.
+        stays: Option<Duration>,
         answer: oneshot::Sender<Showing>,
     },
     /// Send `message` when a `panel` shows; nothing otherwise.
@@ -193,6 +195,22 @@ impl PanelHandle {
         let title = built.title().to_owned();
         self.open(ShownPanel::Built { title }, ToOrb::ShowBuiltPanel(built))
             .await
+    }
+
+    /// As [`Self::show_built`], but it stays for `stays` when nobody touches it:
+    /// what Jarvis shows in the quiet hours (speaks-first S4).
+    pub(crate) async fn show_built_for(
+        &self,
+        built: BuiltPanel,
+        stays: Duration,
+    ) -> Result<Showing, PanelError> {
+        let title = built.title().to_owned();
+        self.open_for(
+            ShownPanel::Built { title },
+            ToOrb::ShowBuiltPanel(built),
+            Some(stays),
+        )
+        .await
     }
 
     /// Shows `calendar`, replacing the panel already shown, with the stats timeout.
@@ -265,10 +283,21 @@ impl PanelHandle {
     /// Asks the panel state to open `panel` and waits for its answer, so that
     /// what a caller says comes from the state that opened it, or did not.
     async fn open(&self, panel: ShownPanel, message: ToOrb) -> Result<Showing, PanelError> {
+        self.open_for(panel, message, None).await
+    }
+
+    /// As [`Self::open`]; `stays` replaces the panel's own timeout.
+    async fn open_for(
+        &self,
+        panel: ShownPanel,
+        message: ToOrb,
+        stays: Option<Duration>,
+    ) -> Result<Showing, PanelError> {
         let (answer, showing) = oneshot::channel();
         self.send(Request::Show {
             panel,
             message,
+            stays,
             answer,
         })
         .await?;
@@ -384,13 +413,16 @@ impl PanelInbox {
                 biased;
                 // `None` means every handle is gone; the branch then stays off.
                 Some(request) = self.requests.recv() => match request {
-                    Request::Show { panel, message, answer } => {
+                    Request::Show { panel, message, stays, answer } => {
                         if *screens.borrow() == 0 {
                             let _ = answer.send(Showing::NoScreen);
                             continue;
                         }
                         // State first: a send that waits must not leave the old deadline.
-                        deadline = deadline_from_now(panel.name(), dashboard_timeout);
+                        deadline = match stays {
+                            Some(stays) => Instant::now().checked_add(stays),
+                            None => deadline_from_now(panel.name(), dashboard_timeout),
+                        };
                         self.shown.send_replace(Some(panel));
                         let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;

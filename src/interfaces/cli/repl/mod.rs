@@ -17,6 +17,7 @@ use crate::features::{
     panel::PanelHandle,
     state::AssistantState,
     timers::{TimerEvent, TimerLink},
+    unasked::{Telling, Unasked},
 };
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
@@ -54,6 +55,8 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// `startup_warmup`, when given, is sent ahead before the first read so the first
 /// question does not wait for a cold read of the prompt (fast-memory 13).
 /// `board` is what "show the board" reads.
+/// `unasked`, when given, is what Jarvis tells without being asked, while idle and
+/// after everything else (speaks-first S7).
 /// `code` answers questions about Jarvis's code, when a key switches that on.
 #[expect(
     clippy::too_many_arguments,
@@ -73,6 +76,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     panels: &PanelHandle,
     board: &Board,
     timers: Option<TimerLink>,
+    unasked: Option<Unasked>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -94,6 +98,7 @@ where
         panels,
         board,
         timers,
+        unasked,
         code,
     )
     .await;
@@ -126,6 +131,7 @@ async fn run_input_loop_inner<R, S, P>(
     panels: &PanelHandle,
     board: &Board,
     mut timers: Option<TimerLink>,
+    mut unasked: Option<Unasked>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -178,10 +184,11 @@ where
                     read_input_line(&mut input).await.map(|line| (line, None))
                 }
             };
-            // Typed input wins over a tap, both over an announcement, and all over a
-            // timer event. The losers are safe to drop: a half-read line stays in
-            // `input`, idle work commits each vector on its own, and an unread tap,
-            // announcement or timer event stays queued.
+            // Typed input wins over a tap, both over an announcement, all over a
+            // timer event, and everything over what nobody asked for. The losers are
+            // safe to drop: a half-read line stays in `input`, idle work commits each
+            // vector on its own, an unread tap, announcement or timer event stays
+            // queued, and an unasked thing is chosen anew.
             tokio::select! {
                 biased;
                 read = read => {
@@ -204,6 +211,7 @@ where
                         TimerReaction::Show(notice) => Wake::Shown(notice),
                     }
                 }
+                Some(telling) = next_unasked(&mut unasked) => Wake::Unasked(telling),
             }
         };
         if let Some(fact) = last_noted.take() {
@@ -239,6 +247,42 @@ where
                     speak_lines(speech, &[notice.text()]).await;
                     if speech.is_disabled() {
                         speech_available = false;
+                    }
+                }
+                idle_work_due = true;
+                continue;
+            }
+            Wake::Unasked(telling) => {
+                println!();
+                prompt_is_visible = false;
+                // Before it is told: a crash may lose it, but never repeats it.
+                if let Some(unasked) = unasked.as_mut()
+                    && let Err(error) = unasked.record(&telling).await
+                {
+                    eprintln!(
+                        "Warning: what was told unasked could not be saved: {}",
+                        error_chain(&error)
+                    );
+                }
+                match telling {
+                    Telling::Show { panel, stays, .. } => {
+                        if let Err(error) = panels.show_built_for(panel, stays).await {
+                            eprintln!("Warning: a panel could not be shown: {error}");
+                        }
+                    }
+                    Telling::Say(saying) => {
+                        if let Some(panel) = saying.panel
+                            && let Err(error) = panels.show_built(panel).await
+                        {
+                            eprintln!("Warning: a panel could not be shown: {error}");
+                        }
+                        presenter.notice(&saying.line)?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[&saying.line]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
                     }
                 }
                 idle_work_due = true;
@@ -734,6 +778,15 @@ async fn next_timer_event(timers: &mut Option<TimerLink>) -> Option<TimerEvent> 
     }
 }
 
+/// The next thing to tell unasked, or never when this session has none. Safe to
+/// drop at any `.await`: see [`Unasked::next`].
+async fn next_unasked(unasked: &mut Option<Unasked>) -> Option<Telling> {
+    match unasked {
+        Some(unasked) => Some(unasked.next().await),
+        None => std::future::pending().await,
+    }
+}
+
 /// The filler line for a run that searches, advancing the rotation; `None` for a run
 /// that skips the search. The position wraps after the last line.
 fn next_filler(recall: RecallMode, position: &mut usize) -> Option<&'static str> {
@@ -760,6 +813,8 @@ enum Wake {
     Reminder(String),
     /// A line only shown, never said (timers D9).
     Shown(Notice),
+    /// Something nobody asked for (speaks-first).
+    Unasked(Telling),
 }
 
 /// The speech output, unless speech has been given up for this session.

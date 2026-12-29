@@ -123,6 +123,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         &panels,
         &NO_BOARD,
         None,
+        None,
         &NO_CODE,
     )
     .await
@@ -267,6 +268,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         &panels,
         &NO_BOARD,
         None,
+        None,
         &NO_CODE,
     ));
     tokio::select! {
@@ -392,6 +394,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         &panels,
         &NO_BOARD,
         None,
+        None,
         &NO_CODE,
     ));
     tokio::select! {
@@ -500,6 +503,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         None,
         &panels,
         &NO_BOARD,
+        None,
         None,
         &NO_CODE,
     ));
@@ -830,6 +834,31 @@ async fn run_with_timers<S: SpeechControl>(
     timers: Option<crate::features::timers::TimerLink>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
+    run_with_unasked(
+        harness,
+        speech,
+        taps,
+        announcements,
+        startup_warmup,
+        timers,
+        None,
+        script,
+    )
+    .await
+}
+
+/// `run_with_timers`, with something to tell unasked as well (speaks-first 01).
+#[expect(clippy::too_many_arguments, reason = "one more source than the last")]
+async fn run_with_unasked<S: SpeechControl>(
+    harness: &mut Harness,
+    speech: &mut Option<S>,
+    taps: Taps,
+    announcements: Announcements,
+    startup_warmup: Option<CacheWarmup>,
+    timers: Option<crate::features::timers::TimerLink>,
+    unasked: Option<crate::features::unasked::Unasked>,
+    script: impl AsyncFnOnce(&mut Driver),
+) -> Vec<Shown> {
     let (writer, reader) = tokio::io::duplex(8192);
     let mut input = BufReader::new(reader);
     let screen = Screen::default();
@@ -853,7 +882,8 @@ async fn run_with_timers<S: SpeechControl>(
         &harness.panels,
         &harness.board,
         timers,
-        &NO_CODE
+        unasked,
+        &NO_CODE,
     ));
     let user = async {
         script(&mut driver).await;
@@ -1079,7 +1109,8 @@ async fn end_of_input_while_listening_ends_the_loop() {
             &harness.panels,
             &harness.board,
             None,
-            &NO_CODE
+            None,
+            &NO_CODE,
         ),
         user
     );
@@ -1836,6 +1867,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         &panels,
         &NO_BOARD,
         None,
+        None,
         &NO_CODE,
     )
     .await
@@ -1913,6 +1945,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         None,
         &panels,
         &NO_BOARD,
+        None,
         None,
         &NO_CODE,
     )
@@ -2059,7 +2092,8 @@ async fn run_with_cue_speech(
         &harness.panels,
         &harness.board,
         None,
-        &NO_CODE
+        None,
+        &NO_CODE,
     ));
     let user = async {
         script(&mut driver).await;
@@ -3079,6 +3113,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         &panels,
         &NO_BOARD,
         Some(link),
+        None,
         &NO_CODE,
     )
     .await
@@ -3680,3 +3715,125 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
 
 #[path = "code_question_tests.rs"]
 mod code_question;
+
+const EVENT_LINE: &str = "You have something at two, sir.";
+
+/// Noon in UTC, standing still.
+struct Noon;
+
+const NOON_UNIX_MS: i64 = 1_799_064_000_000;
+
+impl crate::features::timers::WallClock for Noon {
+    fn now_unix_ms(&self) -> i64 {
+        NOON_UNIX_MS
+    }
+}
+
+fn event_warning() -> crate::features::unasked::Saying {
+    crate::features::unasked::Saying {
+        key: crate::features::unasked::SayingKey("event:1".to_owned()),
+        line: EVENT_LINE.to_owned(),
+        panel: None,
+        urgency: crate::features::unasked::Urgency::Near,
+        from_unix_ms: NOON_UNIX_MS,
+        until_unix_ms: NOON_UNIX_MS + 1,
+    }
+}
+
+async fn unasked_at_noon() -> (
+    crate::features::unasked::SayingsHandle,
+    crate::features::unasked::Unasked,
+) {
+    let (sayings, published) = crate::features::unasked::channel();
+    let (unasked, _) =
+        crate::features::unasked::Unasked::open(published, None, Noon, jiff::tz::TimeZone::UTC)
+            .await;
+    (sayings, unasked)
+}
+
+#[tokio::test]
+async fn something_unasked_is_shown_and_said_once() {
+    let mut harness = harness().await;
+    let mut speech = speech_for_one_reply();
+    let (sayings, unasked) = unasked_at_noon().await;
+    sayings.publish(
+        crate::features::unasked::Topic::Events,
+        vec![event_warning()],
+    );
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut speech,
+        Taps::none(),
+        no_announcements(),
+        None,
+        None,
+        Some(unasked),
+        async |user| {
+            user.wait_for_notice_containing(EVENT_LINE).await;
+            // Time enough to say it again, if it were not noted.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown), [EVENT_LINE]);
+    let speech = speech.expect("speech stays owned by the caller");
+    assert_eq!(speech.calls, [EVENT_LINE]);
+    assert!(harness.model.requests().is_empty(), "no model run (S5)");
+}
+
+#[tokio::test]
+async fn an_announcement_goes_before_something_unasked() {
+    let mut harness = harness().await;
+    let (_sender, announcements) = one_announcement();
+    let (sayings, unasked) = unasked_at_noon().await;
+    sayings.publish(
+        crate::features::unasked::Topic::Events,
+        vec![event_warning()],
+    );
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        announcements,
+        None,
+        None,
+        Some(unasked),
+        async |user| user.wait_for_notice_containing(EVENT_LINE).await,
+    )
+    .await;
+
+    assert_eq!(notices(&shown), [CAMERA_LINE, EVENT_LINE]);
+}
+
+#[tokio::test]
+async fn what_is_taken_back_during_an_answer_is_not_said_after_it() {
+    let mut harness = harness().await;
+    let (sayings, unasked) = unasked_at_noon().await;
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        no_announcements(),
+        None,
+        None,
+        Some(unasked),
+        async |user| {
+            user.type_(b"hello there\n").await;
+            user.wait_for(AssistantState::Thinking).await;
+            sayings.publish(
+                crate::features::unasked::Topic::Events,
+                vec![event_warning()],
+            );
+            sayings.publish(crate::features::unasked::Topic::Events, vec![]);
+            user.wait_for(AssistantState::Idle).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown), Vec::<String>::new());
+}

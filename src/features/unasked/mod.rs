@@ -1,0 +1,197 @@
+//! What Jarvis says without being asked (speaks-first): one place decides when,
+//! whatever the reason (S6).
+//!
+//! Each [`Topic`] has one producer, which publishes everything it has to say as a
+//! whole list. A list replaces the topic's last one, so an event that moved takes
+//! its old warning with it, and publishing the same list twice changes nothing.
+//! When a thing is said, and whether it was said before, is not the producer's
+//! business.
+
+mod decide;
+
+use std::{collections::BTreeMap, time::Duration};
+
+use jiff::tz::TimeZone;
+use orb_protocol::BuiltPanel;
+use tokio::sync::watch;
+
+use crate::features::timers::WallClock;
+use crate::storage::{StorageError, ToldHow, UnaskedRepository};
+
+use decide::{Told, choose};
+
+/// How long after one unasked sentence the next may come (S7), unless it is
+/// [`Urgency::Near`].
+pub(crate) const BETWEEN_SAYINGS: Duration = Duration::from_secs(10 * 60);
+
+/// The first hour of the day in which Jarvis may speak unasked: before it, from
+/// midnight on, he only shows (S4).
+pub(crate) const QUIET_UNTIL_HOUR: i8 = 8;
+
+/// How often the clock is read while nothing is due, so a thing is told at most
+/// this long after its time. Only memory is read.
+const RECHECK: Duration = Duration::from_secs(10);
+
+/// What a thing to say is about.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Topic {
+    /// A calendar event that is near.
+    Events,
+}
+
+/// Names one thing to say, so it is never said twice, also after a restart. It is
+/// stored: it holds no private text, such as an event's title (S2).
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) struct SayingKey(pub(crate) String);
+
+/// Whether a thing to say keeps its distance from the last one (S7).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Urgency {
+    /// Said as soon as Jarvis is idle: an event that is near.
+    Near,
+    /// Waits until the last unasked sentence is long enough ago.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the morning summary (speaks-first 03) is the first"
+        )
+    )]
+    CanWait,
+}
+
+/// One thing to say. It matters from `from_unix_ms` until just before
+/// `until_unix_ms`; outside that it is neither said nor shown.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Saying {
+    pub(crate) key: SayingKey,
+    /// Said aloud, so never with an event's title (S3).
+    pub(crate) line: String,
+    /// Opened on the screen with it.
+    pub(crate) panel: Option<BuiltPanel>,
+    pub(crate) urgency: Urgency,
+    pub(crate) from_unix_ms: i64,
+    pub(crate) until_unix_ms: i64,
+}
+
+/// What every topic has to say.
+pub(crate) type Sayings = BTreeMap<Topic, Vec<Saying>>;
+
+/// How a producer says what it has to say. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct SayingsHandle {
+    sayings: watch::Sender<Sayings>,
+}
+
+impl SayingsHandle {
+    /// Replaces everything `topic` has to say.
+    pub(crate) fn publish(&self, topic: Topic, sayings: Vec<Saying>) {
+        self.sayings.send_if_modified(|current| {
+            if current.get(&topic) == Some(&sayings) {
+                return false;
+            }
+            current.insert(topic, sayings);
+            true
+        });
+    }
+}
+
+/// A handle for the producers, and what they have to say for [`Unasked::open`].
+pub(crate) fn channel() -> (SayingsHandle, watch::Receiver<Sayings>) {
+    let (sayings, receiver) = watch::channel(Sayings::new());
+    (SayingsHandle { sayings }, receiver)
+}
+
+/// What to tell now.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Telling {
+    /// Say the line, and open its Panel.
+    Say(Saying),
+    /// Quiet hours: only open the Panel, for as long as it matters.
+    Show {
+        key: SayingKey,
+        panel: BuiltPanel,
+        stays: Duration,
+    },
+}
+
+/// The one place that decides (S6). An interface owns it and asks while idle.
+pub(crate) struct Unasked {
+    published: watch::Receiver<Sayings>,
+    /// `None` without the archive: what was told is then forgotten at the end.
+    repository: Option<UnaskedRepository>,
+    told: Told,
+    clock: Box<dyn WallClock>,
+    zone: TimeZone,
+}
+
+impl Unasked {
+    /// Reads what was told before. When that fails Jarvis goes on without it, and
+    /// the error is returned too, for a warning.
+    pub(crate) async fn open(
+        published: watch::Receiver<Sayings>,
+        repository: Option<UnaskedRepository>,
+        clock: impl WallClock,
+        zone: TimeZone,
+    ) -> (Self, Option<StorageError>) {
+        let read = match &repository {
+            Some(repository) => repository.told().await.map(Told::from),
+            None => Ok(Told::default()),
+        };
+        let (told, error) = match read {
+            Ok(told) => (told, None),
+            Err(error) => (Told::default(), Some(error)),
+        };
+        let unasked = Self {
+            published,
+            repository,
+            told,
+            clock: Box::new(clock),
+            zone,
+        };
+        (unasked, error)
+    }
+
+    /// Waits until there is something to tell. It is chosen as this returns, from
+    /// what is published then. Safe to drop at any `.await`: nothing changes
+    /// before [`Self::record`], and until then it is chosen again.
+    pub(crate) async fn next(&mut self) -> Telling {
+        loop {
+            let now = self.clock.now_unix_ms();
+            let telling = choose(
+                &self.published.borrow_and_update(),
+                &self.told,
+                now,
+                &self.zone,
+            );
+            if let Some(telling) = telling {
+                return telling;
+            }
+            tokio::select! {
+                // An error means every producer is gone; the clock still runs.
+                Ok(()) = self.published.changed() => {}
+                () = tokio::time::sleep(RECHECK) => {}
+            }
+        }
+    }
+
+    /// Notes that `telling` is told. Call it before telling: after a crash the
+    /// thing may be lost, but it is never said twice. On an error it is
+    /// remembered until a restart only.
+    pub(crate) async fn record(&mut self, telling: &Telling) -> Result<(), StorageError> {
+        let now = self.clock.now_unix_ms();
+        let (key, how) = match telling {
+            Telling::Say(saying) => (&saying.key, ToldHow::Said),
+            Telling::Show { key, .. } => (key, ToldHow::Shown),
+        };
+        self.told.add(key.clone(), how, now);
+        match &self.repository {
+            Some(repository) => repository.record(key.0.clone(), how, now).await,
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/unasked/unasked_tests.rs"]
+mod tests;

@@ -365,7 +365,7 @@ pub(super) fn ends_on(end: DateTime, date: Date) -> bool {
 
 /// One line at most `max_chars` long, without control characters, what a chat
 /// marker is made of, or characters that hide text or turn it round.
-pub(super) fn one_line(text: &str, max_chars: usize) -> String {
+pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     let spaced: String = text
         .chars()
         .filter(|&character| !is_removed(character))
