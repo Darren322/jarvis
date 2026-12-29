@@ -1,6 +1,6 @@
 # 04: Drag, bin, tick, and open Done
 
-Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:39, `f0682ed`; Darren tries it with his finger)
+Status: done (live on the 8 GB Pi since 2026-12-29; Darren, the same evening: "the ui works well")
 Stories: US1, US3
 Blocked by: None (built against the messages in 03, joined after it)
 Assignee: Claude (Opus agent)
@@ -28,7 +28,7 @@ Darren on the real screen, 2026-12-29: "cant drag the cards using the finger so 
 - [x] Undo puts a binned card back where it was.
 - [x] Screenshots at 800 x 480 (and with timers beside it): a held card over a column, over Done and over the bin, Undo, a refusal, Done open, an opened card with ticks.
 - [x] With 80 done cards the board stays light: nothing animates while nobody touches it.
-- [ ] Darren has dragged, binned, ticked and opened Done on the real screen.
+- [x] Darren has dragged, binned, ticked and opened Done on the real screen.
 
 ## Comments
 

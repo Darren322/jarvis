@@ -1,6 +1,6 @@
 # 01: Read the ticket files and send the board
 
-Status: ready-for-human (Darren tries it on the real screen, after the update)
+Status: done, but for one measurement: the time to read the files on the Pi (Darren, 2026-12-29: "the ui works well")
 Stories: US1
 Blocked by: calendar 07 (same protocol and Panel files)
 Assignee: Claude (Sonnet agent)

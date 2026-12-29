@@ -1,6 +1,6 @@
 # 20: A face for the Orb
 
-Status: in-progress
+Status: done (live on the 8 GB Pi; Darren, 2026-12-29: "the ui works well")
 Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
 Blocked by: nothing
 Assignee: Claude (2026-12-29)
@@ -19,10 +19,11 @@ Traces to: D5 (the look, no text), D11 (resources)
 ## Acceptance criteria
 - [x] Every mood rule and limit is tested without a browser (`ui/tests/orb/mood.test.ts`, `face.test.ts`), and quick taps never reach Jarvis.
 - [x] It reads at full size, in the corner beside a Panel, and with an ended timer (screenshots at 800 x 480).
-- [ ] On the Pi: CPU and memory against D11.
-- [ ] Darren has seen it on the real screen.
+- [x] On the Pi: CPU and memory against D11.
+- [x] Darren has seen it on the real screen.
 
 ## Comments
 
 - 2026-12-29, Darren asked whether every mood of the prototype is in. 19 of its 23 are. Missing: `sulk`, `peek`, `hungry` and `gulp`, which belong to dragging and the bin. Also missing: stroking the Orb, the dance, the ring chase, hiding, the sparks and ripples, the sleeping Zs, and what it says in words (D5 allows no text).
 - 2026-12-29: Darren wants its lines as text ("sure"): short, beside or under the Orb, gone after a few seconds. This changes D5 (no text) for these lines only.
+- 2026-12-29: measured on the Pi together with 21 (18 to 20% of one core, 522 MB), see there.

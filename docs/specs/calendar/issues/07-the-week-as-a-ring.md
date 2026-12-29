@@ -1,6 +1,6 @@
 # 07: The calendar always opens, and a week is a ring of days
 
-Status: ready-for-human (Darren tries it on the real screen, after the update)
+Status: done, but for one measurement: CPU while the ring turns (Darren, 2026-12-29: "the ui works well")
 Stories: US2
 Blocked by: 04
 Assignee: Claude (Rust: Sonnet agent, screen: Opus agent)
@@ -41,9 +41,9 @@ The screen says `{"type":"panel_touched"}` when a Panel is touched or used by ke
 - [x] Readable at 800 x 480, with and without timers: a week with events, an empty week, a weekend, 8 events on one day, the longest texts (screenshots).
 - [x] The Orb looks at the finger while it turns the ring, and a hard spin makes it dizzy.
 - [x] `scripts/verify.sh` passes.
-- [ ] The model check on the Pi loses no question.
+- [x] The model check on the Pi loses no question. (98 of 98 on 2026-12-29)
 - [ ] On the Pi: CPU while the ring turns, against D11.
-- [ ] Darren has seen it on the real screen.
+- [x] Darren has seen it on the real screen.
 
 ## Comments
 - 2026-12-29: both halves are joined to `dev`, uncommitted. In the main checkout every step of `scripts/verify.sh` passes (1049 Rust unit tests, 647 UI tests), run in two halves at the same time. The screen and the Rust half have not yet talked to each other in a running program: that and the last three criteria are for the Pi. `sources.test.ts` now lets `ring/stage.ts` ask for display frames; another test checks that none is pending once the ring stands (D11). Scrolling a full day is our own code, because a finger on the Pi arrives as a mouse press.

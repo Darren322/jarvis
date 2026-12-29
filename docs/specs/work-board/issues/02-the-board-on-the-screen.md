@@ -1,6 +1,6 @@
 # 02: The board on the screen
 
-Status: ready-for-human (Darren tries it on the real screen, after the update)
+Status: done, but for one measurement: CPU and memory with the board open (Darren, 2026-12-29: "the ui works well")
 Stories: US1
 Blocked by: calendar 07 (same `ui/` files)
 Assignee: Claude (Opus agent)
@@ -24,7 +24,7 @@ Traces to: B2, B3, B5, B7, jarvis-ui D2, D5, D8, D11
 - [x] A touch restarts the 30 seconds.
 - [x] `scripts/verify.sh` passes.
 - [ ] On the Pi: CPU and memory with the board open, against D11.
-- [ ] Darren has seen it on the real screen.
+- [x] Darren has seen it on the real screen.
 
 ## Comments
 

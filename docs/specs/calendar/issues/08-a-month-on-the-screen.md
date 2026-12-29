@@ -1,6 +1,6 @@
 # 08: A month on the screen
 
-Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `4cbf525`; Darren sees it on the real screen)
+Status: done (live on the 8 GB Pi since 2026-12-29; Darren, the same evening: "the ui works well")
 Stories: US2
 Blocked by: work-board 03 (both change the protocol, the panel loop and the menu's queue)
 Assignee: unassigned
@@ -57,7 +57,7 @@ Darren, 2026-12-29: "why is the calendar only showing the next 7 days, cant i se
 - [x] Drag, tap and swipe are told apart by tests that use mouse events as the Pi sends them.
 - [x] Screenshots at 800 x 480, with and without timers: a full month, 6 rows, an empty month, a day's list, a refusal, the way to the ring and back.
 - [x] `scripts/verify.sh` passes.
-- [ ] Darren has seen it on the real screen.
+- [x] Darren has seen it on the real screen.
 
 ## Comments
 - 2026-12-29: written while work-board 03 and 04 are built. Claude's own choices, easy to change: a week begins on Monday, 12 months back and 24 ahead, and up to 100 events read per month. The last one is wider than Q3's 8 events, because a whole month cannot be shown with 8.

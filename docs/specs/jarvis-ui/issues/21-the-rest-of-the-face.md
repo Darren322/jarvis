@@ -1,6 +1,6 @@
 # 21: The rest of the face: missing moods, tricks and its lines
 
-Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `4cbf525`; Darren sees it on the real screen)
+Status: done (live on the 8 GB Pi since 2026-12-29; Darren, the same evening: "the ui works well")
 Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
 Blocked by: work-board 04 (it says when a card is held, binned or refused)
 Assignee: unassigned
@@ -34,7 +34,7 @@ Darren asked whether every mood of the prototype is in, and wants the rest, and 
 - [x] Each moment of the board gives its mood, and a missing Orb or a replaced Panel breaks nothing.
 - [x] Screenshots at 800 x 480: each new mood, large and in the corner beside a Panel, a line in both places, with and without timers, the longest line.
 - [x] Measured before and after on the Mac, and on the Pi against D11: the idle Orb costs no more than before.
-- [ ] Darren has seen it on the real screen.
+- [x] Darren has seen it on the real screen.
 
 ## Comments
 - 2026-12-29, built by an Opus agent, reviewed and joined by the coordinator; 1153 UI tests pass, and the board and the month still work with the real program. "Near" means over Done: a card dropped on the Orb itself goes back, so an open mouth there would promise what does not happen.

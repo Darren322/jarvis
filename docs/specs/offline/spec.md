@@ -38,8 +38,8 @@ Darren, 2026-12-29: "remember the edge case wherea there is no internet accesss 
 
 | # | It happens, or Darren says | Expected |
 | --- | --- | --- |
-| N1 | The internet has been gone for a minute | "I have lost the internet, master. The calendar, code questions and Claude must wait. The rest of me is fine." |
-| N2 | It is back | "The internet is back, master." |
+| N1 | The internet has been gone for a minute | "I have lost the internet, sir. The calendar, code questions and Claude must wait. The rest of me is fine." |
+| N2 | It is back | "The internet is back, sir." |
 | N3 | "How does your timer code work?" while offline | "There is no internet, so I cannot reach OpenRouter." |
 | N4 | "What is Claude doing?" while offline | "Claude cannot work without internet. It stopped at 14:10." |
 | N5 | "What's on today?" while offline, read at 9:00 | What he read then, and that it is as of nine |

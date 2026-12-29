@@ -1,7 +1,7 @@
 # Seeing what Jarvis does
 
 Status: active
-Resume here: Darren approved the six crates (O1) and Jaeger (O2) on 2026-12-29, and wants Jarvis itself to show and say things from the traces (O9 to O11). A starts once calendar 07, work-board 01 and 02 and code-questions 01 are joined, because it touches the same files. He accepted the example sentences and the announcements for now. G is ticket 06 of speaks-first.
+Resume here: Darren approved the six crates (O1) and Jaeger (O2) on 2026-12-29, and wants Jarvis itself to show and say things from the traces (O9 to O11). Nothing blocks A any more, but it touches the same files as speaks-first 01: one after the other. He accepted the example sentences and the announcements for now. G is ticket 06 of speaks-first.
 
 ## Problem Statement
 
@@ -48,11 +48,11 @@ Proposed by Claude; Darren, 2026-12-29: "i think the examples are fine for now".
 
 | # | Darren says, or it happens | Expected |
 | --- | --- | --- |
-| T1 | "Why was that slow?" | The steps of the last answer as bars, and "Seven seconds, master. Five of them were reading the calendar." |
+| T1 | "Why was that slow?" | The steps of the last answer as bars, and "Seven seconds, sir. Five of them were reading the calendar." |
 | T2 | "What went wrong?" | The last failure in plain words, with its time |
 | T3 | "Were there any problems today?" | How many answers, how many failed or were slow, and the worst one |
 | T4 | "How much did the cloud cost this month?" | The sum, how many questions, and what is left of $5 |
-| T5 | The model server stops for a minute | "I have lost my language model, master." once, and one line when it is back |
+| T5 | The model server stops for a minute | "I have lost my language model, sir." once, and one line when it is back |
 | T6 | The calendar login ends at 2 in the morning | Only on the screen until morning |
 
 Looked at and not chosen: Langfuse (needs four services, among them ClickHouse and Postgres), the Grafana stack (one service each for traces, logs, numbers and pages), and writing our own trace page.
