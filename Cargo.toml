@@ -10,6 +10,9 @@ earshot = "=1.2.2"
 futures-util = "=0.3.34"
 hound = "3.5.1"
 jiff = "=0.2.37"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
 orb-protocol = { path = "crates/orb-protocol" }
 reqwest = { version = "0.13.5", features = ["json"] }
 rig-agent = "=0.42.0"
@@ -26,6 +29,9 @@ thiserror = "=2.0.21"
 tokio = { version = "1.53.1", features = ["full"] }
 tokio-rusqlite = { version = "=0.8.0", features = ["bundled"] }
 tokio-util = { version = "=0.7.19", default-features = false, features = ["codec"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+tracing-opentelemetry = { version = "=0.34.0", default-features = false }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["registry"] }
 
 [dev-dependencies]
 rig-agent = { version = "=0.42.0", features = ["test-utils"] }

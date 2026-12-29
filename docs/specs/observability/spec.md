@@ -1,7 +1,7 @@
 # Seeing what Jarvis does
 
 Status: active
-Resume here: Darren approved the six crates (O1) and Jaeger (O2) on 2026-12-29, and wants Jarvis itself to show and say things from the traces (O9 to O11). Nothing blocks A any more, but it touches the same files as speaks-first 01: one after the other. He accepted the example sentences and the announcements for now. G is ticket 06 of speaks-first.
+Resume here: 01 (the exporter and its allowed list) is built since 2026-12-29, uncommitted and off by default. Next: 02, one span for each turn; its notes are in the Comments of 01. Jaeger on the Pi (O2) is approved and not installed. O9 to O11 (Jarvis shows and says things from the traces) come after. G is ticket 06 of speaks-first.
 
 ## Problem Statement
 

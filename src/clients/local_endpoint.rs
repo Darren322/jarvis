@@ -2,7 +2,10 @@
 //! validates its URL here and resolves names through `LocalEndpointResolver`.
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
+};
 
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
 pub(crate) enum LocalEndpointError {
@@ -37,6 +40,21 @@ pub(super) fn validate_local_endpoint(value: &str) -> Result<reqwest::Url, Local
         return Err(LocalEndpointError::NonLocalHost);
     }
     Ok(url)
+}
+
+/// The guard for a client that blocks its thread, as the trace exporter's does:
+/// the checked address, and a client that can reach nothing else. It has no
+/// timeout yet. Build it outside the async runtime.
+pub(crate) fn local_blocking_client(
+    value: &str,
+) -> Result<(reqwest::Url, reqwest::blocking::ClientBuilder), LocalEndpointError> {
+    let url = validate_local_endpoint(value)?;
+    let client = reqwest::blocking::Client::builder()
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .dns_resolver(Arc::new(LocalEndpointResolver))
+        .redirect(reqwest::redirect::Policy::none());
+    Ok((url, client))
 }
 
 fn is_local_host(host: &str) -> bool {

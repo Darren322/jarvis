@@ -7,6 +7,7 @@ mod local_llm;
 mod orb;
 mod panel;
 mod speech_to_text;
+mod telemetry;
 mod tts;
 
 use std::{
@@ -24,6 +25,7 @@ pub use local_llm::LocalLlmConfig;
 pub use orb::{OrbConfig, OriginError};
 pub use panel::{PanelConfig, PanelTimeoutError};
 pub use speech_to_text::SpeechToTextConfig;
+pub use telemetry::TelemetryConfig;
 pub use tts::{OptionalTtsConfig, TtsConfig, TtsEngine};
 
 const DEFAULT_ARCHIVE_PATH: &str = "data/jarvis.sqlite3";
@@ -45,6 +47,8 @@ pub struct AppConfig {
     pub board: BoardConfig,
     /// `None` when no OpenRouter key is set.
     pub code_questions: Option<CodeQuestionsConfig>,
+    /// `None` when no trace viewer is named.
+    pub telemetry: Option<TelemetryConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -108,6 +112,7 @@ impl AppConfig {
             calendar: CalendarConfig::from_env(&current_dir),
             board: BoardConfig::from_env(&current_dir),
             code_questions: CodeQuestionsConfig::from_env(&current_dir),
+            telemetry: TelemetryConfig::from_env(),
         })
     }
 }
