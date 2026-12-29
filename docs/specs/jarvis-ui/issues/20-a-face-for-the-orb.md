@@ -25,3 +25,4 @@ Traces to: D5 (the look, no text), D11 (resources)
 ## Comments
 
 - 2026-12-29, Darren asked whether every mood of the prototype is in. 19 of its 23 are. Missing: `sulk`, `peek`, `hungry` and `gulp`, which belong to dragging and the bin. Also missing: stroking the Orb, the dance, the ring chase, hiding, the sparks and ripples, the sleeping Zs, and what it says in words (D5 allows no text).
+- 2026-12-29: Darren wants its lines as text ("sure"): short, beside or under the Orb, gone after a few seconds. This changes D5 (no text) for these lines only.

@@ -74,3 +74,14 @@ Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked 
 
 - About five clicks on Google's page, then Allow (01), once the helper is ready.
 - His OK before the login file and a new build go to the Pi.
+
+## A month on the screen (Darren, 2026-12-29)
+
+"why is the calendar only showing the next 7 days, cant i see whole month then see next month etc like normal calendar?" Seven days was Claude's choice for the menu button (panel-touch 01), not a limit of Google.
+
+Next ticket, 08, not written yet:
+
+- The Calendar button opens the month as a grid, with today marked and dots on days that have events. The ring of the coming week stays, one tap away.
+- A swipe or an arrow goes to the next or the previous month, and a tap on a day lists its events.
+- Each month is read when it is opened, so Google gets only the dates looked at (Q2). Nothing is remembered (Q4).
+- It needs a new view in the protocol: a calendar Panel holds one week today. By voice, months stay out for now (05).

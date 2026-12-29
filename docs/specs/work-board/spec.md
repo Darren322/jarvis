@@ -61,7 +61,9 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 - To open Done and see its cards. Today only a count is sent.
 - To tick a check by tapping it.
 
-Open: where a move, a tick and a binned card are kept. The ticket files on the Pi are a git checkout, so writing there blocks the next deploy. Recommended: keep them in Jarvis's database, show them at once, and carry them into the ticket files on the Mac. The bin hides a card and never deletes a ticket file.
+Settled the same day: moves, ticks and binned cards are kept in Jarvis's database and shown at once, and are carried into the ticket files on the Mac later. The bin hides a card and never deletes a ticket file. Not in the ticket files on the Pi: they are a git checkout, and a change there blocks the next deploy.
+
+Darren asked whether GitHub could carry them. It could, as a later step: the Pi holds no login that may write to GitHub, so it needs a key for this one repository, and the repository is public, so every move would be too.
 
 ## Proposed tickets
 
