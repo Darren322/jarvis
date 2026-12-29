@@ -92,6 +92,8 @@ The order is in the delivery plan above. Each step ends with a commit and a shor
 
 **Recognition constraints (rewritten 2026-11-16 at Darren's request).** Voice and face recognition run on the AI HAT (the Hailo-10H on the 16 GB Pi), not on the CPU. The Hailo also runs speech-to-text, so the first step of 12A is to check which detection and embedding models it can run beside Whisper. OpenCV is the glue around it (camera frames, face alignment and cropping, comparing embeddings), since OpenCV itself cannot run a model on the Hailo. As seen on 2026-11-16 (web search, not yet tried): an ArcFace MobileFaceNet embedding model is listed for the Hailo-10H, but no Hailo-10H build of a face detector (SCRFD) was found, so detection may start as OpenCV's YuNet on the CPU, which is small. A speaker (voice) embedding model for the Hailo is unchecked. OpenCV YuNet + SFace wholly on the CPU stays the baseline to compare against. Matching uses an in-memory gallery of a handful of people, so no extra vector service is needed. Enrollment templates and sightings are stored in SQLite, and un-enrolling must delete them transactionally. Always allow "unknown" and "ambiguous". Enrollment requires each person's agreement, and voice and face data never leave the LAN.
 
+**Changed on 2026-12-29:** Darren wants Jarvis locked until he knows him, by voice with a PIN as the backup ([specs/voice-lock](specs/voice-lock/spec.md)). Where it differs from the text below, the spec wins.
+
 **Recognizing is not authenticating.** This replaces the earlier rule that a face match "never authenticates a speaker, unlocks anything ... or reveals private data".
 - *Recognized* (a voice match or a face match alone): Jarvis knows who it is probably talking to. That may personalize a greeting and anything that is not private. It reveals no private memory.
 - *Names* (Darren, 2026-12-29): Jarvis calls everyone "sir" until recognition exists. A person's name is used only once Jarvis has recognized or authenticated them, never because a saved fact or a transcript gives it; which of the two is for the grilling.
@@ -110,7 +112,7 @@ Recorded-clip storage and remote playback (11D–E), sensors and physical action
 Follow-ups from the speech-to-text spike (2026-11-07):
 
 - **Speech synthesis on the Hailo-10H.** Hailo ships no TTS model that we found; hailo-apps runs Piper on the CPU. It would need a compiled model and audio streamed across the LAN. Idea only.
-- **Wake word and speech detection.** Darren wants a "Hey Jarvis" wake word later.
+- **Wake word and speech detection.** Planned with Darren on 2026-12-29: [specs/wake-word](specs/wake-word/spec.md), then [specs/voice-lock](specs/voice-lock/spec.md). What follows is older; the specs win.
   - A small always-on detector runs on the 8 GB Pi, where the mic is.
   - Speech detection (VAD) ends the recording instead of Enter.
   - Only the command after the wake word goes to Whisper on the HAT, so Whisper misses on the name stop mattering (push-to-talk D14).

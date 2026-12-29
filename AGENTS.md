@@ -12,8 +12,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 - Immich runs beside Jarvis on the 8 GB Pi as a trial since 2026-12-29 (`docs/agents/pi.md`); idle it does not slow Jarvis; while it reads new photos his voice takes up to 1.8 times as long to make. Darren reaches it from outside through Tailscale and at a public address of his Cloudflare tunnel (in `notes/`, never in this public repo).
 - Code questions send what `refs/remotes/origin/dev` holds, so only a fetch from the public repository may move that ref. Darren set "ZDR only" in the OpenRouter account on 2026-12-29; keep it so.
 - GEPA (`self-change` 02) is built and ran twice on 2026-12-29 with nothing wrong to improve. It needs harder made-up questions, from examples of what Darren heard go wrong.
-- Next: `speaks-first` (tickets 01 to 03), recommended in the newest handoff.
-- Planned with Darren, with no code yet: `observability`, `speaks-first` and `offline`.
+- Built 2026-12-29/30 on the Mac, uncommitted and not on the Pi: `speaks-first` 01 to 03 (schema 11, so back up the database first), jarvis-ui 22, `observability` 01 (off until `JARVIS_TRACES_URL` is set), `offline` 01 (model check passed on the Pi with a scratch build).
+- `wake-word` and `voice-lock` are planned with Darren (their specs hold the decisions), in that order, face later. The detector works on the 8 GB Pi (`~/wake-word-spike`) and slows his voice from 0.76 to 0.87 s. Left before building: the calls and an evening with the TV on, with Darren, and his OK for the crate `tract-onnx` (compared in the ticket).
+- After that: speaks-first 04 to 06, `offline` 02 and on, the rest of `observability`.
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
 - Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
@@ -84,14 +85,19 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/features/board/` | The work board: ticket files read, merged with what Darren changed on the screen, and sorted into the board's columns. |
 | `src/features/camera/` | The camera Panel's picture. |
 | `src/features/conversation/` | Session history and archive coordination. |
+| `src/features/event_warnings/` | Reading the calendar by itself, and what there is to say of an event that is near. |
+| `src/features/internet/` | Whether there is internet: one task checks, every cloud feature asks it. |
 | `src/features/listening/` | Push-to-talk: microphone capture through `arecord`, input level and end-of-speech detection. |
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
+| `src/features/morning_summary/` | What the first tap of the morning says of the day, before Jarvis listens. |
 | `src/features/panel/` | Which panel the screen shows, and when it goes away. |
 | `src/features/speech/` | Synthesis worker, playback, cleanup. |
 | `src/features/stats/` | The stats Dashboard's data: this Pi's readings and the 16 GB Pi's health checks. |
 | `src/features/timers/` | Proposing, confirming, ending and cancelling timers. |
+| `src/features/unasked/` | The one place that decides when Jarvis says something nobody asked for. Producers publish a list for their topic; they never speak. |
 | `src/interfaces/cli/` | Terminal input, the REPL loop, streaming display, speech control, printing notices. No command logic. |
 | `src/interfaces/orb/` | The screen's side door: a WebSocket on `127.0.0.1` that sends state, panels and timers to the UI and reads taps, plus the `/camera` route. |
+| `src/telemetry/` | Traces: the exporter, and the list of attribute names that may leave. A new span field is dropped until it is on that list. |
 | `src/storage/` | SQLite schema, migrations, chunking, and every SQL statement. Each storage module keeps its own types (`archive.rs`, `memory_repository/types.rs`); `storage/mod.rs` re-exports them. |
 
 - Dependencies point one way: `interfaces` → `features` → `storage` / `clients` / `tools`. Storage and features never import `App` or the CLI; the CLI never depends on `App`.
