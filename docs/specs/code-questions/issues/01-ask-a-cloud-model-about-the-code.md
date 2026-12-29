@@ -34,6 +34,7 @@ Traces to: S1 to S8, G1, G2, G4, G5
 - 2026-12-29: Darren put the key on the 8 GB Pi. OpenRouter confirms its limit: $5, reset monthly, nothing used, valid until 2027-12-29. It still counts as a free account, so paid models need credit first.
 - 2026-12-29: `origin/dev` on the Pi is `3a1442a` of 21 November, because deploys arrive as bundles. The deploy has to run `git fetch origin dev`, or the answers are about old code.
 
-- 2026-12-29: built, reviewed and joined to `dev`, uncommitted. 1,137 unit tests pass in the main checkout, clippy and fmt are clean. `preamble.txt` now names both things that use the internet, so the model check has to pass on the Pi again.
+- 2026-12-29: built, reviewed and joined to `dev`, uncommitted. 1,137 unit tests pass in the main checkout, clippy and fmt are clean. 
 - 2026-12-29: `zdr: true` alone does not meet S3. OpenRouter's page says a self-serve account also allows "Safety Retention" hosts, which may keep the text; only "ZDR only" in the account's privacy settings excludes them. Darren did so the same day ("done"); no request can check it.
 - 2026-12-29: whatever `refs/remotes/origin/dev` holds can be sent, so only a fetch from the public repository may move it. A bundle or a scratch copy never goes into that ref.
+- 2026-12-29: `preamble.txt` still says that only the calendar uses the internet, which is not the whole truth with a key set. Seven wordings that also name code questions were tried on the Pi, and each lost something: "Who are you?" (Jarvis said it is Gemma) or "What do you send to the internet?" (it made something up). The old text stays until one wins; it is the first job for GEPA (self-change 02).
