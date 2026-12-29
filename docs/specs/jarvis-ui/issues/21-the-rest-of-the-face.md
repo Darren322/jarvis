@@ -1,6 +1,6 @@
 # 21: The rest of the face: missing moods, tricks and its lines
 
-Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `63d415e`; Darren sees it on the real screen)
+Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `4cbf525`; Darren sees it on the real screen)
 Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
 Blocked by: work-board 04 (it says when a card is held, binned or refused)
 Assignee: unassigned
