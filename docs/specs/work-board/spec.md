@@ -53,6 +53,16 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 - 01: [Read the ticket files and send the board](issues/01-read-and-send-the-board.md)
 - 02: [The board on the screen](issues/02-the-board-on-the-screen.md)
 
+## After Darren used it on the Pi (2026-12-29)
+
+"cant drag the cards using the finger so means cant drag to trash bin or smth and the cant open the "done" section? trya to tap the checkbox doesnt work." So B2 (look and open only) was too little. He wants, as in `notes/orb-face-prototype/`:
+
+- To drag a card with a finger to another column (C) and to the bin, with Undo.
+- To open Done and see its cards. Today only a count is sent.
+- To tick a check by tapping it.
+
+Open: where a move, a tick and a binned card are kept. The ticket files on the Pi are a git checkout, so writing there blocks the next deploy. Recommended: keep them in Jarvis's database, show them at once, and carry them into the ticket files on the Mac. The bin hides a card and never deletes a ticket file.
+
 ## Proposed tickets
 
 | | Ticket | Needs |
