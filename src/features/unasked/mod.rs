@@ -6,12 +6,16 @@
 //! its old warning with it, and publishing the same list twice changes nothing.
 //! When a thing is said, and whether it was said before, is not the producer's
 //! business.
+//!
+//! What an interface says at a touch, the morning summary (speaks-first 03), is
+//! not chosen here, but it is noted here, so it too is said once and counts for
+//! the wait between two sentences.
 
 mod decide;
 
 use std::{collections::BTreeMap, time::Duration};
 
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned, tz::TimeZone};
 use orb_protocol::BuiltPanel;
 use tokio::sync::watch;
 
@@ -54,7 +58,7 @@ pub(crate) enum Urgency {
         not(test),
         expect(
             dead_code,
-            reason = "the morning summary (speaks-first 03) is the first"
+            reason = "the board and finished work (speaks-first 04) is the first"
         )
     )]
     CanWait,
@@ -175,15 +179,36 @@ impl Unasked {
         }
     }
 
+    /// The time by the clock and in the zone this place decides by. `None` when
+    /// the clock reads no date.
+    pub(crate) fn now(&self) -> Option<Zoned> {
+        let now = Timestamp::from_millisecond(self.clock.now_unix_ms()).ok()?;
+        Some(now.to_zoned(self.zone.clone()))
+    }
+
+    /// Whether the thing under `key` was said, before or since the start.
+    pub(crate) fn was_said(&self, key: &SayingKey) -> bool {
+        self.told.was_said(key)
+    }
+
     /// Notes that `telling` is told. Call it before telling: after a crash the
     /// thing may be lost, but it is never said twice. On an error it is
     /// remembered until a restart only.
     pub(crate) async fn record(&mut self, telling: &Telling) -> Result<(), StorageError> {
+        match telling {
+            Telling::Say(saying) => self.note(&saying.key, ToldHow::Said).await,
+            Telling::Show { key, .. } => self.note(key, ToldHow::Shown).await,
+        }
+    }
+
+    /// As [`Self::record`], for a sentence that did not come from [`Self::next`].
+    /// It counts for [`BETWEEN_SAYINGS`] like any other.
+    pub(crate) async fn record_said(&mut self, key: &SayingKey) -> Result<(), StorageError> {
+        self.note(key, ToldHow::Said).await
+    }
+
+    async fn note(&mut self, key: &SayingKey, how: ToldHow) -> Result<(), StorageError> {
         let now = self.clock.now_unix_ms();
-        let (key, how) = match telling {
-            Telling::Say(saying) => (&saying.key, ToldHow::Said),
-            Telling::Show { key, .. } => (key, ToldHow::Shown),
-        };
         self.told.add(key.clone(), how, now);
         match &self.repository {
             Some(repository) => repository.record(key.0.clone(), how, now).await,

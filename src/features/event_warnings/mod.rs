@@ -2,7 +2,8 @@
 //!
 //! This is the producer of [`Topic::Events`]: it reads today's and tomorrow's
 //! events by itself (S2) and publishes what there is to say of them. When that is
-//! said is not its business, and it stores nothing.
+//! said is not its business, and it stores nothing. The last list read is shared
+//! in memory with the morning summary, so that it needs no request of its own.
 
 mod sayings;
 
@@ -10,12 +11,17 @@ use std::{convert::Infallible, time::Duration};
 
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use thiserror::Error;
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::watch,
+    time::{sleep, timeout},
+};
 
 use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalendar};
 use crate::error_chain::error_chain;
 use crate::features::timers::WallClock;
 use crate::features::unasked::{SayingsHandle, Topic};
+
+pub(crate) use sayings::{SCREEN_TIME, in_words, shown_title, spoken};
 
 /// How long after one read ends the next begins (S2).
 const READ_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -44,6 +50,13 @@ impl EventSource for GoogleCalendar {
     }
 }
 
+/// The last read that worked. It is kept in memory only.
+pub(crate) struct LastRead {
+    /// When it was asked for: it holds that day's events and the next day's.
+    pub(crate) at: Timestamp,
+    pub(crate) calendar: CalendarEvents,
+}
+
 /// Why a read gave no list.
 #[derive(Debug, Error)]
 enum ReadError {
@@ -53,9 +66,10 @@ enum ReadError {
     TimedOut,
 }
 
-/// Reads the calendar at once and then [`READ_EVERY`] after each read ends, and
-/// publishes each list read. A read that fails publishes nothing, so the last
-/// list stays; `warn` gets one line when reading starts to fail.
+/// Reads the calendar at once and then [`READ_EVERY`] after each read ends,
+/// publishes the warnings of each list read and puts the list in `last_read`. A
+/// read that fails changes neither; `warn` gets one line when reading starts to
+/// fail.
 ///
 /// Never returns; safe to drop at any `.await`, as nothing is kept.
 pub(crate) async fn warn_of_events(
@@ -63,6 +77,7 @@ pub(crate) async fn warn_of_events(
     zone: TimeZone,
     clock: impl WallClock,
     sayings: SayingsHandle,
+    last_read: watch::Sender<Option<LastRead>>,
     warn: impl Fn(&str),
 ) -> Infallible {
     let now = || {
@@ -71,12 +86,14 @@ pub(crate) async fn warn_of_events(
     };
     let mut is_failing = false;
     loop {
-        match read(calendar, &zone, now()).await {
-            Ok(read) => {
+        let at = now();
+        match read(calendar, &zone, at).await {
+            Ok(calendar) => {
                 is_failing = false;
                 // An event may have begun while it was read.
-                let warnings = sayings::event_sayings(&read.events, &zone, now());
+                let warnings = sayings::event_sayings(&calendar.events, &zone, now());
                 sayings.publish(Topic::Events, warnings);
+                last_read.send_replace(Some(LastRead { at, calendar }));
             }
             Err(error) => {
                 if !is_failing {

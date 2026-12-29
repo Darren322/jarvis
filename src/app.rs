@@ -29,6 +29,7 @@ use crate::features::{
     event_warnings::warn_of_events,
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
+    morning_summary::Unprompted,
     panel::{self, PanelHandle, PanelInbox},
     speech::{Cue, CueSounds, SpeechOutput, run_state_cues},
     state::StateFeed,
@@ -400,6 +401,12 @@ impl App {
                 error_chain(&error)
             );
         }
+        // The morning summary reads the events the warnings read (speaks-first 03).
+        let (calendar_read, last_read) = watch::channel(None);
+        let unprompted = Unprompted {
+            unasked,
+            calendar: last_read,
+        };
         // Without a calendar that can be read there is nothing to warn of.
         let warn_of_events = async {
             match &self.calendar {
@@ -409,6 +416,7 @@ impl App {
                         TimeZone::system(),
                         SystemClock,
                         sayings,
+                        calendar_read,
                         |line| eprintln!("{line}"),
                     )
                     .await
@@ -440,7 +448,7 @@ impl App {
                 &self.panels,
                 &board,
                 timer_link,
-                Some(unasked),
+                Some(unprompted),
                 &self.code_questions,
             ) => result,
             never = serve_orb => match never {},

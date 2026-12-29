@@ -1,0 +1,148 @@
+//! The words and the Panel of the morning summary, as a function of what was last
+//! read, what waits and one "now".
+//!
+//! As everywhere unasked, no title is said (S3): titles go on the Panel only.
+
+use jiff::{Timestamp, Zoned, civil::Date};
+use orb_protocol::{BuiltPanel, MAX_LIST_ITEMS, MAX_PART_TEXT_CHARS, PanelPart};
+
+use crate::clients::google_calendar::{CalendarEvent, EventTime};
+use crate::features::event_warnings::{LastRead, SCREEN_TIME, in_words, shown_title, spoken};
+
+const GREETING: &str = "Good morning, sir.";
+const PANEL_TITLE: &str = "Today";
+/// `Wednesday 30 December`, over the day's events.
+const PANEL_DAY: &str = "%A %-d %B";
+/// In place of the time of an all-day event.
+const ALL_DAY: &str = "All day";
+
+/// The greeting, then a sentence of the events left today and one of the cards
+/// that wait, each only when there is something true to say. The Panel lists the
+/// events that are counted, and there is none without them.
+pub(super) fn summary(
+    read: Option<&LastRead>,
+    waiting: u32,
+    now: &Zoned,
+) -> (String, Option<BuiltPanel>) {
+    let left = read.and_then(|read| left_today(read, now));
+    let mut line = GREETING.to_owned();
+    if let Some(left) = &left {
+        line.push(' ');
+        line.push_str(&of_events(left, now));
+    }
+    if waiting > 0 {
+        line.push(' ');
+        line.push_str(&of_cards(waiting));
+    }
+    let panel = left.and_then(|left| panel(&left, now));
+    (line, panel)
+}
+
+/// The events of today that are not over, in order of start. `None` when the
+/// read cannot tell: it is of another day, or it was cut short before it passed
+/// today, and then the day is not known to be free (P9).
+fn left_today<'a>(read: &'a LastRead, now: &Zoned) -> Option<Vec<&'a CalendarEvent>> {
+    let today = now.date();
+    let date_of = |time: Timestamp| time.to_zoned(now.time_zone().clone()).date();
+    if date_of(read.at) != today {
+        return None;
+    }
+    let first_day = |event: &CalendarEvent| match event.when {
+        EventTime::Timed { start, .. } => date_of(start),
+        EventTime::WholeDays { first, .. } => first,
+    };
+    let events = &read.calendar.events;
+    // The list is in order of start, so one of a later day ends today's.
+    if read.calendar.has_more && !events.iter().any(|event| first_day(event) > today) {
+        return None;
+    }
+    let is_left = |event: &&CalendarEvent| {
+        first_day(event) <= today
+            && match event.when {
+                EventTime::Timed { end, .. } => end > now.timestamp(),
+                EventTime::WholeDays { last, .. } => last >= today,
+            }
+    };
+    Some(events.iter().filter(is_left).collect())
+}
+
+/// How many there are, and when the first of those still to begin does. With one
+/// already under way that is the next one, not the first.
+fn of_events(left: &[&CalendarEvent], now: &Zoned) -> String {
+    let things = match left.len() {
+        0 => return "Nothing is planned today.".to_owned(),
+        1 => "one thing".to_owned(),
+        count => format!("{} things", in_words(count)),
+    };
+    let starts = || {
+        left.iter().filter_map(|event| match event.when {
+            EventTime::Timed { start, .. } => Some(start),
+            EventTime::WholeDays { .. } => None,
+        })
+    };
+    let Some(next) = starts().filter(|&start| start > now.timestamp()).min() else {
+        return format!("You have {things} today.");
+    };
+    let time = spoken(next.to_zoned(now.time_zone().clone()).time());
+    let is_under_way = starts().any(|start| start <= now.timestamp());
+    let which = match (left.len(), is_under_way) {
+        (_, true) => "the next ",
+        (1, false) => "",
+        (_, false) => "the first ",
+    };
+    format!("You have {things} today, {which}at {time}.")
+}
+
+fn of_cards(waiting: u32) -> String {
+    let count = usize::try_from(waiting).unwrap_or(usize::MAX);
+    if count == 1 {
+        return "One card waits for you.".to_owned();
+    }
+    let mut words = in_words(count);
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("{words} cards wait for you.")
+}
+
+/// The events under today's date. `None` with no event, or if a limit is broken,
+/// and then the line is still said.
+fn panel(left: &[&CalendarEvent], now: &Zoned) -> Option<BuiltPanel> {
+    // When they do not all fit, the last row counts the rest.
+    let named = if left.len() > MAX_LIST_ITEMS {
+        MAX_LIST_ITEMS - 1
+    } else {
+        left.len()
+    };
+    let mut items: Vec<String> = left[..named].iter().map(|event| row(event, now)).collect();
+    if named < left.len() {
+        items.push(format!("and {} more", left.len() - named));
+    }
+    let day: Date = now.date();
+    BuiltPanel::new(
+        PANEL_TITLE.to_owned(),
+        vec![PanelPart::List {
+            title: day.strftime(PANEL_DAY).to_string(),
+            items,
+        }],
+    )
+    .ok()
+}
+
+/// `2:00 PM, Dentist`, within the Panel's limit.
+fn row(event: &CalendarEvent, now: &Zoned) -> String {
+    let time = match event.when {
+        EventTime::Timed { start, .. } => start
+            .to_zoned(now.time_zone().clone())
+            .strftime(SCREEN_TIME)
+            .to_string(),
+        EventTime::WholeDays { .. } => ALL_DAY.to_owned(),
+    };
+    // Both are ASCII, and two more for the comma and the space.
+    let room = MAX_PART_TEXT_CHARS.saturating_sub(time.len() + 2);
+    format!("{time}, {}", shown_title(event.title.as_deref(), room))
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/morning_summary/wording_tests.rs"]
+mod tests;

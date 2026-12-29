@@ -19,10 +19,11 @@ const PANEL_TITLE: &str = "Coming up";
 /// An event without a title.
 const UNTITLED: &str = "Something without a title";
 /// `2:00 PM`, as the screen shows it.
-const SCREEN_TIME: &str = "%-I:%M %p";
+pub(crate) const SCREEN_TIME: &str = "%-I:%M %p";
 /// `2:15 pm`, as it is said.
 const SPOKEN_TIME: &str = "%-I:%M %P";
-const HOURS: [&str; 11] = [
+/// The numbers that are said as words.
+const NUMBERS: [&str; 11] = [
     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
 ];
 
@@ -72,7 +73,7 @@ fn line(start: Time) -> String {
 }
 
 /// On the full hour the hour is a word; otherwise the time is digits.
-fn spoken(time: Time) -> String {
+pub(crate) fn spoken(time: Time) -> String {
     if time.minute() != 0 {
         return time.strftime(SPOKEN_TIME).to_string();
     }
@@ -80,7 +81,15 @@ fn spoken(time: Time) -> String {
     match hour {
         0 => "midnight".to_owned(),
         12 => "noon".to_owned(),
-        _ => HOURS[hour % 12 - 1].to_owned(),
+        _ => in_words(hour % 12),
+    }
+}
+
+/// `number` from one to eleven as a word, and in digits otherwise.
+pub(crate) fn in_words(number: usize) -> String {
+    match number.checked_sub(1).and_then(|index| NUMBERS.get(index)) {
+        Some(word) => (*word).to_owned(),
+        None => number.to_string(),
     }
 }
 
@@ -95,7 +104,7 @@ fn panel(start: Time, events: &[&CalendarEvent]) -> Option<BuiltPanel> {
     };
     let mut items: Vec<String> = events[..named]
         .iter()
-        .map(|event| shown_title(event.title.as_deref()))
+        .map(|event| shown_title(event.title.as_deref(), MAX_PART_TEXT_CHARS))
         .collect();
     if named < events.len() {
         items.push(format!("and {} more", events.len() - named));
@@ -110,10 +119,10 @@ fn panel(start: Time, events: &[&CalendarEvent]) -> Option<BuiltPanel> {
     .ok()
 }
 
-/// A title as one line within the Panel's limit, made safe as the calendar tool
-/// makes it.
-fn shown_title(raw: Option<&str>) -> String {
-    match one_line(raw.unwrap_or_default(), MAX_PART_TEXT_CHARS) {
+/// A title as one line of at most `max_chars`, made safe as the calendar tool
+/// makes it. Without one, words that say so.
+pub(crate) fn shown_title(raw: Option<&str>, max_chars: usize) -> String {
+    match one_line(raw.unwrap_or_default(), max_chars) {
         title if title.is_empty() => UNTITLED.to_owned(),
         title => title,
     }

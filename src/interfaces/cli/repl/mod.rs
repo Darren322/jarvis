@@ -1,5 +1,7 @@
 use std::{future::Future, io, mem, pin::Pin, time::Duration};
 
+use futures_util::FutureExt;
+use orb_protocol::BuiltPanel;
 use tokio::io::AsyncBufRead;
 
 use crate::error_chain::error_chain;
@@ -14,10 +16,11 @@ use crate::features::{
     conversation::ConversationSession,
     listening::Listener,
     memory::{MemoryService, RecallMode},
+    morning_summary::Unprompted,
     panel::PanelHandle,
     state::AssistantState,
     timers::{TimerEvent, TimerLink},
-    unasked::{Telling, Unasked},
+    unasked::Telling,
 };
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
@@ -55,8 +58,9 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// `startup_warmup`, when given, is sent ahead before the first read so the first
 /// question does not wait for a cold read of the prompt (fast-memory 13).
 /// `board` is what "show the board" reads.
-/// `unasked`, when given, is what Jarvis tells without being asked, while idle and
-/// after everything else (speaks-first S7).
+/// `unprompted`, when given, is what Jarvis tells without being asked: while idle
+/// and after everything else (speaks-first S7), and the summary of the day at the
+/// first tap of the morning, before it listens (speaks-first 03).
 /// `code` answers questions about Jarvis's code, when a key switches that on.
 #[expect(
     clippy::too_many_arguments,
@@ -76,7 +80,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     panels: &PanelHandle,
     board: &Board,
     timers: Option<TimerLink>,
-    unasked: Option<Unasked>,
+    unprompted: Option<Unprompted>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -98,7 +102,7 @@ where
         panels,
         board,
         timers,
-        unasked,
+        unprompted,
         code,
     )
     .await;
@@ -131,7 +135,7 @@ async fn run_input_loop_inner<R, S, P>(
     panels: &PanelHandle,
     board: &Board,
     mut timers: Option<TimerLink>,
-    mut unasked: Option<Unasked>,
+    mut unprompted: Option<Unprompted>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -211,7 +215,7 @@ where
                         TimerReaction::Show(notice) => Wake::Shown(notice),
                     }
                 }
-                Some(telling) = next_unasked(&mut unasked) => Wake::Unasked(telling),
+                Some(telling) = next_unasked(&mut unprompted) => Wake::Unasked(telling),
             }
         };
         if let Some(fact) = last_noted.take() {
@@ -256,8 +260,8 @@ where
                 println!();
                 prompt_is_visible = false;
                 // Before it is told: a crash may lose it, but never repeats it.
-                if let Some(unasked) = unasked.as_mut()
-                    && let Err(error) = unasked.record(&telling).await
+                if let Some(unprompted) = unprompted.as_mut()
+                    && let Err(error) = unprompted.unasked.record(&telling).await
                 {
                     eprintln!(
                         "Warning: what was told unasked could not be saved: {}",
@@ -271,18 +275,15 @@ where
                         }
                     }
                     Telling::Say(saying) => {
-                        if let Some(panel) = saying.panel
-                            && let Err(error) = panels.show_built(panel).await
-                        {
-                            eprintln!("Warning: a panel could not be shown: {error}");
-                        }
-                        presenter.notice(&saying.line)?;
-                        if let Some(speech) = available(speech, speech_available) {
-                            speak_lines(speech, &[&saying.line]).await;
-                            if speech.is_disabled() {
-                                speech_available = false;
-                            }
-                        }
+                        tell(
+                            saying.panel,
+                            &saying.line,
+                            panels,
+                            presenter,
+                            speech,
+                            &mut speech_available,
+                        )
+                        .await?;
                     }
                 }
                 idle_work_due = true;
@@ -295,6 +296,26 @@ where
                 }
                 presenter.input_received();
                 prompt_is_visible = false;
+                // The first tap of the morning hears the day first (speaks-first 03).
+                if let Some(unprompted) = unprompted.as_mut()
+                    && let Some(summary) = unprompted.morning_summary(board).await
+                {
+                    for warning in &summary.warnings {
+                        eprintln!("Warning: {warning}");
+                    }
+                    tell(
+                        summary.panel,
+                        &summary.line,
+                        panels,
+                        presenter,
+                        speech,
+                        &mut speech_available,
+                    )
+                    .await?;
+                    // A tap meanwhile would end the recording as soon as it began.
+                    // Typed input waits in the reader, and listening reads it.
+                    while taps.next().now_or_never().is_some() {}
+                }
                 match listener {
                     None => {
                         presenter.notice(NOT_CONFIGURED)?;
@@ -779,12 +800,41 @@ async fn next_timer_event(timers: &mut Option<TimerLink>) -> Option<TimerEvent> 
 }
 
 /// The next thing to tell unasked, or never when this session has none. Safe to
-/// drop at any `.await`: see [`Unasked::next`].
-async fn next_unasked(unasked: &mut Option<Unasked>) -> Option<Telling> {
-    match unasked {
-        Some(unasked) => Some(unasked.next().await),
+/// drop at any `.await`: see [`Unasked::next`](crate::features::unasked::Unasked::next).
+async fn next_unasked(unprompted: &mut Option<Unprompted>) -> Option<Telling> {
+    match unprompted {
+        Some(unprompted) => Some(unprompted.unasked.next().await),
         None => std::future::pending().await,
     }
+}
+
+/// Tells something nobody asked for: its Panel, then its line, shown and, with
+/// speech, said to its end.
+async fn tell<S, P>(
+    panel: Option<BuiltPanel>,
+    line: &str,
+    panels: &PanelHandle,
+    presenter: &mut P,
+    speech: &mut Option<S>,
+    speech_available: &mut bool,
+) -> io::Result<()>
+where
+    S: SpeechControl,
+    P: AssistantPresenter,
+{
+    if let Some(panel) = panel
+        && let Err(error) = panels.show_built(panel).await
+    {
+        eprintln!("Warning: a panel could not be shown: {error}");
+    }
+    presenter.notice(line)?;
+    if let Some(speech) = available(speech, *speech_available) {
+        speak_lines(speech, &[line]).await;
+        if speech.is_disabled() {
+            *speech_available = false;
+        }
+    }
+    Ok(())
 }
 
 /// The filler line for a run that searches, advancing the rotation; `None` for a run

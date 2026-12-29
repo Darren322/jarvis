@@ -31,6 +31,10 @@ impl Told {
         }
     }
 
+    pub(super) fn was_said(&self, key: &SayingKey) -> bool {
+        self.said.contains_key(key)
+    }
+
     /// Whether a sentence was said less than [`BETWEEN_SAYINGS`] ago. One said in
     /// the future, before the clock was set back, does not count: it could keep
     /// Jarvis silent for days.
@@ -67,7 +71,7 @@ pub(super) fn choose(
         .values()
         .flatten()
         .filter(|saying| (saying.from_unix_ms..saying.until_unix_ms).contains(&now_unix_ms))
-        .filter(|saying| !told.said.contains_key(&saying.key))
+        .filter(|saying| !told.was_said(&saying.key))
         .collect();
     open.sort_by_key(|saying| (saying.urgency != Urgency::Near, saying.until_unix_ms));
 

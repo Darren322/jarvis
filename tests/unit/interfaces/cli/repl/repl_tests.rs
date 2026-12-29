@@ -44,6 +44,7 @@ use crate::{
         conversation::ConversationSession,
         listening::{Listener, Recorder},
         memory::{MemoryService, RecallMode},
+        morning_summary::Unprompted,
         state::AssistantState,
     },
     storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
@@ -847,7 +848,8 @@ async fn run_with_timers<S: SpeechControl>(
     .await
 }
 
-/// `run_with_timers`, with something to tell unasked as well (speaks-first 01).
+/// `run_with_timers`, with something to tell unasked as well (speaks-first 01),
+/// and no calendar read.
 #[expect(clippy::too_many_arguments, reason = "one more source than the last")]
 async fn run_with_unasked<S: SpeechControl>(
     harness: &mut Harness,
@@ -857,6 +859,35 @@ async fn run_with_unasked<S: SpeechControl>(
     startup_warmup: Option<CacheWarmup>,
     timers: Option<crate::features::timers::TimerLink>,
     unasked: Option<crate::features::unasked::Unasked>,
+    script: impl AsyncFnOnce(&mut Driver),
+) -> Vec<Shown> {
+    let unprompted = unasked.map(|unasked| Unprompted {
+        unasked,
+        calendar: tokio::sync::watch::channel(None).1,
+    });
+    run_with_unprompted(
+        harness,
+        speech,
+        taps,
+        announcements,
+        startup_warmup,
+        timers,
+        unprompted,
+        script,
+    )
+    .await
+}
+
+/// The loop with every source it can have.
+#[expect(clippy::too_many_arguments, reason = "one per source of the loop")]
+async fn run_with_unprompted<S: SpeechControl>(
+    harness: &mut Harness,
+    speech: &mut Option<S>,
+    taps: Taps,
+    announcements: Announcements,
+    startup_warmup: Option<CacheWarmup>,
+    timers: Option<crate::features::timers::TimerLink>,
+    unprompted: Option<Unprompted>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
     let (writer, reader) = tokio::io::duplex(8192);
@@ -882,7 +913,7 @@ async fn run_with_unasked<S: SpeechControl>(
         &harness.panels,
         &harness.board,
         timers,
-        unasked,
+        unprompted,
         &NO_CODE,
     ));
     let user = async {
@@ -3836,4 +3867,290 @@ async fn what_is_taken_back_during_an_answer_is_not_said_after_it() {
     .await;
 
     assert_eq!(notices(&shown), Vec::<String>::new());
+}
+
+// ---- the morning summary at the first tap (speaks-first 03) -----------------------------
+
+const MORNING_LINE: &str = "Good morning, sir. You have one thing today, at ten.";
+
+/// 8:40 in UTC on 4 January 2027.
+struct TwentyToNine;
+
+impl crate::features::timers::WallClock for TwentyToNine {
+    fn now_unix_ms(&self) -> i64 {
+        NOON_UNIX_MS - (3 * 60 + 20) * 60_000
+    }
+}
+
+/// At 8:40, with a calendar read that holds one event at ten.
+async fn a_morning() -> Unprompted {
+    let at = |time_ms: i64| jiff::Timestamp::from_millisecond(time_ms).expect("a valid test time");
+    let now = NOON_UNIX_MS - (3 * 60 + 20) * 60_000;
+    let ten = now + 80 * 60_000;
+    let read = crate::features::event_warnings::LastRead {
+        at: at(now),
+        calendar: crate::clients::google_calendar::CalendarEvents {
+            events: vec![crate::clients::google_calendar::CalendarEvent {
+                title: Some("Dentist".to_owned()),
+                place: None,
+                when: crate::clients::google_calendar::EventTime::Timed {
+                    start: at(ten),
+                    end: at(ten + 3_600_000),
+                },
+            }],
+            has_more: false,
+        },
+    };
+    let (unasked, _) = crate::features::unasked::Unasked::open(
+        crate::features::unasked::channel().1,
+        None,
+        TwentyToNine,
+        jiff::tz::TimeZone::UTC,
+    )
+    .await;
+    Unprompted {
+        unasked,
+        calendar: tokio::sync::watch::channel(Some(read)).1,
+    }
+}
+
+/// Speech whose sentences last until the test releases them. Clones share it.
+#[derive(Clone)]
+struct HeldSpeech {
+    release: Arc<Semaphore>,
+    said: Arc<Mutex<Vec<String>>>,
+    began: Arc<Notify>,
+}
+
+impl HeldSpeech {
+    fn new() -> Self {
+        Self {
+            release: Arc::new(Semaphore::new(0)),
+            said: Arc::default(),
+            began: Arc::default(),
+        }
+    }
+}
+
+impl SpeechControl for HeldSpeech {
+    type Error = std::io::Error;
+
+    fn is_disabled(&self) -> bool {
+        false
+    }
+
+    async fn speak(
+        &mut self,
+        mut chunks: mpsc::Receiver<String>,
+        _playback_started: oneshot::Sender<()>,
+    ) -> Result<(), Self::Error> {
+        while let Some(chunk) = chunks.recv().await {
+            self.said.lock().expect("the log lock").push(chunk);
+        }
+        self.began.notify_one();
+        self.release
+            .acquire()
+            .await
+            .map_err(std::io::Error::other)?
+            .forget();
+        Ok(())
+    }
+
+    async fn cancel(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_morning_summary_is_said_to_its_end_and_then_the_tap_listens() {
+    let mut harness = harness()
+        .await
+        .with_voice(MARKS_ITS_START_THEN_AUDIBLE, transcript_reply("unused"))
+        .await;
+    let marker = harness.emitted_marker();
+    let held = HeldSpeech::new();
+    let mut speech = Some(held.clone());
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_unprompted(
+        &mut harness,
+        &mut speech,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            tap.send(Tap).await.expect("the loop reads taps");
+            held.began.notified().await;
+            // A second tap while the sentence plays, and nothing records yet.
+            tap.send(Tap).await.expect("one tap may wait");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!marker.exists(), "the recorder runs during the sentence");
+            assert_eq!(states(&user.screen.shown.borrow()), []);
+            held.release.add_permits(1);
+            // With the second tap left queued the recording is sent before it shows.
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                user.wait_for(AssistantState::Listening),
+            )
+            .await
+            .expect("it listens after the sentence");
+            // The second tap did not send the recording as soon as it began.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(
+                user.screen.shown.borrow().last(),
+                Some(&Shown::State(AssistantState::Listening))
+            );
+            user.type_(b"/stop\n").await;
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown)[0], MORNING_LINE);
+    assert_eq!(*held.said.lock().expect("the log lock"), [MORNING_LINE]);
+    assert!(harness.model.requests().is_empty(), "no model run (S5)");
+}
+
+#[tokio::test]
+async fn a_line_typed_during_the_morning_summary_is_handled_after_it() {
+    let mut harness = harness()
+        .await
+        .with_voice(AUDIBLE_UNTIL_STOPPED, transcript_reply("unused"))
+        .await;
+    let held = HeldSpeech::new();
+    let mut speech = Some(held.clone());
+    let (tap, taps) = tap_queue();
+
+    run_with_unprompted(
+        &mut harness,
+        &mut speech,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            tap.send(Tap).await.expect("the loop reads taps");
+            held.began.notified().await;
+            user.type_(b"hello there\n").await;
+            // The summary ends, and so does the answer to the line.
+            held.release.add_permits(2);
+            user.wait_for(AssistantState::Thinking).await;
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_user_message_reached_model(&harness, "hello there");
+}
+
+#[tokio::test]
+async fn without_speech_the_morning_summary_is_shown_once_and_each_tap_listens() {
+    let mut harness = harness()
+        .await
+        .with_voice(AUDIBLE_UNTIL_STOPPED, transcript_reply("unused"))
+        .await;
+    let (panels, inbox) = crate::features::panel::channel();
+    let (_screens, connected) = tokio::sync::watch::channel(1);
+    let (to_orb, mut sent_to_orb) = mpsc::channel(16);
+    let (_from_orb, orb_events) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb: orb_events,
+        screens: connected,
+    };
+    let panel_service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    harness.panels = panels;
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_unprompted(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            for _ in 0..2 {
+                tap.send(Tap).await.expect("the loop reads taps");
+                user.wait_for(AssistantState::Listening).await;
+                user.type_(b"/stop\n").await;
+                user.wait_for(AssistantState::Idle).await;
+            }
+        },
+    )
+    .await;
+    panel_service.abort();
+
+    assert_eq!(
+        notices(&shown)
+            .iter()
+            .filter(|line| **line == MORNING_LINE)
+            .count(),
+        1
+    );
+    assert!(
+        matches!(sent_to_orb.try_recv(), Ok(orb_protocol::ToOrb::ShowBuiltPanel(panel)) if panel.title() == "Today"),
+        "the day's Panel"
+    );
+    assert!(sent_to_orb.try_recv().is_err(), "one Panel");
+}
+
+#[tokio::test]
+async fn without_voice_settings_the_first_tap_of_the_morning_still_hears_the_day() {
+    let mut harness = harness().await;
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_unprompted(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            tap.send(Tap).await.expect("the loop reads taps");
+            user.wait_for_notice_containing(NOT_CONFIGURED).await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown), [MORNING_LINE, NOT_CONFIGURED]);
+}
+
+#[tokio::test]
+async fn a_typed_listen_brings_no_morning_summary() {
+    let mut harness = harness().await;
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_unprompted(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            user.type_(b"/listen\n").await;
+            user.wait_for_notice_containing(NOT_CONFIGURED).await;
+            tap.send(Tap).await.expect("the loop reads taps");
+            user.wait_for_notice_containing(MORNING_LINE).await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown)[..2], [NOT_CONFIGURED, MORNING_LINE]);
 }

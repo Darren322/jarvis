@@ -1,7 +1,7 @@
 # Jarvis speaks first
 
 Status: active
-Resume here: Darren settled S1 to S6 on 2026-12-29. Nothing blocks it any more. Next: write ticket files 01 to 03, then build 01. He says "sir" since the same day, so the example sentences do too.
+Resume here: 01 to 03 are built on the Mac since 2026-12-30, uncommitted and not on the Pi (schema 11: back up the database first). Next: Darren hears them on the Pi, then the ticket files 04 to 06. He says "sir", so the example sentences do too.
 
 ## Problem Statement
 

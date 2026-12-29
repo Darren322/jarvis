@@ -13,7 +13,7 @@ use crate::clients::google_calendar::{CalendarError, CalendarEvent, CalendarEven
 use crate::features::timers::WallClock;
 use crate::features::unasked::{self, Sayings, Topic};
 
-use super::{EventSource, warn_of_events};
+use super::{EventSource, LastRead, warn_of_events};
 
 fn zone() -> TimeZone {
     TimeZone::fixed(tz::offset(8))
@@ -120,6 +120,7 @@ impl EventSource for Script {
 /// What a run of the loop left behind.
 struct Run {
     sayings: watch::Receiver<Sayings>,
+    last_read: watch::Receiver<Option<LastRead>>,
     /// Each warning, with how long after the start it was printed.
     warnings: Vec<(Duration, String)>,
 }
@@ -155,14 +156,16 @@ async fn run_for(calendar: &Script, duration: Duration) -> Run {
             .borrow_mut()
             .push((start.elapsed(), line.to_owned()));
     };
+    let (read_sender, last_read) = watch::channel(None);
     let stopped = timeout(
         duration,
-        warn_of_events(calendar, zone(), clock, handle, warn),
+        warn_of_events(calendar, zone(), clock, handle, read_sender, warn),
     )
     .await;
     assert!(stopped.is_err(), "the loop never returns");
     Run {
         sayings,
+        last_read,
         warnings: warnings.into_inner(),
     }
 }
@@ -221,6 +224,29 @@ async fn a_failed_read_keeps_the_last_list() {
     ]);
     let run = run_for(&calendar, minutes(25)).await;
     assert_eq!(run.keys(), [key("14:00:00")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_read_that_worked_is_shared_with_when_it_was_asked_for() {
+    let calendar = Script::new([
+        Read::Gives(vec![dentist("14:00:00")]),
+        Read::Gives(vec![dentist("15:00:00")]),
+        Read::Fails,
+    ])
+    .taking(Duration::from_secs(3));
+    let run = run_for(&calendar, minutes(25)).await;
+    let last = run.last_read.borrow();
+    let last = last.as_ref().expect("two reads worked");
+    assert_eq!(last.calendar.events.len(), 1);
+    assert_eq!(last.calendar.events[0].when, dentist("15:00:00").when);
+    assert_eq!(last.at, at("09:10:03"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_shared_while_no_read_has_worked() {
+    let calendar = Script::new([Read::Fails]);
+    let run = run_for(&calendar, minutes(5)).await;
+    assert!(run.last_read.borrow().is_none());
 }
 
 #[tokio::test(start_paused = true)]
