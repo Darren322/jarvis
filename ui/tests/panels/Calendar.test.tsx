@@ -1,8 +1,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CalendarEvent, CalendarPanel } from '../../src/link/protocol';
 import { Calendar } from '../../src/panels/Calendar';
+import { FakeResizeObserver } from './ring/fakes';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -32,6 +33,7 @@ function texts(element: ParentNode | null | undefined): string[] {
 
 test('each day shows its label, then its events with their time, title, place and which is next', async () => {
   await show({
+    view: 'list',
     title: 'This week',
     days: [
       {
@@ -53,6 +55,7 @@ test('each day shows its label, then its events with their time, title, place an
 });
 
 const today = (title: string, hasMore = false): CalendarPanel => ({
+  view: 'list',
   title,
   days: [{ label: 'Today', events: [event('All day', 'Busy')] }],
   hasMore,
@@ -74,10 +77,42 @@ test('the heading says that only the first events are shown, and nothing when al
 
 test("a stranger's title and place are shown as text, never as markup", async () => {
   await show({
+    view: 'list',
     title: 'Today',
     days: [{ label: 'Today', events: [event('All day', '<img src=x onerror=alert(1)>', { place: '<b>here</b>' })] }],
     hasMore: false,
   });
   expect(texts(container)).toEqual(['All day', '<img src=x onerror=alert(1)>', '<b>here</b>']);
   expect(container.querySelector('img, b')).toBeNull();
+});
+
+const nothingOn = (title: string, label: string): CalendarPanel => ({ view: 'list', title, days: [{ label, events: [] }], hasMore: false });
+
+test('a day without events says that nothing is planned, and its day once', async () => {
+  await show(nothingOn('Today', 'Today'));
+  expect([container.querySelector('h2')?.textContent, ...texts(container)]).toEqual(['Today', 'Nothing planned']);
+  await show(nothingOn('Friday, afternoon', 'Friday 1 January'));
+  expect(texts(container)).toEqual(['Nothing planned', 'Friday 1 January']);
+});
+
+test('between days with events, one without says so in its place', async () => {
+  await show({
+    view: 'list',
+    title: 'Next events',
+    days: [
+      { label: 'Today', events: [] },
+      { label: 'Tomorrow', events: [event('All day', 'Busy')] },
+    ],
+    hasMore: false,
+  });
+  expect(texts(container)).toEqual(['Today', 'Nothing planned', 'Tomorrow', 'All day', 'Busy']);
+});
+
+test('Jarvis says whether it is a list or a ring, whatever the days', async () => {
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  await show({ ...today('Today'), view: 'ring' });
+  expect(container.querySelector('[aria-roledescription="ring of days"]')).not.toBeNull();
+  await show(today('Today'));
+  expect(container.querySelector('[aria-roledescription="ring of days"]')).toBeNull();
+  vi.unstubAllGlobals();
 });

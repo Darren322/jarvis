@@ -86,6 +86,12 @@ describe('Mood', () => {
     expect(at(20)).toBe('giggle');
   });
 
+  test('it is dizzy for a moment when something went round too often', () => {
+    const { mood, at } = settled(NOON);
+    mood.spin(10);
+    expect([at(10), at(12.3), at(12.5), at(12.8)]).toEqual(['dizzy', 'dizzy', 'wince', 'idle']);
+  });
+
   test('a joke ends when Jarvis has something to do', () => {
     const { mood, at } = settled(NOON);
     mood.poke(10);

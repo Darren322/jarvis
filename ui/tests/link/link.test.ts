@@ -4,6 +4,7 @@ import { latest, socketFactory } from './fakeSocket';
 
 const TAP = '{"type":"tap"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
+const PANEL_TOUCHED = '{"type":"panel_touched"}';
 const SHOW_STATS = '{"type":"show_panel","panel":"stats"}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const STATS =
@@ -197,11 +198,12 @@ describe('the Panel', () => {
     const { link, sockets } = connectedLink();
     const socket = latest(sockets);
     socket.receive(
-      '{"type":"show_calendar","title":"Today","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":true}]}],"has_more":false}',
+      '{"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":true}]}],"has_more":false}',
     );
     expect([link.shownPanel, link.calendarPanel]).toEqual([
       'calendar',
       {
+        view: 'list',
         title: 'Today',
         days: [{ label: 'Today', events: [{ time: 'All day', title: 'Busy', place: null, next: true }] }],
         hasMore: false,
@@ -209,6 +211,22 @@ describe('the Panel', () => {
     ]);
     socket.receive(SHOW_STATS);
     expect([link.shownPanel, link.calendarPanel]).toEqual(['stats', null]);
+  });
+
+  test('the board reaches the Panel with its cards, until another Panel opens', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(
+      '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}',
+    );
+    const empty = { total: 0, cards: [] };
+    const card = { area: 'Planned', title: 'Touching the Panels', note: null, goal: null, checks: [], met: 0, total: 0 };
+    expect([link.shownPanel, link.boardPanel]).toEqual([
+      'board',
+      { asOf: 'Files of today', todo: { total: 1, cards: [card] }, doing: empty, waiting: empty, done: 70 },
+    ]);
+    socket.receive(SHOW_STATS);
+    expect([link.shownPanel, link.boardPanel]).toEqual(['stats', null]);
   });
 
   test('a dropped connection hides the Panel and drops the reading', () => {
@@ -288,6 +306,47 @@ describe('the Panel', () => {
     const { link, sockets } = connectedLink();
     expect(link.closePanel()).toBe(false);
     expect(latest(sockets).sent).toEqual([]);
+  });
+
+  test('touching the Panel sends one PanelTouched and changes nothing on the screen', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(SHOW_STATS);
+    socket.receive(STATS);
+    const before = link.stats;
+    const listener = vi.fn();
+    link.subscribePanel(listener);
+    expect(link.touchPanel()).toBe(true);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
+    expect([link.shownPanel, link.stats]).toEqual(['stats', before]);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test('touching with no Panel shown, or offline, sends nothing', () => {
+    const { link, sockets } = connectedLink();
+    expect(link.touchPanel()).toBe(false);
+    expect(latest(sockets).sent).toEqual([]);
+    latest(sockets).receive(SHOW_STATS);
+    latest(sockets).fail();
+    expect(link.touchPanel()).toBe(false);
+    expect(latest(sockets).sent).toEqual([]);
+  });
+
+  test('a Panel sends at most one PanelTouched a second, but its first touch always goes', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(SHOW_STATS);
+    link.touchPanel();
+    vi.advanceTimersByTime(999);
+    // A reading does not start the second again.
+    socket.receive(STATS);
+    expect(link.touchPanel()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(link.touchPanel()).toBe(true);
+    expect(socket.sent).toEqual([PANEL_TOUCHED, PANEL_TOUCHED]);
+    socket.receive('{"type":"show_panel","panel":"camera"}');
+    expect(link.touchPanel()).toBe(true);
+    expect(socket.sent).toHaveLength(3);
   });
 
   test('a reading after a local close is dropped until Jarvis shows the Panel again', () => {

@@ -2,26 +2,31 @@
  * The UI's connection to Jarvis: one WebSocket on localhost.
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
- * store and sends a Tap or a PanelClosed when asked. It holds no logic about
+ * store and sends a Tap, an OpenPanel, a PanelClosed or a PanelTouched when asked. It holds no logic about
  * what a tap means (jarvis-ui D2). The store has two parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events), which React reads with `useSyncExternalStore`. Only Panel messages notify its subscribers;
+ *   the calendar's events or the board's cards), which React reads with `useSyncExternalStore`. Only Panel messages, the
+ *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers.
  *
- * Nothing polls: the only timer is the reconnect timer, started when a
- * connection closes or fails.
+ * Nothing polls. There are two timers, each for one wait: the reconnect timer,
+ * started when a connection closes or fails, and the one that ends the wait for
+ * a Panel the menu asked for.
  */
 
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
+  type BoardPanel,
   type BuiltPanel,
   type CalendarPanel,
   encodeFromOrb,
   type FromOrb,
+  type MenuPanel,
+  type PanelMessage,
   type PanelName,
   parseToOrb,
   type Stats,
@@ -60,6 +65,19 @@ export const CAMERA_URL = cameraUrl(JARVIS_URL);
  */
 export const RECONNECT_DELAY = 3000;
 
+/**
+ * The shortest time between two PanelTouched messages, in milliseconds. Jarvis's
+ * inbox holds 16 messages and drops the newest when it is full, so play with a
+ * Panel must never crowd out a Tap.
+ */
+export const TOUCH_INTERVAL = 1000;
+
+/**
+ * How long a menu button stays busy when no Panel comes, in milliseconds. A
+ * calendar takes at most 12 s; when none comes, Jarvis says so aloud and sends nothing.
+ */
+export const OPEN_WAIT = 13_000;
+
 /** Where the link is with its connection. */
 export type LinkStatus =
   /** A socket is open and Jarvis is reachable. */
@@ -96,7 +114,7 @@ export interface OrbSource {
 
 /** What the Panel host reads, through React. */
 export interface PanelSource {
-  /** Calls `listener` after every change to `shownPanel` or `stats`; returns the unsubscribe. */
+  /** Calls `listener` after every change to what this source holds; returns the unsubscribe. */
   readonly subscribePanel: (listener: () => void) => () => void;
   /** The Panel Jarvis asked for, or `null`. */
   readonly shownPanel: PanelName | null;
@@ -106,8 +124,18 @@ export interface PanelSource {
   readonly builtPanel?: BuiltPanel | null;
   /** The calendar's events while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly calendarPanel?: CalendarPanel | null;
-  /** Darren tapped outside the Panel: tell Jarvis once and hide it here. */
+  /** The board's cards while it shows; otherwise `null` (or absent, for a source that never shows one). */
+  readonly boardPanel?: BoardPanel | null;
+  /** Whether Jarvis is there to open a Panel. */
+  readonly isConnected: boolean;
+  /** The Panel the menu asked for last, while Jarvis has not answered; otherwise `null`. */
+  readonly openingPanel: MenuPanel | null;
+  /** Darren tapped a Panel in the menu: ask Jarvis for it. What shows now stays until Jarvis answers. */
+  readonly openPanel: (panel: MenuPanel) => void;
+  /** Darren tapped outside the Panel, or Home: tell Jarvis once and hide it here. */
   readonly closePanel: () => void;
+  /** Darren touched the Panel or used a key in it: tell Jarvis, who starts its time on the screen again. */
+  readonly touchPanel: () => void;
   /** Where the camera Panel's picture comes from; default `CAMERA_URL`. */
   readonly cameraUrl?: string;
 }
@@ -144,9 +172,13 @@ const browserSocket: CreateSocket = (url) => new WebSocket(url);
 export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   #display: Display = OFFLINE;
   #panel: PanelView = NO_PANEL;
+  /** The Panel the menu asked for, and the timer that ends the wait for it. */
+  #opening: { readonly panel: MenuPanel; readonly timer: ReturnType<typeof setTimeout> } | null = null;
   readonly #panelListeners = new Set<() => void>();
   #timers: ShownTimers = NO_TIMERS;
   readonly #timerListeners = new Set<() => void>();
+  /** When the last PanelTouched of the shown Panel went, on the `performance.now` clock. */
+  #touchedAt = Number.NEGATIVE_INFINITY;
   #status: LinkStatus = 'offline';
   #socket: SocketLike | null = null;
   #retry: ReturnType<typeof setTimeout> | null = null;
@@ -170,6 +202,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     return this.#status;
   }
 
+  get isConnected(): boolean {
+    return this.#status === 'connected';
+  }
+
+  get openingPanel(): MenuPanel | null {
+    return this.#opening?.panel ?? null;
+  }
+
   get shownPanel(): PanelName | null {
     return this.#panel.kind === 'none' ? null : this.#panel.kind;
   }
@@ -184,6 +224,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
 
   get calendarPanel(): CalendarPanel | null {
     return this.#panel.kind === 'calendar' ? this.#panel.panel : null;
+  }
+
+  get boardPanel(): BoardPanel | null {
+    return this.#panel.kind === 'board' ? this.#panel.panel : null;
   }
 
   get shownTimers(): ShownTimers {
@@ -233,6 +277,26 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   readonly tap = (): boolean => this.#send({ type: 'tap' });
 
   /**
+   * Sends one OpenPanel if connected, and holds `panel` as `openingPanel` until
+   * Jarvis opens or closes a Panel, `OPEN_WAIT` passes or another is asked for.
+   * Returns false and does nothing otherwise. The Panel already open may be
+   * asked for again: Jarvis sends it anew.
+   */
+  readonly openPanel = (panel: MenuPanel): boolean => {
+    if (!this.#send({ type: 'open_panel', panel })) {
+      return false;
+    }
+    this.#endOpening();
+    const timer = setTimeout(() => {
+      this.#endOpening();
+      this.#notifyPanel();
+    }, OPEN_WAIT);
+    this.#opening = { panel, timer };
+    this.#notifyPanel();
+    return true;
+  };
+
+  /**
    * Hides the shown Panel and sends one PanelClosed; Jarvis answers nothing, so
    * hiding it here is what closes it on screen. Returns false and does nothing
    * when no Panel shows. A Panel shows only while connected (a drop hides it).
@@ -241,8 +305,23 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     if (this.#panel.kind === 'none') {
       return false;
     }
+    this.#endOpening();
     this.#setPanel(NO_PANEL);
     return this.#send({ type: 'panel_closed' });
+  };
+
+  /**
+   * Sends one PanelTouched. Returns false and sends nothing when no Panel shows
+   * or the last one went less than `TOUCH_INTERVAL` ago; the first touch of a
+   * Panel always goes at once. Changes nothing on the screen.
+   */
+  readonly touchPanel = (): boolean => {
+    const now = performance.now();
+    if (this.#panel.kind === 'none' || now - this.#touchedAt < TOUCH_INTERVAL) {
+      return false;
+    }
+    this.#touchedAt = now;
+    return this.#send({ type: 'panel_touched' });
   };
 
   /** Sends one ConfirmTimer with `id` if connected; returns false and sends nothing otherwise. */
@@ -270,9 +349,37 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     if (next === this.#panel) {
       return;
     }
+    if (next.kind !== this.#panel.kind) {
+      this.#touchedAt = Number.NEGATIVE_INFINITY;
+    }
     this.#panel = next;
+    this.#notifyPanel();
+  }
+
+  #notifyPanel(): void {
     for (const listener of [...this.#panelListeners]) {
       listener();
+    }
+  }
+
+  /** Forgets the Panel the menu asked for. Returns whether there was one. The caller notifies. */
+  #endOpening(): boolean {
+    if (this.#opening === null) {
+      return false;
+    }
+    clearTimeout(this.#opening.timer);
+    this.#opening = null;
+    return true;
+  }
+
+  /** The Panel after a message, and the end of the wait for one unless it is only a reading. Notifies at most once. */
+  #receivePanel(message: PanelMessage): void {
+    const hasAnswered = message.type !== 'stats' && this.#endOpening();
+    const next = applyPanelMessage(this.#panel, message);
+    if (next !== this.#panel) {
+      this.#setPanel(next);
+    } else if (hasAnswered) {
+      this.#notifyPanel();
     }
   }
 
@@ -302,6 +409,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     socket.onopen = () => {
       this.#status = 'connected';
       this.#display = CONNECTED;
+      this.#notifyPanel();
     };
     socket.onmessage = (event) => {
       if (typeof event.data !== 'string') {
@@ -318,9 +426,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
         case 'show_panel':
         case 'show_built_panel':
         case 'show_calendar':
+        case 'show_board':
         case 'hide_panel':
         case 'stats':
-          this.#setPanel(applyPanelMessage(this.#panel, message));
+          this.#receivePanel(message);
           return;
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });
@@ -337,10 +446,16 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   /** Forgets the socket (closing it if open), shows offline and hides the Panel and the timers; Jarvis sends them again on connect. */
   #drop(): void {
     const socket = this.#socket;
+    const wasConnected = this.isConnected;
     this.#socket = null;
     this.#status = 'offline';
     this.#display = OFFLINE;
-    this.#setPanel(NO_PANEL);
+    this.#endOpening();
+    if (this.#panel.kind !== 'none') {
+      this.#setPanel(NO_PANEL);
+    } else if (wasConnected) {
+      this.#notifyPanel();
+    }
     this.#setTimers(NO_TIMERS);
     if (socket !== null) {
       socket.onopen = null;

@@ -1,0 +1,363 @@
+/*
+ * The ring of days: cards that stand in a circle on a dashed floor and turn
+ * about its middle. The front card faces the glass, at its own size. The ring
+ * itself turns in `stage.ts`: transforms and opacity only.
+ */
+.panel-calendar:not(.panel-camera):has(.ring) {
+  padding: 15px 14px 14px;
+  overflow: hidden;
+}
+
+.ring-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ring-panel .panel-heading {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* A sentence, not a label. */
+.ring-panel .panel-heading-note {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ring {
+  --card-width: 252px;
+  --card-height: 302px;
+  --ring-radius: calc(var(--card-width) * var(--ring-reach));
+  flex: 1;
+  min-height: 0;
+  margin: 0 -14px;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding-top: 12px;
+  perspective: 1000px;
+  perspective-origin: 50% 32%;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+
+.panel-beside-timers .ring {
+  /* The day beside the front one stays inside the frame, also with eight days. */
+  --card-width: min(200px, calc(236px / var(--ring-reach)));
+}
+
+.panel-beside-timers .ring-card {
+  padding-inline: 11px;
+}
+
+.ring-middle,
+.ring-rig,
+.ring-floor {
+  transform-style: preserve-3d;
+}
+
+/* The middle of the ring stands behind the glass, so the front card is on it. */
+.ring-middle {
+  width: var(--card-width);
+  height: var(--card-height);
+  transform: translateZ(calc(var(--ring-radius) * -1));
+  animation: ring-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.ring-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+
+@keyframes ring-in {
+  from {
+    transform: translateZ(calc(var(--ring-radius) * -1)) rotateY(40deg);
+  }
+}
+
+.ring-card {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px 0;
+  border: 1px solid var(--panel-line);
+  background: #04101b;
+  box-shadow: inset 0 2px 0 var(--panel-accent);
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.ring-card-front {
+  border-color: var(--panel-label);
+}
+
+.ring:focus-visible .ring-card-front {
+  border-color: var(--panel-reading);
+}
+
+/* The back of a card is bare. */
+.ring-card[data-back] {
+  box-shadow: none;
+}
+
+.ring-card[data-back] > * {
+  visibility: hidden;
+}
+
+.ring-label,
+.ring-time,
+.ring-title,
+.ring-place {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ring-label {
+  flex: none;
+  -webkit-line-clamp: 2;
+  margin-bottom: 9px;
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 27px;
+}
+
+/* "30 September" fits a line of the narrowest card, in a wide font too. */
+.panel-beside-timers .ring-label {
+  font-size: 20px;
+  line-height: 24px;
+}
+
+.ring-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.ring-events {
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  padding: 0 0 10px;
+  list-style: none;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.ring-event {
+  padding: 6px 4px 6px 10px;
+  border-top: 1px solid var(--panel-line);
+}
+
+.ring-time {
+  -webkit-line-clamp: 2;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 19px;
+  color: var(--panel-label);
+}
+
+.ring-title {
+  -webkit-line-clamp: 2;
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.ring-place {
+  -webkit-line-clamp: 2;
+  margin-top: 1px;
+  font-size: 14px;
+  line-height: 17px;
+  color: var(--panel-ink-dim);
+}
+
+/* Few events: larger, and more of a long title. */
+.ring-events-1 .ring-title {
+  -webkit-line-clamp: 4;
+  font-size: 23px;
+  line-height: 28px;
+}
+
+.ring-events-1 .ring-time,
+.ring-events-2 .ring-time {
+  font-size: 17px;
+  line-height: 21px;
+}
+
+.ring-events-2 .ring-title {
+  font-size: 20px;
+  line-height: 24px;
+}
+
+.panel-beside-timers .ring-time {
+  font-size: 15px;
+  line-height: 19px;
+}
+
+/* Many events: closer together, so more of them show before the first scroll. */
+.ring-events-4 .ring-event {
+  padding-block: 4px 5px;
+}
+
+.ring-events-4 .ring-title {
+  font-size: 17px;
+  line-height: 20px;
+}
+
+/* The next event: a bar, a tint and the word, so it never relies on colour alone. */
+.ring-event-next {
+  background: var(--panel-track);
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.ring-next {
+  display: inline-block;
+  margin-right: 2px;
+  padding: 0 6px;
+  background: var(--panel-reading);
+  color: #000;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  vertical-align: 1px;
+}
+
+/* There is more below: it fades out under the word. */
+.ring-more {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  height: 58px;
+  margin: 0;
+  padding-bottom: 7px;
+  box-sizing: border-box;
+  background: linear-gradient(transparent, #04101b 55%);
+  color: var(--panel-reading);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  pointer-events: none;
+}
+
+.ring-more-above {
+  inset: 0 0 auto;
+  align-items: flex-start;
+  height: 40px;
+  padding: 0;
+  background: linear-gradient(#04101b 45%, transparent);
+}
+
+/* The floor lies under the cards, seen from a little above. */
+.ring-floor {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  pointer-events: none;
+}
+
+.ring-circle {
+  --circle: calc(var(--ring-radius) * 1.04);
+  position: absolute;
+  left: calc(var(--circle) * -1);
+  top: calc(var(--circle) * -1);
+  box-sizing: border-box;
+  width: calc(var(--circle) * 2);
+  height: calc(var(--circle) * 2);
+  border: 1px dashed var(--panel-label);
+  border-radius: 50%;
+  transform: rotateX(90deg);
+}
+
+.ring-circle-outer {
+  --circle: calc(var(--ring-radius) * 1.13);
+  border-color: var(--panel-accent);
+}
+
+.ring-foot {
+  flex: none;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.ring-front {
+  margin: 0;
+  font-size: 17px;
+  line-height: 21px;
+  text-wrap: balance;
+}
+
+.ring-button {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  padding: 0;
+  border: 1px solid var(--panel-line);
+  background: rgb(0 0 0 / 0.6);
+  color: var(--panel-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ring-button .chevron {
+  width: 26px;
+  height: 26px;
+}
+
+.ring-button:active {
+  background: var(--panel-track);
+}
+
+.ring-button:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.ring-button[aria-disabled='true'] {
+  border-color: var(--panel-track);
+  background: none;
+  color: rgb(236 248 255 / 0.3);
+  cursor: default;
+}
+
+/* Read aloud, not drawn. */
+.ring-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A day without events: the floor's circle, and the words under it. */
+.ring-card .nothing-planned {
+  margin: auto;
+  padding-bottom: 28px;
+  font-size: 18px;
+  line-height: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-middle {
+    animation: none;
+  }
+}

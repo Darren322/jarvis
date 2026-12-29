@@ -20,7 +20,7 @@ const GAZE_DAMPING = 0.8;
 
 const BLINK_SECONDS = 0.17;
 const BLINK_WAIT = [2.2, 6] as const;
-/** How long it keeps looking at a touch, in seconds. */
+/** How long it keeps looking at a touch that ended, in seconds. */
 const WATCH_SECONDS = 1.6;
 /** Poses whose eyes are already closed, or too busy to blink. */
 const NO_BLINK: ReadonlySet<PoseName> = new Set(['asleep', 'giggle', 'pleased', 'purr', 'dizzy', 'wince', 'sneeze']);
@@ -67,6 +67,8 @@ export class Face {
   #watchX = 0;
   #watchY = 0;
   #watching = 0;
+  /** Whether a finger is down: it then looks there until the finger lifts. */
+  isTouched = false;
 
   /** `isStill` (reduced motion) goes from pose to pose at once and never blinks or glances. */
   constructor(random: () => number = Math.random, isStill = false) {
@@ -151,7 +153,9 @@ export class Face {
 
   /** Blinks and small glances: what makes it look alive while nothing happens. */
   #stepLife(dt: number): void {
-    this.#watching = Math.max(0, this.#watching - dt);
+    if (!this.isTouched) {
+      this.#watching = Math.max(0, this.#watching - dt);
+    }
     if (this.#isStill) {
       return;
     }

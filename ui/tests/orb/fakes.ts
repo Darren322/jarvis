@@ -9,6 +9,10 @@ export interface SeenFrame {
   readonly width: number;
   readonly height: number;
   readonly clock: number;
+  /** Where the left eye is: it moves with what the Orb looks at. */
+  readonly eyeX: number;
+  /** Spirals in place of eyes, 0 to 1. */
+  readonly dizzy: number;
 }
 
 /** A renderer that draws nothing and records every frame. jsdom has no WebGL. */
@@ -26,6 +30,8 @@ export class FakeRenderer implements OrbRenderer {
       width: frame.width,
       height: frame.height,
       clock: frame.clock,
+      eyeX: frame.face.eyes[0] ?? 0,
+      dizzy: frame.face.dizzy,
     });
   }
 

@@ -66,6 +66,32 @@ export const TIMER_STRIP_BOX = {
   maxHeight: `calc(100vh - ${2 * TIMER_STRIP_INSET}px)`,
 } as const;
 
+/** The menu's box, as distances from the window's edges in CSS pixels: the free column under the corner Orb. */
+export const MENU_BOX = {
+  left: CORNER_ORB_INSET,
+  top: CORNER_ORB_INSET + CORNER_ORB_SIDE + ORB_PANEL_GAP,
+  bottom: CORNER_ORB_INSET,
+  width: CORNER_ORB_SIDE,
+} as const;
+
+/** The most timers the strip shows, in any state, and still ends above two buttons in the bottom right corner. */
+export const MAX_TIMERS_ABOVE_MENU = 3;
+
+/**
+ * How the menu's buttons stand:
+ * - `column`: all of them under the corner Orb, beside a Panel;
+ * - `corners`: two in each bottom corner, clear of the full-size Orb;
+ * - `side`: all in the left corner, when the timer strip reaches the right one.
+ */
+export type MenuShape = 'column' | 'corners' | 'side';
+
+export function menuShape(panel: PanelName | null, timers: number): MenuShape {
+  if (panel !== null) {
+    return 'column';
+  }
+  return timers > MAX_TIMERS_ABOVE_MENU ? 'side' : 'corners';
+}
+
 const ORIGIN: OrbPosition = { left: 0, top: 0 };
 const CORNER_POSITION: OrbPosition = { left: CORNER_ORB_INSET, top: CORNER_ORB_INSET };
 const CORNER_SIZE: OrbSize = { width: CORNER_ORB_SIDE, height: CORNER_ORB_SIDE };
@@ -89,9 +115,9 @@ export function panelInsets(hasTimers: boolean): PanelInsets {
  */
 const CALENDAR_ROWS = [1, 2, 3, 4, 6, 8] as const;
 
-/** The row count whose size `events` events are written at: the fewest rows that hold them. */
-export function calendarRows(events: number): (typeof CALENDAR_ROWS)[number] {
-  return CALENDAR_ROWS.find((rows) => events <= rows) ?? 8;
+/** The row count whose size `lines` lines (events, or days without one) are written at: the fewest rows that hold them. */
+export function calendarRows(lines: number): (typeof CALENDAR_ROWS)[number] {
+  return CALENDAR_ROWS.find((rows) => lines <= rows) ?? 8;
 }
 
 /** The Orb's size and top-left corner for a window of `windowSize` with `panel` shown (`null` for none). */

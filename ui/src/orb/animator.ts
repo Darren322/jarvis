@@ -82,10 +82,24 @@ export class OrbAnimator {
     this.#mood.poke(this.#frame.clock);
   }
 
-  /** A touch anywhere, as a direction from the Orb's middle in ring radii: it looks there. */
+  /** Something went round too often while it watched. */
+  makeDizzy(): void {
+    this.#mood.spin(this.#frame.clock);
+  }
+
+  /**
+   * A finger is down anywhere, as a direction from the Orb's middle in ring
+   * radii: it looks there, until `lift` and a moment longer.
+   */
   notice(x: number, y: number): void {
     this.#mood.notice(this.#frame.clock);
     this.#face.watch(x, y);
+    this.#face.isTouched = true;
+  }
+
+  /** No finger is down any more. */
+  lift(): void {
+    this.#face.isTouched = false;
   }
 
   /**

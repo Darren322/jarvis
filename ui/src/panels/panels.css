@@ -347,6 +347,53 @@
   line-height: 17px;
 }
 
+/* A sign that something goes that way. */
+.chevron {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+/* Content that scrolls by itself (`ScrollArea.tsx`), under a sign where there is more. */
+.scroll-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.scroll-content {
+  height: 100%;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  /* A card that gets the focus by key stands clear of the signs. */
+  scroll-padding-block: 40px;
+  touch-action: none;
+  outline: none;
+}
+
+.scroll-sign {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 40px;
+  margin: 0;
+  background: linear-gradient(transparent, var(--panel-solid) 75%);
+  color: var(--panel-reading);
+  pointer-events: none;
+}
+
+.scroll-sign-above {
+  inset: 0 0 auto;
+  align-items: flex-start;
+  background: linear-gradient(var(--panel-solid) 25%, transparent);
+}
+
 /*
  * Beside the timer strip the Panel is 432 px wide, not 596: less padding and
  * gap, and memory and storage smaller, so "9999 / 9999 GB" still fits a column.

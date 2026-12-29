@@ -9,19 +9,24 @@
  *   {"type":"show_panel","panel":"camera"}
  *   {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},
  *    {"kind":"gauge","source":"cpu"}]}
- *   {"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM",
- *    "title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
+ *   {"type":"show_calendar","view":"list","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM",
+ *    "title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}   (or "view":"ring")
+ *   {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"area":"Timers 11","title":"Rename a timer",
+ *    "note":"after the deploy","goal":"A timer can get another name.","checks":[{"text":"It shows at once","met":false}],"met":0,"total":1}]},
+ *    "doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
  *   {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,
  *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera" and "calendar")
  *   {"type":"panel_closed"}
+ *   {"type":"panel_touched"}
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's and the calendar's limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's and the board's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -33,13 +38,16 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel and the calendar open with
- * `show_built_panel` and `show_calendar`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar and the board open with
+ * `show_built_panel`, `show_calendar` and `show_board`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board'>;
+
+/** A Panel the menu can ask for: every one but a built Panel, which only the model makes. Mirrors `orb_protocol::MenuPanel`. */
+export type MenuPanel = Exclude<PanelName, 'built'>;
 
 /** A live figure a gauge shows, filled from the latest Stats. Mirrors `orb_protocol::GaugeSource`. */
 export type GaugeSource = 'cpu' | 'temperature' | 'ram' | 'storage' | 'llama' | 'bge';
@@ -81,14 +89,18 @@ export interface CalendarEvent {
   readonly next: boolean;
 }
 
-/** One day of the calendar Panel, with at least one event. Mirrors `orb_protocol::CalendarDay`. */
+/** One day of the calendar Panel. No events means nothing is planned. Mirrors `orb_protocol::CalendarDay`. */
 export interface CalendarDay {
   readonly label: string;
   readonly events: readonly CalendarEvent[];
 }
 
+/** How the days are laid out: under each other, or on a ring that turns. Mirrors `orb_protocol::CalendarView`. */
+export type CalendarView = 'list' | 'ring';
+
 /** Calendar events by day, within the limits below. Mirrors `orb_protocol::CalendarPanel`. */
 export interface CalendarPanel {
+  readonly view: CalendarView;
   readonly title: string;
   readonly days: readonly CalendarDay[];
   /** Whether some events are not shown. */
@@ -100,12 +112,67 @@ export const MAX_CALENDAR_TITLE_CHARS = 40;
 /** The fewest and most days of a calendar. Mirror `MIN_CALENDAR_DAYS` and `MAX_CALENDAR_DAYS`. */
 export const MIN_CALENDAR_DAYS = 1;
 export const MAX_CALENDAR_DAYS = 8;
-/** The most events of a calendar, over all its days. Mirrors `MAX_CALENDAR_EVENTS`. */
+/** The most events of a list, over all its days. Mirrors `MAX_CALENDAR_EVENTS`. */
 export const MAX_CALENDAR_EVENTS = 8;
+/** The most events of a ring: one over several days counts on each of them. Mirrors `MAX_RING_EVENTS`. */
+export const MAX_RING_EVENTS = 16;
 /** The most characters in a day's label or an event's time. Mirrors `MAX_CALENDAR_LABEL_CHARS`. */
 export const MAX_CALENDAR_LABEL_CHARS = 40;
 /** The most characters in an event's title or place. Mirrors `MAX_CALENDAR_TEXT_CHARS`. */
 export const MAX_CALENDAR_TEXT_CHARS = 120;
+
+/** One acceptance criterion of a card. Mirrors `orb_protocol::BoardCheck`. */
+export interface BoardCheck {
+  readonly text: string;
+  readonly met: boolean;
+}
+
+/**
+ * One card of the board: a ticket, or a spec that is planned. Mirrors
+ * `orb_protocol::BoardCard`. Its texts come from files: shown as text, never as markup.
+ */
+export interface BoardCard {
+  /** Where it belongs: the epic and the ticket's number, or "Planned". */
+  readonly area: string;
+  readonly title: string;
+  /** `null` when Jarvis sent none (the wire omits the key), as `goal`. */
+  readonly note: string | null;
+  readonly goal: string | null;
+  /** The first checks, open ones first. */
+  readonly checks: readonly BoardCheck[];
+  /** How many checks are met, and how many there are, also those not sent. */
+  readonly met: number;
+  readonly total: number;
+}
+
+/** One column of the board: its first cards, and how many it has in all. Mirrors `orb_protocol::BoardColumn`. */
+export interface BoardColumn {
+  readonly total: number;
+  readonly cards: readonly BoardCard[];
+}
+
+/** The work board, within the limits below. Mirrors `orb_protocol::BoardPanel`. */
+export interface BoardPanel {
+  /** Of which day the board is, in Jarvis's words. */
+  readonly asOf: string;
+  readonly todo: BoardColumn;
+  readonly doing: BoardColumn;
+  readonly waiting: BoardColumn;
+  /** How many tickets are done. They have no cards. */
+  readonly done: number;
+}
+
+/** The most cards sent of one column. Mirrors `MAX_BOARD_CARDS`. */
+export const MAX_BOARD_CARDS = 12;
+/** The most checks sent of one card. Mirrors `MAX_BOARD_CHECKS`. */
+export const MAX_BOARD_CHECKS = 12;
+/** The most characters in each of the board's texts. Mirror the `MAX_BOARD_..._CHARS` of `orb_protocol`. */
+export const MAX_BOARD_AS_OF_CHARS = 40;
+export const MAX_BOARD_AREA_CHARS = 40;
+export const MAX_BOARD_TITLE_CHARS = 90;
+export const MAX_BOARD_NOTE_CHARS = 160;
+export const MAX_BOARD_GOAL_CHARS = 400;
+export const MAX_BOARD_CHECK_CHARS = 160;
 
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
@@ -163,6 +230,7 @@ export type PanelMessage =
   | { readonly type: 'show_panel'; readonly panel: NamedPanel }
   | { readonly type: 'show_built_panel'; readonly panel: BuiltPanel }
   | { readonly type: 'show_calendar'; readonly panel: CalendarPanel }
+  | { readonly type: 'show_board'; readonly panel: BoardPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
@@ -175,7 +243,9 @@ export type ToOrb = OrbMessage | PanelMessage | TimerMessage;
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
   | { readonly type: 'tap' }
+  | { readonly type: 'open_panel'; readonly panel: MenuPanel }
   | { readonly type: 'panel_closed' }
+  | { readonly type: 'panel_touched' }
   | { readonly type: 'cancel_timer'; readonly id: number }
   | { readonly type: 'confirm_timer'; readonly id: number }
   | { readonly type: 'reject_timer'; readonly id: number };
@@ -185,6 +255,7 @@ export const MAX_CPU_PERCENT = 100;
 
 const ORB_STATES: readonly string[] = ['idle', 'listening', 'transcribing', 'thinking', 'speaking'];
 const LEVEL_SOURCES: readonly string[] = ['speech', 'mic'];
+const MAX_EVENTS: Readonly<Record<CalendarView, number>> = { list: MAX_CALENDAR_EVENTS, ring: MAX_RING_EVENTS };
 const NAMED_PANELS: readonly string[] = ['stats', 'camera'];
 const GAUGE_SOURCES: readonly string[] = ['cpu', 'temperature', 'ram', 'storage', 'llama', 'bge'];
 const TIMER_STATES: readonly string[] = ['pending', 'running', 'ended'];
@@ -208,6 +279,10 @@ function isLevelSource(value: unknown): value is LevelSource {
 
 function isNamedPanel(value: unknown): value is NamedPanel {
   return typeof value === 'string' && NAMED_PANELS.includes(value);
+}
+
+function isCalendarView(value: unknown): value is CalendarView {
+  return typeof value === 'string' && Object.hasOwn(MAX_EVENTS, value);
 }
 
 function isGaugeSource(value: unknown): value is GaugeSource {
@@ -251,6 +326,14 @@ function isByteCount(value: unknown): value is number {
  */
 function isWireInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** The highest `u32`. */
+const MAX_COUNT = 2 ** 32 - 1;
+
+/** A `u32` on the Rust side. */
+function isCount(value: unknown): value is number {
+  return isWireInteger(value) && value <= MAX_COUNT;
 }
 
 /** A finite number from 0 to `MAX_CPU_PERCENT` inclusive, as `CpuPercent::new` accepts. */
@@ -353,14 +436,13 @@ function parseCalendarEvent(value: unknown): CalendarEvent | null {
   };
 }
 
-/** One calendar day with at least one event, every one valid, or `null`. */
+/** One calendar day, every event valid, or `null`. */
 function parseCalendarDay(value: unknown): CalendarDay | null {
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ['label', 'events']) ||
     !isText(value.label, MAX_CALENDAR_LABEL_CHARS) ||
-    !Array.isArray(value.events) ||
-    value.events.length === 0
+    !Array.isArray(value.events)
   ) {
     return null;
   }
@@ -371,7 +453,8 @@ function parseCalendarDay(value: unknown): CalendarDay | null {
 /** A ShowCalendar within every limit of `orb_protocol::CalendarPanel`; otherwise `null`. */
 function parseCalendar(record: Record<string, unknown>): PanelMessage | null {
   if (
-    !hasExactKeys(record, ['type', 'title', 'days', 'has_more']) ||
+    !hasExactKeys(record, ['type', 'view', 'title', 'days', 'has_more']) ||
+    !isCalendarView(record.view) ||
     !isText(record.title, MAX_CALENDAR_TITLE_CHARS) ||
     !Array.isArray(record.days) ||
     record.days.length < MIN_CALENDAR_DAYS ||
@@ -386,10 +469,91 @@ function parseCalendar(record: Record<string, unknown>): PanelMessage | null {
   }
   const days = parsed as CalendarDay[];
   const events = days.flatMap((day) => day.events);
-  if (events.length > MAX_CALENDAR_EVENTS || events.filter((event) => event.next).length > 1) {
+  if (events.length > MAX_EVENTS[record.view] || events.filter((event) => event.next).length > 1) {
     return null;
   }
-  return { type: 'show_calendar', panel: { title: record.title, days, hasMore: record.has_more } };
+  return { type: 'show_calendar', panel: { view: record.view, title: record.title, days, hasMore: record.has_more } };
+}
+
+/** One check of a card, exactly as `orb_protocol::BoardCheck` decodes it, or `null`. */
+function parseBoardCheck(value: unknown): BoardCheck | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['text', 'met']) &&
+    isText(value.text, MAX_BOARD_CHECK_CHARS) &&
+    typeof value.met === 'boolean'
+    ? { text: value.text, met: value.met }
+    : null;
+}
+
+/** One card, every check valid, or `null`. */
+function parseBoardCard(value: unknown): BoardCard | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const hasNote = Object.hasOwn(value, 'note');
+  const hasGoal = Object.hasOwn(value, 'goal');
+  if (
+    !hasExactKeys(value, ['area', 'title', 'checks', 'met', 'total', ...(hasNote ? ['note'] : []), ...(hasGoal ? ['goal'] : [])]) ||
+    !isText(value.area, MAX_BOARD_AREA_CHARS) ||
+    !isText(value.title, MAX_BOARD_TITLE_CHARS) ||
+    (hasNote && !isText(value.note, MAX_BOARD_NOTE_CHARS)) ||
+    (hasGoal && !isText(value.goal, MAX_BOARD_GOAL_CHARS)) ||
+    !Array.isArray(value.checks) ||
+    value.checks.length > MAX_BOARD_CHECKS ||
+    !isCount(value.met) ||
+    !isCount(value.total) ||
+    value.met > value.total ||
+    value.checks.length > value.total
+  ) {
+    return null;
+  }
+  const checks = value.checks.map(parseBoardCheck);
+  if (checks.some((check) => check === null)) {
+    return null;
+  }
+  return {
+    area: value.area,
+    title: value.title,
+    note: hasNote ? (value.note as string) : null,
+    goal: hasGoal ? (value.goal as string) : null,
+    checks: checks as BoardCheck[],
+    met: value.met,
+    total: value.total,
+  };
+}
+
+/** One column, every card valid, or `null`. */
+function parseBoardColumn(value: unknown): BoardColumn | null {
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ['total', 'cards']) ||
+    !isCount(value.total) ||
+    !Array.isArray(value.cards) ||
+    value.cards.length > MAX_BOARD_CARDS ||
+    value.cards.length > value.total
+  ) {
+    return null;
+  }
+  const cards = value.cards.map(parseBoardCard);
+  return cards.some((card) => card === null) ? null : { total: value.total, cards: cards as BoardCard[] };
+}
+
+/** A ShowBoard within every limit of `orb_protocol::BoardPanel`; otherwise `null`. */
+function parseBoard(record: Record<string, unknown>): PanelMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'as_of', 'todo', 'doing', 'waiting', 'done']) ||
+    !isText(record.as_of, MAX_BOARD_AS_OF_CHARS) ||
+    !isCount(record.done)
+  ) {
+    return null;
+  }
+  const todo = parseBoardColumn(record.todo);
+  const doing = parseBoardColumn(record.doing);
+  const waiting = parseBoardColumn(record.waiting);
+  if (todo === null || doing === null || waiting === null) {
+    return null;
+  }
+  return { type: 'show_board', panel: { asOf: record.as_of, todo, doing, waiting, done: record.done } };
 }
 
 /** One timer, exactly as `orb_protocol::Timer` decodes it, or `null`. */
@@ -470,8 +634,8 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * well-formed ToOrb: not JSON, not an object, an unknown type or Panel name, a
  * missing or extra field (in a Stats `storage` object or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
- * a built Panel with a part not in the Catalog, or a built Panel or calendar
- * over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * a built Panel with a part not in the Catalog, or a built Panel, calendar or
+ * board over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -509,6 +673,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseBuiltPanel(record);
     case 'show_calendar':
       return parseCalendar(record);
+    case 'show_board':
+      return parseBoard(record);
     case 'hide_panel':
       return hasExactKeys(record, ['type']) ? { type: 'hide_panel' } : null;
     case 'timers':

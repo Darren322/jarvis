@@ -1,0 +1,121 @@
+/*
+ * The menu (panel-touch 01): the buttons of the Panels, in the Panels' HUD
+ * look, in the column under the corner Orb. Colours are the Panels' custom
+ * properties (`palette.ts`), set on `.menu`. Nothing moves at rest: only a
+ * button that waits for its Panel has a light along its foot.
+ *
+ * There is no `:hover` look: on the Pi a finger arrives as a mouse, so the last
+ * button touched would keep it.
+ */
+
+/*
+ * The box has the same place with and without a Panel, and takes every tap in
+ * it: one between two buttons does not close the Panel, and the second of two
+ * quick taps on Home does not start the microphone.
+ */
+.menu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  font-family: var(--panel-font, system-ui, 'Piboto', 'Roboto', 'Noto Sans', 'DejaVu Sans', sans-serif);
+  -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.menu-button {
+  position: relative;
+  box-sizing: border-box;
+  height: 50px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--panel-line);
+  border-radius: 0;
+  background: rgb(0 0 0 / 0.82);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-align: center;
+  cursor: pointer;
+}
+
+/* Half of the gap belongs to each button, also where the menu's box does not reach. */
+.menu-button::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
+/*
+ * Board and Calendar go to the right corner. Stats and Camera stay where the
+ * column has them, so the second of two quick taps lands on the same button.
+ */
+.menu-corners .menu-button:nth-child(-n + 2) {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: 160px;
+}
+
+.menu-corners .menu-button:first-child {
+  bottom: 70px;
+}
+
+/* Four high, a full-width column would touch the Orb's disc. */
+.menu-side .menu-button {
+  width: 140px;
+}
+
+/* The Panel that shows: the bar and the fill of what is next in the calendar. */
+.menu-button[aria-current] {
+  background: var(--panel-track);
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.menu-button:active,
+.menu-button[aria-busy='true'] {
+  border-color: var(--panel-reading);
+  background: var(--panel-track);
+  color: var(--panel-reading);
+}
+
+.menu-button[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--panel-reading);
+  animation: menu-wait 1200ms ease-out infinite;
+}
+
+@keyframes menu-wait {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+.menu-button:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: 2px;
+}
+
+.menu-button:disabled {
+  border-color: var(--panel-track);
+  color: rgb(236 248 255 / 0.3);
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-button[aria-busy='true']::after {
+    animation: none;
+  }
+}

@@ -3,6 +3,9 @@ import {
   calendarRows,
   CORNER_ORB_INSET,
   CORNER_ORB_SIDE,
+  MAX_TIMERS_ABOVE_MENU,
+  MENU_BOX,
+  menuShape,
   orbPlacement,
   PANEL_INSETS,
   PANEL_LEFT,
@@ -101,6 +104,23 @@ test.each([
   [6, 6],
   [7, 8],
   [8, 8],
-])('%i calendar events are written at the size of %i rows', (events, rows) => {
-  expect(calendarRows(events)).toBe(rows);
+])('%i lines of a calendar are written at the size of %i rows', (lines, rows) => {
+  expect(calendarRows(lines)).toBe(rows);
+});
+
+test('the menu stands under the corner Orb and left of the Panel, clear of both', () => {
+  const { size, position } = orbPlacement(KIOSK, 'stats');
+  expect(MENU_BOX).toEqual({ left: 12, top: 184, bottom: 12, width: 160 });
+  expect(MENU_BOX.top).toBeGreaterThan(position.top + size.height);
+  expect(MENU_BOX.left + MENU_BOX.width).toBeLessThan(PANEL_LEFT);
+});
+
+test.each([
+  ['calendar', 0, 'column'],
+  ['built', 5, 'column'],
+  [null, 0, 'corners'],
+  [null, MAX_TIMERS_ABOVE_MENU, 'corners'],
+  [null, MAX_TIMERS_ABOVE_MENU + 1, 'side'],
+] as const)('with the Panel %s and %i timers the menu is a %s', (panel, timers, shape) => {
+  expect(menuShape(panel, timers)).toBe(shape);
 });

@@ -198,6 +198,36 @@ describe('taps', () => {
   });
 });
 
+describe('a finger on the screen', () => {
+  const touch = (type: string, x: number, buttons: number) =>
+    window.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: 0, buttons }));
+
+  test('it looks at the finger for as long as it is down, and follows it', async () => {
+    const { sockets, renderers, frames } = await mountOrb();
+    latest(sockets).open();
+    let now = 0;
+    /** Where the left eye is after `seconds`; near -0.39 when it looks ahead. */
+    const eyeAfter = (seconds: number) => {
+      for (let time = 0; time < seconds; time += 1 / 30) {
+        now += 1000 / 30;
+        frames.tick(now);
+      }
+      return renderers[0]?.last.eyeX ?? 0;
+    };
+    eyeAfter(2);
+    touch('pointerdown', 400, 1);
+    eyeAfter(5);
+    expect(eyeAfter(1)).toBeGreaterThan(-0.15);
+    touch('pointermove', -400, 1);
+    expect(eyeAfter(1)).toBeLessThan(-0.6);
+    touch('pointerup', -400, 0);
+    eyeAfter(4);
+    // A mouse that only passes over is not a finger.
+    touch('pointermove', 400, 0);
+    expect(eyeAfter(1)).toBeLessThan(-0.15);
+  });
+});
+
 describe('size and position', () => {
   test('the Orb draws at two sizes from the same state with the same look', async () => {
     const { sockets, renderers, frames, render } = await mountOrb({ size: FULL });

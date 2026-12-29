@@ -1,21 +1,27 @@
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { JarvisLink } from '../../src/link/link';
 import { Screen } from '../../src/panels/Screen';
 import { latest, socketFactory } from '../link/fakeSocket';
 import { fakeRenderers, ManualFrames } from '../orb/fakes';
 import { allValues } from './dashboardQueries';
+import { FakeResizeObserver, pointer, swipe } from './ring/fakes';
 
 const TAP = '{"type":"tap"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
+const PANEL_TOUCHED = '{"type":"panel_touched"}';
 const SHOW_STATS = '{"type":"show_panel","panel":"stats"}';
 const SHOW_CAMERA = '{"type":"show_panel","panel":"camera"}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const SHOW_BUILT =
   '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"},{"kind":"card","title":"Note","text":"<b>bold</b>"}]}';
 const SHOW_CALENDAR =
-  '{"type":"show_calendar","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"<b>Dentist</b>","next":true}]}],"has_more":false}';
+  '{"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"<b>Dentist</b>","next":true}]}],"has_more":false}';
+const SHOW_RING =
+  '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[]},{"label":"Tomorrow","events":[]},{"label":"Day 3","events":[]},{"label":"Day 4","events":[]},{"label":"Day 5","events":[]},{"label":"Day 6","events":[]},{"label":"Day 7","events":[]}],"has_more":false}';
+const SHOW_BOARD =
+  '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 
@@ -45,16 +51,18 @@ async function mountScreen() {
   const link = new JarvisLink({ createSocket: sockets.create });
   links.push(link);
   let commits = 0;
+  const renderers = fakeRenderers();
+  const frames = new ManualFrames();
   await act(async () => {
     root.render(
       <Profiler id="screen" onRender={() => (commits += 1)}>
-        <Screen source={link} onTap={link.tap} createRenderer={fakeRenderers().create} frames={new ManualFrames()} />
+        <Screen source={link} onTap={link.tap} createRenderer={renderers.create} frames={frames} />
       </Profiler>,
     );
   });
   link.start();
   const socket = latest(sockets.sockets);
-  socket.open();
+  await act(async () => socket.open());
   /** Jarvis sends these lines, inside `act` so React catches up. */
   const receive = async (...lines: string[]) => {
     await act(async () => {
@@ -63,7 +71,7 @@ async function mountScreen() {
       }
     });
   };
-  return { link, socket, receive, commits: () => commits };
+  return { link, socket, receive, commits: () => commits, renderers: renderers.made, frames };
 }
 
 function orb(): HTMLElement {
@@ -92,6 +100,10 @@ function calendarPanel(): HTMLElement | null {
   return container.querySelector<HTMLElement>('section[aria-label="Calendar"]');
 }
 
+function boardPanel(): HTMLElement | null {
+  return container.querySelector<HTMLElement>('section[aria-label="Work board"]');
+}
+
 function cameraPanel(): HTMLElement | null {
   return container.querySelector<HTMLElement>('section[aria-label="Camera"]');
 }
@@ -115,7 +127,7 @@ const FULL = () => ['0px', '0px', `${window.innerWidth}px`, `${window.innerHeigh
 const CORNER = ['12px', '12px', '160px', '160px'];
 
 describe('the Orb and the Panel', () => {
-  test('with no Panel the Orb fills the window and nothing else shows', async () => {
+  test('with no Panel the Orb fills the window under the menu', async () => {
     await mountScreen();
     expect(orbBox()).toEqual(FULL());
     expect(panel()).toBeNull();
@@ -136,7 +148,7 @@ describe('the Orb and the Panel', () => {
     const { receive } = await mountScreen();
     await receive(SHOW_STATS);
     const order = [...container.children].map((element) => element.getAttribute('aria-label') ?? element.className);
-    expect(order).toEqual(['panel-outside', 'Stats', 'Jarvis orb: tap to talk']);
+    expect(order).toEqual(['panel-outside', 'Stats', 'Jarvis orb: tap to talk', 'Panels']);
   });
 
   test('the Dashboard waits for its first reading, then renders it', async () => {
@@ -196,7 +208,7 @@ describe('the camera Panel', () => {
     const { receive } = await mountScreen();
     await receive(SHOW_CAMERA);
     const order = [...container.children].map((element) => element.getAttribute('aria-label') ?? element.className);
-    expect(order).toEqual(['panel-outside', 'Camera', 'Jarvis orb: tap to talk']);
+    expect(order).toEqual(['panel-outside', 'Camera', 'Jarvis orb: tap to talk', 'Panels']);
   });
 
   test('the stats replace the camera and the camera replaces the stats', async () => {
@@ -231,11 +243,11 @@ describe('the camera Panel', () => {
     expect(cameraPanel()).toBeNull();
   });
 
-  test('a tap on the picture sends nothing and the camera stays', async () => {
+  test('a tap on the picture only says that it was touched, and the camera stays', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_CAMERA);
     await pointerDown(picture());
-    expect(socket.sent).toEqual([]);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
     expect(cameraPanel()).not.toBeNull();
   });
 
@@ -274,7 +286,7 @@ describe('taps', () => {
     expect(orbBox()).toEqual(FULL());
   });
 
-  test('a tap inside the Panel sends nothing and the Panel stays', async () => {
+  test('a tap inside the Panel only says that it was touched, and the Panel stays', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_STATS, STATS);
     const shown = panel();
@@ -282,10 +294,36 @@ describe('taps', () => {
     if (shown === null || value === null) {
       throw new Error('the Dashboard did not render');
     }
-    await pointerDown(shown);
     await pointerDown(value);
-    expect(socket.sent).toEqual([]);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
     expect(panel()).not.toBeNull();
+  });
+
+  test.each([
+    ['the stats', SHOW_STATS],
+    ['the camera', SHOW_CAMERA],
+    ['a built Panel', SHOW_BUILT],
+    ['a calendar', SHOW_CALENDAR],
+    ['the board', SHOW_BOARD],
+  ])('a touch or a new key on %s says so, a key held down does not say it again', async (_, showIt) => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    const { socket, receive } = await mountScreen();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    await receive(showIt);
+    const frame = container.querySelector('.panel');
+    if (frame === null) {
+      throw new Error('no Panel');
+    }
+    const key = (repeat: boolean) => act(async () => void frame.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, repeat })));
+    await pointerDown(frame);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
+    clock.mockReturnValue(12_000);
+    await key(true);
+    expect(socket.sent).toHaveLength(1);
+    await key(false);
+    expect(socket.sent).toEqual([PANEL_TOUCHED, PANEL_TOUCHED]);
+    clock.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   test('a tap on the Orb sends one Tap and the Panel stays', async () => {
@@ -331,7 +369,7 @@ describe('the built Panel', () => {
     expect(builtPanel()?.querySelector('p')?.textContent).toBe('<b>bold</b>');
     expect(builtPanel()?.querySelector('b')).toBeNull();
     const order = [...container.children].map((element) => element.getAttribute('aria-label') ?? element.className);
-    expect(order).toEqual(['panel-outside', 'Built panel', 'Jarvis orb: tap to talk']);
+    expect(order).toEqual(['panel-outside', 'Built panel', 'Jarvis orb: tap to talk', 'Panels']);
   });
 
   test('its gauge waits for a reading, then shows the latest one', async () => {
@@ -363,7 +401,7 @@ describe('the built Panel', () => {
     expect(orbBox()).toEqual(FULL());
   });
 
-  test('a tap inside it sends nothing and it stays', async () => {
+  test('a tap inside it only says that it was touched, and it stays', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_BUILT);
     const shown = builtPanel();
@@ -371,7 +409,7 @@ describe('the built Panel', () => {
       throw new Error('the built Panel did not render');
     }
     await pointerDown(shown);
-    expect(socket.sent).toEqual([]);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
     expect(builtPanel()).not.toBeNull();
   });
 
@@ -407,7 +445,7 @@ describe('the calendar Panel', () => {
     expect(orbBox()).toEqual(CORNER);
     expect(calendarPanel()?.textContent).toContain('<b>Dentist</b>');
     const order = [...container.children].map((element) => element.getAttribute('aria-label') ?? element.className);
-    expect(order).toEqual(['panel-outside', 'Calendar', 'Jarvis orb: tap to talk']);
+    expect(order).toEqual(['panel-outside', 'Calendar', 'Jarvis orb: tap to talk', 'Panels']);
   });
 
   test.each([
@@ -423,7 +461,7 @@ describe('the calendar Panel', () => {
     expect([other() !== null, calendarPanel()]).toEqual([true, null]);
   });
 
-  test('a tap outside it sends one PanelClosed and hides it, and a tap inside does nothing', async () => {
+  test('a tap outside it sends one PanelClosed and hides it, and a tap inside does not', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_CALENDAR);
     const event = calendarPanel()?.querySelector('li');
@@ -432,9 +470,9 @@ describe('the calendar Panel', () => {
       throw new Error('the calendar did not render');
     }
     await pointerDown(event);
-    expect(socket.sent).toEqual([]);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
     await pointerDown(outside);
-    expect(socket.sent).toEqual([PANEL_CLOSED]);
+    expect(socket.sent).toEqual([PANEL_TOUCHED, PANEL_CLOSED]);
     expect(calendarPanel()).toBeNull();
   });
 
@@ -443,6 +481,132 @@ describe('the calendar Panel', () => {
     await receive(SHOW_CALENDAR, HIDE_PANEL);
     expect(calendarPanel()).toBeNull();
     expect(orbBox()).toEqual(FULL());
+  });
+});
+
+describe('the board Panel', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const card = () => {
+    const found = boardPanel()?.querySelector('li button');
+    if (!(found instanceof HTMLElement)) {
+      throw new Error('the board did not render');
+    }
+    return found;
+  };
+  const isOpened = () => boardPanel()?.querySelector('article') !== null;
+
+  test.each([
+    ['the stats', SHOW_STATS, panel],
+    ['the camera', SHOW_CAMERA, cameraPanel],
+    ['a built Panel', SHOW_BUILT, builtPanel],
+    ['the calendar', SHOW_CALENDAR, calendarPanel],
+  ])('it opens over %s, and each opens over it', async (_, showOther, other) => {
+    const { receive } = await mountScreen();
+    await receive(showOther);
+    await receive(SHOW_BOARD);
+    expect([other(), boardPanel() !== null, orbBox()]).toEqual([null, true, CORNER]);
+    await receive(showOther);
+    expect([other() !== null, boardPanel()]).toEqual([true, null]);
+  });
+
+  test('a tap outside closes it; a finger that starts inside and ends outside does not', async () => {
+    const { socket, receive } = await mountScreen();
+    await receive(SHOW_BOARD);
+    const outside = container.querySelector('.panel-outside');
+    if (outside === null) {
+      throw new Error('nothing catches taps outside the Panel');
+    }
+    await pointer(card(), 'pointerdown', { x: 300, y: 300, timeMs: 0 });
+    await pointer(outside, 'pointermove', { x: 790, y: 470, timeMs: 100 });
+    await pointer(outside, 'pointerup', { x: 790, y: 470, timeMs: 200 });
+    expect([boardPanel() !== null, socket.sent]).toEqual([true, [PANEL_TOUCHED]]);
+    await pointerDown(outside);
+    expect([boardPanel(), socket.sent]).toEqual([null, [PANEL_TOUCHED, PANEL_CLOSED]]);
+  });
+
+  test('a timer leaves an opened card open, and a new board starts with none', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_BOARD);
+    await act(async () => card().click());
+    await receive('{"type":"timers","timers":[{"id":1,"ends_at_ms":1763830800000,"state":"running"}]}');
+    expect(isOpened()).toBe(true);
+    await receive(SHOW_BOARD);
+    expect(isOpened()).toBe(false);
+  });
+
+  test('HidePanel closes it', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_BOARD, HIDE_PANEL);
+    expect([boardPanel(), orbBox()]).toEqual([null, FULL()]);
+  });
+});
+
+describe('the ring of days', () => {
+  let ringFrames: ManualFrames;
+  let now: number;
+
+  beforeEach(() => {
+    ringFrames = new ManualFrames();
+    now = 0;
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    vi.stubGlobal('requestAnimationFrame', (callback: (timeMs: number) => void) => ringFrames.request(callback));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => ringFrames.cancel(id));
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(252);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Lets the ring and the Orb run for `seconds`. */
+  const pass = (seconds: number, orbFrames: ManualFrames) =>
+    act(async () => {
+      for (let frame = 0; frame < seconds * 60; frame += 1) {
+        now += 1000 / 60;
+        ringFrames.tick(now);
+        orbFrames.tick(now);
+      }
+    });
+  const footer = () => container.querySelector('footer p')?.textContent;
+  const next = () => act(async () => container.querySelector<HTMLElement>('button[aria-label="Next day"]')?.click());
+
+  test('each ring Jarvis sends opens at its first day, and a timer leaves the day as it is', async () => {
+    const { receive, frames } = await mountScreen();
+    await receive(SHOW_RING);
+    await next();
+    await pass(2, frames);
+    await receive('{"type":"timers","timers":[{"id":1,"ends_at_ms":1763830800000,"state":"running"}]}');
+    expect(footer()).toBe('Tomorrow');
+    await receive(SHOW_RING);
+    expect(footer()).toBe('Today');
+  });
+
+  test('a ring thrown round and round makes the Orb dizzy, and sends no more than one touch', async () => {
+    const { receive, socket, renderers, frames } = await mountScreen();
+    vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    await receive(SHOW_RING);
+    await pass(2, frames);
+    const ring = container.querySelector('[role="group"]');
+    if (ring === null) {
+      throw new Error('no ring');
+    }
+    await swipe(ring, [700, 200], [200, 200], 100);
+    expect(renderers[0]?.last.dizzy).toBeLessThan(0.1);
+    await pass(2, frames);
+    expect(renderers[0]?.last.dizzy).toBeGreaterThan(0.9);
+    expect(socket.sent).toEqual([PANEL_TOUCHED]);
+  });
+
+  test('closing it while it turns leaves no frame behind', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_RING);
+    await next();
+    expect(ringFrames.pending).toBe(1);
+    await receive(HIDE_PANEL);
+    expect(ringFrames.pending).toBe(0);
   });
 });
 
@@ -472,7 +636,7 @@ describe('the timer strip', () => {
   test('it shows at the top right over the full-size Orb, drawn last so a tap reaches it', async () => {
     const { receive } = await mountScreen();
     await receive(TIMERS);
-    expect(order()).toEqual(['Jarvis orb: tap to talk', 'Timers']);
+    expect(order()).toEqual(['Jarvis orb: tap to talk', 'Panels', 'Timers']);
     const { top, right, width } = strip()?.style ?? {};
     expect([top, right, width]).toEqual(['12px', '12px', '160px']);
     expect(orbBox()).toEqual(FULL());
@@ -481,7 +645,7 @@ describe('the timer strip', () => {
   test('with a Panel it stays, drawn last, and the Panel narrows to leave it room', async () => {
     const { receive } = await mountScreen();
     await receive(SHOW_STATS, TIMERS);
-    expect(order()).toEqual(['panel-outside', 'Stats', 'Jarvis orb: tap to talk', 'Timers']);
+    expect(order()).toEqual(['panel-outside', 'Stats', 'Jarvis orb: tap to talk', 'Panels', 'Timers']);
     expect(panel()?.style.right).toBe('184px');
     expect(panel()?.classList.contains('panel-beside-timers')).toBe(true);
     expect(orbBox()).toEqual(CORNER);

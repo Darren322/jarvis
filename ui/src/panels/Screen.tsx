@@ -1,13 +1,15 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CAMERA_URL, type OrbSource, type PanelSource, type TimerSource } from '../link/link';
 import type { PanelName } from '../link/protocol';
-import { type FrameScheduler, Orb, type OrbSize } from '../orb/Orb';
+import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
 import type { CreateOrbRenderer } from '../orb/renderer';
+import { Board } from './board/Board';
 import { Built } from './Built';
 import { Calendar } from './Calendar';
 import { Camera } from './Camera';
 import { Dashboard } from './Dashboard';
 import { orbPlacement, panelInsets } from './layout';
+import { Menu } from './Menu';
 import { PANEL_COLOR_STYLE } from './palette';
 import { Timers } from './Timers';
 import './panels.css';
@@ -44,14 +46,40 @@ function LiveBuilt({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Built panel={panel} reading={reading} />;
 }
 
-/** The calendar, fed from the source. */
-function LiveCalendar({ source }: { readonly source: PanelSource }) {
+/** A number that changes with every Panel Jarvis sends, so each one starts anew. */
+function useSendCount(panel: object | null): number {
+  const [sent, setSent] = useState({ panel, count: 0 });
+  if (sent.panel === panel) {
+    return sent.count;
+  }
+  setSent({ panel, count: sent.count + 1 });
+  return sent.count + 1;
+}
+
+/** The board, fed from the source. Each one Jarvis sends starts anew, with no card opened. */
+function LiveBoard({ source }: { readonly source: PanelSource }) {
+  const panel = useSyncExternalStore(source.subscribePanel, () => source.boardPanel ?? null);
+  const count = useSendCount(panel);
+  return panel === null ? null : <Board key={count} panel={panel} />;
+}
+
+/** The calendar, fed from the source. Each one Jarvis sends starts anew, at its first day. */
+function LiveCalendar({ source, onSpin }: { readonly source: PanelSource; readonly onSpin: () => void }) {
   const panel = useSyncExternalStore(source.subscribePanel, () => source.calendarPanel ?? null);
-  return panel === null ? null : <Calendar panel={panel} />;
+  const count = useSendCount(panel);
+  return panel === null ? null : <Calendar key={count} panel={panel} onSpin={onSpin} />;
 }
 
 /** What the Panel shows inside its frame. */
-function PanelContent({ panel, source }: { readonly panel: PanelName; readonly source: PanelSource }) {
+function PanelContent({
+  panel,
+  source,
+  onSpin,
+}: {
+  readonly panel: PanelName;
+  readonly source: PanelSource;
+  readonly onSpin: () => void;
+}) {
   switch (panel) {
     case 'stats':
       return <LiveDashboard source={source} />;
@@ -60,30 +88,42 @@ function PanelContent({ panel, source }: { readonly panel: PanelName; readonly s
     case 'built':
       return <LiveBuilt source={source} />;
     case 'calendar':
-      return <LiveCalendar source={source} />;
+      return <LiveCalendar source={source} onSpin={onSpin} />;
+    case 'board':
+      return <LiveBoard source={source} />;
   }
 }
 
 /**
  * The Panel's frame: the same place and border for every Panel, narrowed
- * while the timer strip has rows (`isBesideTimers`). A tap inside it does nothing.
+ * while the timer strip has rows (`isBesideTimers`). A touch or a key inside it
+ * only tells Jarvis that it is being used.
  */
 function PanelFrame({
   panel,
   source,
   isBesideTimers,
+  onSpin,
 }: {
   readonly panel: PanelName;
   readonly source: PanelSource;
   readonly isBesideTimers: boolean;
+  /** A ring of days was thrown round so often that it makes dizzy. */
+  readonly onSpin: () => void;
 }) {
   return (
     <section
       className={`panel panel-${panel}${isBesideTimers ? ' panel-beside-timers' : ''}`}
       aria-label={PANEL_LABELS[panel]}
       style={{ ...panelInsets(isBesideTimers), ...PANEL_COLOR_STYLE }}
+      onPointerDown={source.touchPanel}
+      onKeyDown={(event) => {
+        if (!event.repeat) {
+          source.touchPanel();
+        }
+      }}
     >
-      <PanelContent panel={panel} source={source} />
+      <PanelContent panel={panel} source={source} onSpin={onSpin} />
     </section>
   );
 }
@@ -106,6 +146,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   camera: 'Camera',
   built: 'Built panel',
   calendar: 'Calendar',
+  board: 'Work board',
 };
 
 export interface ScreenProps {
@@ -119,8 +160,8 @@ export interface ScreenProps {
 }
 
 /**
- * The whole screen: the Orb, the Panel Jarvis asked for (jarvis-ui D8) and
- * the timer strip (timers D15).
+ * The whole screen: the Orb, the Panel Jarvis asked for (jarvis-ui D8), the
+ * menu (panel-touch 01) and the timer strip (timers D15).
  *
  * While a Panel shows, the Orb sits in a corner (`orbPlacement`) and a layer
  * behind the Panel catches taps outside it, which close the Panel. The Orb is
@@ -128,6 +169,10 @@ export interface ScreenProps {
  * re-renders only when the shown Panel or the window changes: state and level
  * messages never reach React, and readings re-render only the Dashboard or the
  * built Panel.
+ *
+ * The menu is drawn over the Orb, which fills the window with no Panel, and over
+ * the layer that closes a Panel, so a tap on a button is only that. It stands
+ * outside the Panel, so such a tap is no touch of the Panel either.
  *
  * The timer strip is drawn last, at the top right: above the full-size Orb and
  * the layer that closes a Panel, so a tap on it reaches only the strip. While
@@ -140,16 +185,19 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
   const isAlarmed = useSyncExternalStore(source.subscribeTimers, () =>
     source.shownTimers.timers.some((timer) => timer.state === 'ended'),
   );
+  const orbRef = useRef<OrbHandle>(null);
+  const makeDizzy = useCallback(() => orbRef.current?.makeDizzy(), []);
   const { size, position, round } = orbPlacement(useWindowSize(), panel);
   return (
     <>
       {panel === null ? null : (
         <>
           <div className="panel-outside" aria-hidden="true" onPointerDown={source.closePanel} />
-          <PanelFrame panel={panel} source={source} isBesideTimers={hasTimers} />
+          <PanelFrame panel={panel} source={source} isBesideTimers={hasTimers} onSpin={makeDizzy} />
         </>
       )}
       <Orb
+        ref={orbRef}
         source={source}
         onTap={onTap}
         size={size}
@@ -159,6 +207,7 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
         createRenderer={createRenderer}
         frames={frames}
       />
+      <Menu source={source} shown={panel} />
       <LiveTimers source={source} />
     </>
   );

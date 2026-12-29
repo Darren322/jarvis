@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -22,7 +22,14 @@
  *   `widest`, `widest-unavailable`.
  * - `calendar`: the calendar's events, one of `CALENDARS` in `fixtures.ts`:
  *   `today` (default), `one`, `eight-today`, `week`, `eight-days`, `all-day`,
- *   `untitled`, `places`, or `longest-1`, `-2`, `-3`, `-4`, `-6` and `-8`.
+ *   `untitled`, `places`, `empty`, `empty-friday`, or `longest-1`, `-2`, `-3`,
+ *   `-4`, `-6` and `-8`; or as a ring of days: `ring-week`, `ring-empty`,
+ *   `ring-weekend`, `ring-rest`, `ring-eight-today`, `ring-sixteen-today`,
+ *   `ring-longest`, `ring-has-more`, `ring-eight-days`, `ring-one-day`.
+ * - `board`: the board's cards, one of `BOARDS` in `fixtures.ts`: `few` (default), `empty`,
+ *   `full` (12 cards in each column, and more not sent) or `longest`.
+ * - `busy`: `board`, `calendar`, `stats` or `camera`: the menu waits for that Panel.
+ *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
  * - `font`: a CSS font-family for the Panel, to try a wider font than this
  *   machine's system font (the Pi's differs), e.g. `font=Verdana`.
  * - `t`: if set, step the animation to `t` seconds at 60 fps, draw that frame
@@ -33,12 +40,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Display } from '../link/display';
 import type { OrbSource, PanelSource, TimerSource } from '../link/link';
-import type { PanelName } from '../link/protocol';
+import type { MenuPanel, PanelName } from '../link/protocol';
 import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
 import { type FrameScheduler, Orb } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
-import { BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
+import { BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
 const DEFAULT_LEVEL = 0.08;
@@ -86,23 +93,33 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
 }
 
-/** A Panel source that shows `panel` (or none) with one fixed reading and calendar and never changes. */
-function fixedPanel(panel: PanelName | null, readingName: string | null, calendarName: string | null): PanelSource {
-  const name = readingName ?? 'typical';
+function isMenuPanel(value: string | null): value is MenuPanel {
+  return isPanelName(value) && value !== 'built';
+}
+
+/** A Panel source that shows `panel` (or none) with the fixtures the URL names and never changes; a tap logs what Jarvis would get. */
+function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSearchParams): PanelSource {
+  const busy = params.get('busy');
+  const name = params.get('reading') ?? 'typical';
   const stats = Object.hasOwn(READINGS, name) ? (READINGS[name] ?? null) : null;
   return {
     subscribePanel: () => () => undefined,
     shownPanel: panel,
     stats,
     builtPanel: panel === 'built' ? BUILT_PANEL : null,
-    calendarPanel: panel === 'calendar' ? (CALENDARS[calendarName ?? 'today'] ?? null) : null,
-    closePanel: () => undefined,
+    calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
+    boardPanel: panel === 'board' ? (BOARDS[params.get('board') ?? 'few'] ?? null) : null,
+    isConnected,
+    openingPanel: isMenuPanel(busy) ? busy : null,
+    openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),
+    closePanel: () => console.info('{"type":"panel_closed"}'),
+    touchPanel: () => console.info('{"type":"panel_touched"}'),
   };
 }
 
@@ -150,7 +167,7 @@ const timersParam = params.get('timers');
 const screen =
   panel !== null || timersParam !== null ? (
     <Screen
-      source={{ ...source, ...fixedPanel(panel, params.get('reading'), params.get('calendar')), ...fixedTimers(timersParam) }}
+      source={{ ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }}
       onTap={() => undefined}
       createRenderer={createOrbRenderer}
       frames={frames}

@@ -1,5 +1,6 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, type Ref, useEffect, useImperativeHandle, useRef } from 'react';
 import type { OrbSource } from '../link/link';
+import { prefersReducedMotion } from '../motion';
 import { OrbAnimator } from './animator';
 import { QUICK_TAP } from './face/mood';
 import { CORE_RING_RADIUS } from './gl/backdrop';
@@ -15,7 +16,8 @@ export interface FrameScheduler {
   cancel(id: number): void;
 }
 
-const animationFrames: FrameScheduler = {
+/** The browser's display frames. */
+export const animationFrames: FrameScheduler = {
   request: (callback) => requestAnimationFrame(callback),
   cancel: (id) => cancelAnimationFrame(id),
 };
@@ -30,7 +32,14 @@ export interface OrbPosition {
   readonly top: number;
 }
 
+/** What the screen can tell the Orb, beyond its props. */
+export interface OrbHandle {
+  /** Something went round too often while it watched. */
+  makeDizzy(): void;
+}
+
 export interface OrbProps {
+  readonly ref?: Ref<OrbHandle>;
   /** Where the state and level come from; read every frame, never through React state. */
   readonly source: OrbSource;
   /** Called on a tap. The caller decides whether anything is sent (offline sends nothing). */
@@ -52,12 +61,14 @@ export interface OrbProps {
  * The animated figure that shows Jarvis's state. It renders once per prop
  * change; every animation frame runs outside React, in its own loop.
  */
-export function Orb({ source, onTap, size, position, round = false, isAlarmed = false, createRenderer, frames = animationFrames }: OrbProps) {
+export function Orb({ ref, source, onTap, size, position, round = false, isAlarmed = false, createRenderer, frames = animationFrames }: OrbProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sizeRef = useRef(size);
   const animatorRef = useRef<OrbAnimator | null>(null);
   const alarmRef = useRef(isAlarmed);
   const tappedAt = useRef(Number.NEGATIVE_INFINITY);
+
+  useImperativeHandle(ref, () => ({ makeDizzy: () => animatorRef.current?.makeDizzy() }), []);
 
   useEffect(() => {
     sizeRef.current = size;
@@ -79,20 +90,29 @@ export function Orb({ source, onTap, size, position, round = false, isAlarmed = 
     if (renderer === null) {
       return;
     }
-    const isStill = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const isStill = prefersReducedMotion();
     const animator = new OrbAnimator(source, renderer, Math.random, isStill);
     animator.isAlarmed = alarmRef.current;
     animatorRef.current = animator;
-    // It looks at any touch, also one beside it.
+    // It looks at any finger, also one beside it, for as long as it is down.
+    let box = host.getBoundingClientRect();
     const onTouch = (event: globalThis.PointerEvent) => {
-      const box = host.getBoundingClientRect();
+      if (event.type === 'pointerdown') {
+        box = host.getBoundingClientRect();
+      } else if (event.buttons === 0) {
+        return;
+      }
       const ring = Math.max(1, Math.min(box.width, box.height) * CORE_RING_RADIUS);
       animator.notice(
         (event.clientX - box.left - box.width / 2) / ring,
         (event.clientY - box.top - box.height / 2) / ring,
       );
     };
+    const onLift = () => animator.lift();
     window.addEventListener('pointerdown', onTouch);
+    window.addEventListener('pointermove', onTouch);
+    window.addEventListener('pointerup', onLift);
+    window.addEventListener('pointercancel', onLift);
     let id = 0;
     const loop = (timeMs: number) => {
       const { width, height } = sizeRef.current;
@@ -104,6 +124,9 @@ export function Orb({ source, onTap, size, position, round = false, isAlarmed = 
     return () => {
       frames.cancel(id);
       window.removeEventListener('pointerdown', onTouch);
+      window.removeEventListener('pointermove', onTouch);
+      window.removeEventListener('pointerup', onLift);
+      window.removeEventListener('pointercancel', onLift);
       animatorRef.current = null;
       renderer.dispose();
     };

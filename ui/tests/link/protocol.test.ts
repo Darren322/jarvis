@@ -30,7 +30,12 @@ test.each([
 
 test.each([
   [{ type: 'tap' }, '{"type":"tap"}'],
+  [{ type: 'open_panel', panel: 'stats' }, '{"type":"open_panel","panel":"stats"}'],
+  [{ type: 'open_panel', panel: 'camera' }, '{"type":"open_panel","panel":"camera"}'],
+  [{ type: 'open_panel', panel: 'calendar' }, '{"type":"open_panel","panel":"calendar"}'],
+  [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
+  [{ type: 'panel_touched' }, '{"type":"panel_touched"}'],
 ] as const)('%o is encoded as the Rust side expects', (message, text) => {
   expect(encodeFromOrb(message)).toBe(text);
 });
@@ -289,12 +294,13 @@ describe('the built Panel', () => {
 describe('the calendar', () => {
   // The same line as A_WEEK in crates/orb-protocol/tests/calendar_panel_tests.rs.
   const A_WEEK =
-    '{"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Mum\'s birthday","next":false},{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]},{"label":"Friday 1 January","events":[{"time":"All day","title":"Busy","next":false}]}],"has_more":true}';
+    '{"type":"show_calendar","view":"list","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Mum\'s birthday","next":false},{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]},{"label":"Friday 1 January","events":[{"time":"All day","title":"Busy","next":false}]}],"has_more":true}';
 
   test('the wire example parses, an absent place as null', () => {
     expect(parseToOrb(A_WEEK)).toEqual({
       type: 'show_calendar',
       panel: {
+        view: 'list',
         title: 'This week',
         days: [
           {
@@ -311,8 +317,32 @@ describe('the calendar', () => {
     });
   });
 
+  // The same line as A_RING in crates/orb-protocol/tests/calendar_panel_tests.rs.
+  const A_RING =
+    '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","next":true}]},{"label":"Tomorrow","events":[]},{"label":"Thursday 31 December","events":[{"time":"Until 2 January","title":"Camp","next":false}]}],"has_more":false}';
+
+  test('the ring parses, with a day on which nothing is planned', () => {
+    expect(parseToOrb(A_RING)).toEqual({
+      type: 'show_calendar',
+      panel: {
+        view: 'ring',
+        title: 'This week',
+        days: [
+          { label: 'Today', events: [{ time: '2:00 PM to 3:00 PM', title: 'Dentist', place: null, next: true }] },
+          { label: 'Tomorrow', events: [] },
+          { label: 'Thursday 31 December', events: [{ time: 'Until 2 January', title: 'Camp', place: null, next: false }] },
+        ],
+        hasMore: false,
+      },
+    });
+  });
+
   // Each replaces the first match in the valid line.
   test.each([
+    ['"view":"list",', ''],
+    ['"view":"list"', '"view":"wheel"'],
+    ['"view":"list"', '"view":"toString"'],
+    ['"view":"list"', '"view":null'],
     ['"title":"This week",', ''],
     [',"has_more":true', ''],
     ['"has_more":true', '"has_more":1'],
@@ -345,7 +375,7 @@ describe('the calendar', () => {
   const days = (...counts: number[]) =>
     counts.map((count) => ({ label: 'Today', events: Array.from({ length: count }, () => event()) }));
   const calendar = (changes: object = {}) =>
-    JSON.stringify({ type: 'show_calendar', title: 'T', days: days(1), has_more: false, ...changes });
+    JSON.stringify({ type: 'show_calendar', view: 'list', title: 'T', days: days(1), has_more: false, ...changes });
   const one = (changes: object) => calendar({ days: [{ label: 'Today', events: [event(changes)] }] });
 
   // The limits of crates/orb-protocol at their edges, as literals (calendar 04).
@@ -356,11 +386,18 @@ describe('the calendar', () => {
     ['1 day', calendar({ days: days(1) }), true],
     ['8 days', calendar({ days: days(1, 1, 1, 1, 1, 1, 1, 1) }), true],
     ['9 days', calendar({ days: days(1, 1, 1, 1, 1, 1, 1, 1, 1) }), false],
-    ['a day with 0 events', calendar({ days: days(1, 0) }), false],
+    ['a day with 0 events', calendar({ days: days(0) }), true],
     ['8 events on one day', calendar({ days: days(8) }), true],
     ['9 events on one day', calendar({ days: days(9) }), false],
     ['8 events over three days', calendar({ days: days(3, 3, 2) }), true],
     ['9 events over three days', calendar({ days: days(3, 3, 3) }), false],
+    ['16 events in a ring', calendar({ view: 'ring', days: days(16) }), true],
+    ['17 events in a ring', calendar({ view: 'ring', days: days(17) }), false],
+    ['16 events over eight days of a ring', calendar({ view: 'ring', days: days(2, 2, 2, 2, 2, 2, 2, 2) }), true],
+    ['17 events over eight days of a ring', calendar({ view: 'ring', days: days(3, 2, 2, 2, 2, 2, 2, 2) }), false],
+    ['0 days of a ring', calendar({ view: 'ring', days: [] }), false],
+    ['8 days of a ring', calendar({ view: 'ring', days: days(0, 0, 0, 0, 0, 0, 0, 0) }), true],
+    ['9 days of a ring', calendar({ view: 'ring', days: days(0, 0, 0, 0, 0, 0, 0, 0, 0) }), false],
     ['label of 40 🍎', calendar({ days: [{ label: text(40, '🍎'), events: [event()] }] }), true],
     ['label of 41', calendar({ days: [{ label: text(41), events: [event()] }] }), false],
     ['time of 40 🍎', one({ time: text(40, '🍎') }), true],
@@ -374,6 +411,141 @@ describe('the calendar', () => {
       calendar({ days: ['Today', 'Tomorrow'].map((label) => ({ label, events: [event({ next: true })] })) }),
       false,
     ],
+  ])('%s', (_, line, accepted) => {
+    expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});
+
+describe('the board', () => {
+  // The same line as A_BOARD in crates/orb-protocol/tests/board_panel_tests.rs.
+  const A_BOARD =
+    '{"type":"show_board","as_of":"Files of 29 December","todo":{"total":3,"cards":[{"area":"Timers 11","title":"Rename a running timer","goal":"A running timer can get another name.","checks":[{"text":"The new name shows at once","met":false}],"met":0,"total":1},{"area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":1,"cards":[{"area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"text":"Darren has seen it","met":false},{"text":"It opens over the camera","met":true}],"met":1,"total":2}]},"done":70}';
+
+  test('the wire example parses, an absent note or goal as null', () => {
+    expect(parseToOrb(A_BOARD)).toEqual({
+      type: 'show_board',
+      panel: {
+        asOf: 'Files of 29 December',
+        todo: {
+          total: 3,
+          cards: [
+            {
+              area: 'Timers 11',
+              title: 'Rename a running timer',
+              note: null,
+              goal: 'A running timer can get another name.',
+              checks: [{ text: 'The new name shows at once', met: false }],
+              met: 0,
+              total: 1,
+            },
+            { area: 'Planned', title: 'Touching the Panels', note: 'Not planned in detail yet', goal: null, checks: [], met: 0, total: 0 },
+          ],
+        },
+        doing: { total: 0, cards: [] },
+        waiting: {
+          total: 1,
+          cards: [
+            {
+              area: 'Google Calendar 04',
+              title: 'The Calendar Panel',
+              note: 'Darren sees it on the real screen',
+              goal: 'a Panel made for events.',
+              checks: [
+                { text: 'Darren has seen it', met: false },
+                { text: 'It opens over the camera', met: true },
+              ],
+              met: 1,
+              total: 2,
+            },
+          ],
+        },
+        done: 70,
+      },
+    });
+  });
+
+  // Each replaces the first match in the valid line.
+  test.each([
+    [',"done":70', ''],
+    ['"done":70', '"done":-1'],
+    ['"done":70', '"done":1.5'],
+    ['"done":70', '"done":"70"'],
+    ['"done":70', '"done":70,"left":1'],
+    ['"as_of":"Files of 29 December",', ''],
+    ['"as_of":"Files of 29 December"', '"as_of":null'],
+    ['"doing":{"total":0,"cards":[]},', ''],
+    ['"doing":{"total":0,"cards":[]}', '"doing":null'],
+    ['{"total":0,"cards":[]}', '{"total":0,"cards":[],"x":1}'],
+    ['{"total":0,"cards":[]}', '{"cards":[]}'],
+    ['{"total":0,"cards":[]}', '{"total":0,"cards":{}}'],
+    ['{"total":0,"cards":[]}', '{"total":1,"cards":[null]}'],
+    ['"area":"Timers 11",', ''],
+    ['"area":"Timers 11"', '"area":"Timers 11","id":1'],
+    ['"title":"Rename a running timer",', ''],
+    ['"goal":"A running timer can get another name."', '"goal":null'],
+    ['"note":"Not planned in detail yet"', '"note":null'],
+    ['"met":false}', '"met":false,"x":1}'],
+    ['"met":false}', '"met":0}'],
+    ['{"text":"The new name shows at once","met":false}', '"The new name shows at once"'],
+    [',"met":0,"total":1}', ',"total":1}'],
+    [',"met":0,"total":1}', ',"met":0}'],
+    // The limits hold on the wire too.
+    ['"total":3,', '"total":1,'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = A_BOARD.replace(from, to);
+    expect(line).not.toBe(A_BOARD);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  test('the board is never shown by name', () => {
+    expect(parseToOrb('{"type":"show_panel","panel":"board"}')).toBeNull();
+  });
+
+  const text = (count: number, unit = 'a') => unit.repeat(count);
+  const card = (changes: object = {}) => ({ area: 'A', title: 't', checks: [], met: 0, total: 0, ...changes });
+  const cards = (count: number, total = count) => ({ total, cards: Array.from({ length: count }, () => card()) });
+  const board = (changes: object = {}) =>
+    JSON.stringify({ type: 'show_board', as_of: 'Files of today', todo: cards(0), doing: cards(0), waiting: cards(0), done: 0, ...changes });
+  /** A board whose second card in "In progress" has these changes. */
+  const second = (changes: object) => board({ doing: { total: 2, cards: [card(), card(changes)] } });
+  const checks = (count: number) => Array.from({ length: count }, () => ({ text: 'c', met: false }));
+  const secondCheck = (value: string) => second({ checks: [{ text: 'c', met: false }, { text: value, met: true }], met: 1, total: 2 });
+
+  // The limits of crates/orb-protocol at their edges, as literals (work-board 01).
+  test.each([
+    ['as_of of 40 🍎', board({ as_of: text(40, '🍎') }), true],
+    ['as_of of 41', board({ as_of: text(41) }), false],
+    ['12 cards to do', board({ todo: cards(12) }), true],
+    ['13 cards to do', board({ todo: cards(13) }), false],
+    ['12 cards in progress', board({ doing: cards(12) }), true],
+    ['13 cards in progress', board({ doing: cards(13) }), false],
+    ['12 cards waiting', board({ waiting: cards(12) }), true],
+    ['13 cards waiting', board({ waiting: cards(13) }), false],
+    ['more cards counted than sent', board({ todo: cards(2, 90) }), true],
+    ['as many counted as sent', board({ waiting: cards(2, 2) }), true],
+    ['fewer counted than sent', board({ waiting: cards(2, 1) }), false],
+    ['area of 40 🍎', second({ area: text(40, '🍎') }), true],
+    ['area of 41', second({ area: text(41) }), false],
+    ['title of 90 🍎', second({ title: text(90, '🍎') }), true],
+    ['title of 91', second({ title: text(91) }), false],
+    ['note of 160 🍎', second({ note: text(160, '🍎') }), true],
+    ['note of 161', second({ note: text(161) }), false],
+    ['goal of 400 🍎', second({ goal: text(400, '🍎') }), true],
+    ['goal of 401', second({ goal: text(401) }), false],
+    ['12 checks', second({ checks: checks(12), total: 12 }), true],
+    ['13 checks', second({ checks: checks(13), total: 13 }), false],
+    ['more checks counted than sent', second({ checks: checks(2), total: 30 }), true],
+    ['fewer checks counted than sent', second({ checks: checks(2), total: 1 }), false],
+    ['all met', second({ met: 5, total: 5 }), true],
+    ['more met than there are', second({ met: 6, total: 5 }), false],
+    ['check of 160 🍎', secondCheck(text(160, '🍎')), true],
+    ['check of 161', secondCheck(text(161)), false],
+    // The counts are a u32 in Rust.
+    ['4294967295 done', board({ done: 4_294_967_295 }), true],
+    ['4294967296 done', board({ done: 4_294_967_296 }), false],
+    ['4294967295 cards in all', board({ todo: cards(1, 4_294_967_295) }), true],
+    ['4294967296 cards in all', board({ todo: cards(1, 4_294_967_296) }), false],
+    ['4294967296 checks in all', second({ total: 4_294_967_296 }), false],
   ])('%s', (_, line, accepted) => {
     expect(parseToOrb(line) !== null).toBe(accepted);
   });

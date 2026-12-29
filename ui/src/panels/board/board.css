@@ -1,0 +1,335 @@
+/*
+ * The board Panel: three columns that scroll by themselves, a line with what is
+ * done, and one card opened over them. No text is under 14 px.
+ */
+.panel-board:not(.panel-camera) {
+  padding: 8px 14px 12px;
+  background: var(--panel-solid);
+  /* The Panel's own fill over black, but solid: text scrolls away under it. */
+  --panel-solid: #02060a;
+}
+
+.panel-board.panel-beside-timers:not(.panel-camera) {
+  padding-inline: 10px;
+}
+
+.panel-board .panel-heading {
+  flex: none;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 14px;
+  line-height: 18px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.panel-board .panel-heading-note {
+  font-size: 15px;
+}
+
+.board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.board[inert] {
+  visibility: hidden;
+}
+
+.board-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 10px;
+}
+
+.board-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.board-cards,
+.board-checks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A bracket in the corner, as the Panel has. */
+.board-card {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 64px;
+  padding: 7px 10px 9px;
+  border: 1px solid var(--panel-line);
+  background: #030b13;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board-card::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 10px;
+  height: 10px;
+  border: 0 solid var(--panel-accent);
+  border-top-width: 2px;
+  border-left-width: 2px;
+}
+
+.board-column-yours .board-card {
+  padding-left: 14px;
+  background: #0a2034;
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.board-card:active {
+  border-color: var(--panel-reading);
+}
+
+.board-card:focus-visible,
+.board-back:focus-visible,
+.board-open .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+/* Whole, never cut: the number at its end tells two tickets apart. */
+.board-area {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--panel-label);
+}
+
+.board-title {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.board-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--panel-ink-dim);
+}
+
+.board-meter {
+  position: relative;
+  flex: 1 1 32px;
+  height: 3px;
+  background: var(--panel-track);
+}
+
+.board-meter > span {
+  position: absolute;
+  inset: 0;
+  background: var(--panel-reading);
+  transform: scaleX(var(--fill, 0));
+  transform-origin: left center;
+}
+
+.board-nothing,
+.board-more {
+  margin: 0;
+  padding: 12px 4px;
+  font-size: 15px;
+  line-height: 19px;
+  color: var(--panel-ink-dim);
+}
+
+.board-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.board-done,
+.board-as-of {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--panel-ink-dim);
+}
+
+.board-done {
+  flex: none;
+  font-size: 15px;
+  color: var(--panel-label);
+}
+
+.board-done strong {
+  font-weight: 500;
+  color: var(--panel-ink);
+}
+
+/* An opened card takes the whole Panel. */
+.board-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: inherit;
+  outline: none;
+  animation: panel-in 160ms ease-out;
+}
+
+/* Room for the focus ring beside the text. */
+.board-open .scroll-content {
+  box-sizing: border-box;
+  padding: 2px 8px 6px;
+}
+
+.board-open .scroll-area {
+  margin-inline: -8px;
+}
+
+.board-open .panel-heading-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.board-open-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 30px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.board-note,
+.board-goal {
+  margin: 10px 0 0;
+  font-size: 17px;
+  line-height: 23px;
+  overflow-wrap: anywhere;
+}
+
+/* The files write both as the end of a sentence. */
+.board-note::first-letter,
+.board-goal::first-letter {
+  text-transform: uppercase;
+}
+
+.board-note {
+  padding: 6px 12px 7px 14px;
+  background: #0a2034;
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.board-goal {
+  color: rgb(236 248 255 / 0.8);
+}
+
+.board-checks {
+  gap: 0;
+  margin-top: 12px;
+}
+
+.board-check {
+  display: flex;
+  gap: 12px;
+  padding: 8px 2px;
+  border-top: 1px solid var(--panel-line);
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.board-check > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.board-check-met {
+  color: var(--panel-ink-dim);
+}
+
+.board-tick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  fill: none;
+  stroke: var(--panel-accent);
+  stroke-width: 2;
+}
+
+.board-check-met .board-tick {
+  stroke: var(--panel-reading);
+}
+
+.board-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 14px 0 8px;
+  border: 1px solid var(--panel-line);
+  background: rgb(0 0 0 / 0.6);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board-back:active {
+  background: var(--panel-track);
+}
+
+/* Beside the timer strip a column is 130 px wide. */
+.panel-beside-timers .board-card {
+  padding: 6px 6px 8px 8px;
+}
+
+.panel-beside-timers .board-column-yours .board-card {
+  padding-left: 11px;
+}
+
+.panel-beside-timers .board-title {
+  font-size: 15px;
+  line-height: 18px;
+}
+
+.panel-beside-timers .board-column .panel-heading {
+  gap: 5px;
+  letter-spacing: 0;
+}
+
+.panel-beside-timers .board-open-title {
+  font-size: 21px;
+  line-height: 26px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-open {
+    animation: none;
+  }
+}

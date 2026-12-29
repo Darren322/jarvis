@@ -30,17 +30,16 @@ test('the only interval is the timer strip clock, one for the whole strip (timer
   expect(intervals).toEqual(['../../src/panels/Timers.tsx']);
 });
 
-test('the only timer is the reconnect timer in the link', () => {
+test('the only timers are the two in the link, each for one wait: to reconnect, and for a Panel the menu asked for', () => {
   const timers = Object.entries(SOURCES).flatMap(([path, text]) =>
     [...text.matchAll(/\bsetTimeout\s*\(/g)].map(() => path),
   );
-  expect(timers).toEqual(['../../src/link/link.ts']);
+  expect(timers).toEqual(['../../src/link/link.ts', '../../src/link/link.ts']);
 });
 
-test('the Panels run no animation loop of their own', () => {
-  for (const [path, text] of PANEL_SOURCES) {
-    expect([path, /requestAnimationFrame/.test(text)]).toEqual([path, false]);
-  }
+test('the Panels ask for display frames in one place, the loop that stops when nothing moves (calendar 07, work-board 02)', () => {
+  const loops = PANEL_SOURCES.filter(([, text]) => /requestAnimationFrame|frames\.request\s*\(/.test(text)).map(([path]) => path);
+  expect(loops).toEqual(['../../src/panels/loop.ts']);
 });
 
 test('nothing renders model text as markup: no innerHTML in the Orb, the link or the Panels', () => {

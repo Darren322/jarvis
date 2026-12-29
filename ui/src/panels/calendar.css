@@ -256,3 +256,64 @@
 .panel-beside-timers :is(.calendar-rows-6, .calendar-rows-8) .calendar-day-unlabelled {
   --time-width: 190px;
 }
+
+/* A day without events: a quiet dashed circle, and the words under it. */
+.nothing-planned {
+  margin: 0;
+  color: var(--panel-ink-dim);
+  text-align: center;
+}
+
+.nothing-planned::before {
+  content: '';
+  display: block;
+  box-sizing: border-box;
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 12px;
+  border: 1px dashed var(--panel-label);
+  border-radius: 50%;
+}
+
+/* It is all there is to show: large, in the middle of the frame. */
+.calendar-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 24px;
+}
+
+.calendar-empty .nothing-planned {
+  font-size: 34px;
+  line-height: 42px;
+  color: var(--panel-ink);
+}
+
+.calendar-empty .nothing-planned::before {
+  width: 128px;
+  height: 128px;
+  margin-bottom: 26px;
+}
+
+.calendar-empty-day {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--panel-label);
+}
+
+/* Between days with events it is one line of their list. */
+.calendar-day .nothing-planned {
+  padding: var(--event-pad) 10px;
+  font-size: var(--title-size);
+  line-height: 1.2;
+  text-align: left;
+}
+
+.calendar-day .nothing-planned::before {
+  content: none;
+}

@@ -1,10 +1,10 @@
 /**
- * Fixed Stats readings, a built Panel, calendars and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
 
-import type { BuiltPanel, CalendarEvent, CalendarPanel, Stats, StorageSpace, Timer } from '../link/protocol';
+import type { BoardCard, BoardColumn, BoardPanel, BuiltPanel, CalendarEvent, CalendarPanel, Stats, StorageSpace, Timer } from '../link/protocol';
 
 /** About what `free -h` calls 7.9 GiB: the 8 GB Pi's total RAM. */
 const PI_RAM_TOTAL_BYTES = 8_464_105_472;
@@ -100,12 +100,23 @@ function longest(count: number): CalendarPanel {
     label: LONGEST_LABEL,
     events: [event(LONGEST_TIME, LONGEST_TEXT, { place: LONGEST_TEXT, next: index === 0 })],
   }));
-  return { title: LONGEST_TITLE, days, hasMore: true };
+  return { view: 'list', title: LONGEST_TITLE, days, hasMore: true };
+}
+
+/** A ring with these events on its days; the labels run on from today. */
+function ring(
+  title: string,
+  events: readonly (readonly CalendarEvent[])[],
+  labels: readonly string[] = EIGHT_LABELS,
+  hasMore = false,
+): CalendarPanel {
+  return { view: 'ring', title, days: events.map((own, day) => ({ label: labels[day] ?? '', events: own })), hasMore };
 }
 
 /** Each calendar by its `calendar` URL parameter. */
 export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
   today: {
+    view: 'list',
     title: 'Today',
     days: [
       {
@@ -120,12 +131,14 @@ export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
     hasMore: false,
   },
   one: {
+    view: 'list',
     title: 'Next event',
     days: [{ label: 'Friday 1 January', events: [event('10:00 AM to 11:30 AM', 'Haircut', NEXT)] }],
     hasMore: false,
   },
-  'eight-today': { title: 'Today', days: [{ label: 'Today', events: EIGHT_TODAY }], hasMore: false },
+  'eight-today': { view: 'list', title: 'Today', days: [{ label: 'Today', events: EIGHT_TODAY }], hasMore: false },
   week: {
+    view: 'list',
     title: 'This week',
     days: [
       { label: 'Today', events: [event('2:00 PM to 3:00 PM', 'Dentist', NEXT), event('2:00 PM to 2:30 PM', 'Call the bank')] },
@@ -136,21 +149,25 @@ export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
     hasMore: false,
   },
   'eight-days': {
+    view: 'list',
     title: 'Next events',
     days: EIGHT_TODAY.map((only, index) => ({ label: EIGHT_LABELS[index] ?? '', events: [only] })),
     hasMore: true,
   },
   'all-day': {
+    view: 'list',
     title: 'Friday',
     days: [{ label: 'Friday 1 January', events: [event('All day', "New Year's Day")] }],
     hasMore: false,
   },
   untitled: {
+    view: 'list',
     title: 'Tomorrow, morning',
     days: [{ label: 'Tomorrow', events: [event('9:00 AM to 10:00 AM', 'Busy', NEXT), event('11:00 AM to 11:30 AM', 'Busy')] }],
     hasMore: false,
   },
   places: {
+    view: 'list',
     title: 'Dentist',
     days: [
       { label: 'Tomorrow', events: [event('2:00 PM to 3:00 PM', 'Dentist', { ...NEXT, place: 'Gurney Plaza, level 4' })] },
@@ -159,6 +176,43 @@ export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
     ],
     hasMore: false,
   },
+  // A question about one day with nothing on it: "What's on today?"
+  empty: { view: 'list', title: 'Today', days: [{ label: 'Today', events: [] }], hasMore: false },
+  'empty-friday': { view: 'list', title: 'Friday, afternoon', days: [{ label: 'Friday 1 January', events: [] }], hasMore: false },
+  // Rings of days: a range of more than one day.
+  'ring-week': ring('This week', [
+    [event('2:00 PM to 3:00 PM', 'Dentist', NEXT), event('6:30 PM to 8:00 PM', 'Film night', { place: "Sam's house" })],
+    [event('10:00 AM to 10:45 AM', 'Haircut')],
+    [event('7:00 PM to 11:30 PM', "New Year's Eve by the sea")],
+    [event('All day', "New Year's Day"), event('12:00 PM to 3:00 PM', 'Lunch with Mum'), event('5:00 PM to 6:00 PM', 'Call the cousins')],
+    [],
+    [event('9:00 AM to 10:00 AM', 'Badminton')],
+    [event('8:30 AM to 9:00 AM', 'Boiler service'), event('5:00 PM to 6:00 PM', 'Swimming')],
+  ]),
+  'ring-empty': ring('This week', [[], [], [], [], [], [], []]),
+  'ring-weekend': ring('This weekend', [[event('9:00 AM to 10:00 AM', 'Badminton')], []], ['Saturday 2 January', 'Sunday 3 January']),
+  // The rest of a week, with one event over several days.
+  'ring-rest': ring('This week', [
+    [event('4:00 PM to 4:30 PM', 'Pack the car', NEXT), event('From 6:00 PM', 'Camp by the lake')],
+    [event('All day', 'Camp by the lake')],
+    [event('All day', 'Camp by the lake')],
+    [event('Until 11:00 AM', 'Camp by the lake'), event('3:00 PM to 4:00 PM', 'Return the tent')],
+  ]),
+  'ring-eight-today': ring('This week', [EIGHT_TODAY, [], [event('10:00 AM to 10:45 AM', 'Haircut')], [], [], [], []]),
+  // The most events a ring holds, all on one day.
+  'ring-sixteen-today': ring('This week', [[...EIGHT_TODAY, ...EIGHT_TODAY.map((other) => ({ ...other, next: false }))], [], []]),
+  'ring-longest': ring(LONGEST_TITLE, Array.from({ length: 8 }, (_, day) => [
+    event(LONGEST_TIME, LONGEST_TEXT, { place: LONGEST_TEXT, next: day === 0 }),
+    event(LONGEST_TIME, LONGEST_TEXT, { place: LONGEST_TEXT }),
+  ]), Array.from({ length: 8 }, () => LONGEST_LABEL), true),
+  'ring-has-more': ring('Next week', [
+    [event('8:30 AM to 9:00 AM', 'School run'), event('10:00 AM to 11:30 AM', 'Weekly planning'), event('12:30 PM to 1:30 PM', 'Lunch with Mum')],
+    [event('8:30 AM to 9:00 AM', 'School run'), event('3:00 PM to 3:30 PM', 'Dentist')],
+    [event('8:30 AM to 9:00 AM', 'School run'), event('6:00 PM to 7:00 PM', 'Badminton'), event('8:00 PM to 10:30 PM', 'Film night')],
+  ], ['Monday 4 January', 'Tuesday 5 January', 'Wednesday 6 January'], true),
+  'ring-eight-days': ring('The next eight days', EIGHT_TODAY.map((only) => [only])),
+  // `has_more` can leave one day of a longer range.
+  'ring-one-day': ring('This week', [EIGHT_TODAY], undefined, true),
   // Every text at its limit, on as many days as events: one calendar per size.
   'longest-1': longest(1),
   'longest-2': longest(2),
@@ -166,6 +220,62 @@ export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
   'longest-4': longest(4),
   'longest-6': longest(6),
   'longest-8': longest(8),
+};
+
+const words = (text: string, count: number) => text.repeat(Math.ceil(count / text.length)).slice(0, count).trimEnd();
+const checks = (met: number, open: number, text = 'It opens over the camera') => [
+  ...Array.from({ length: open }, () => ({ text, met: false })),
+  ...Array.from({ length: met }, () => ({ text, met: true })),
+];
+
+function card(area: string, title: string, met: number, total: number, more: Partial<BoardCard> = {}): BoardCard {
+  const sent = Math.min(12, total);
+  const open = Math.min(sent, total - met);
+  return { area, title, note: null, goal: null, checks: checks(sent - open, open), met, total, ...more };
+}
+
+const column = (cards: readonly BoardCard[], total = cards.length): BoardColumn => ({ total, cards });
+const EMPTY_COLUMN = column([]);
+
+const CALENDAR_CARD = card('Google Calendar 04', 'The Calendar Panel', 5, 6, {
+  note: 'Darren sees it on the real screen, after the deploy',
+  goal: "a Panel made for events. It shows each day's events with their time, their title and their place.",
+});
+
+/** Every text at its limit: of long words, or as one word that never ends. */
+function longestCard(isOneWord: boolean): BoardCard {
+  const text = (count: number) => (isOneWord ? 'W'.repeat(count) : words('Questions about its own configuration ', count));
+  return { area: text(40), title: text(90), note: text(160), goal: text(400), checks: checks(6, 6, text(160)), met: 4_294_967_290, total: 4_294_967_295 };
+}
+
+/** Each board by its `board` URL parameter. */
+export const BOARDS: Readonly<Record<string, BoardPanel>> = {
+  few: {
+    asOf: 'Files of 29 December',
+    todo: column([
+      card('Timers 11', 'Rename a running timer', 0, 1),
+      card('Planned', 'Touching the Panels', 0, 0, { note: 'Not planned in detail yet' }),
+    ]),
+    doing: EMPTY_COLUMN,
+    waiting: column([CALENDAR_CARD]),
+    done: 70,
+  },
+  empty: { asOf: 'Files of 29 December', todo: EMPTY_COLUMN, doing: EMPTY_COLUMN, waiting: EMPTY_COLUMN, done: 0 },
+  // As many cards as Jarvis sends, and more that it does not.
+  full: {
+    asOf: 'Files of 29 December',
+    todo: column(Array.from({ length: 12 }, (_, index) => card(`Timers ${index + 11}`, 'Rename a running timer', index, 12)), 25),
+    doing: column(Array.from({ length: 12 }, () => card('Questions about its own code 01', 'Ask a cloud model about the code', 14, 20))),
+    waiting: column(Array.from({ length: 12 }, () => CALENDAR_CARD), 13),
+    done: 1234,
+  },
+  longest: {
+    asOf: words('Files of Wednesday 30 September 2026 ', 40),
+    todo: column(Array.from({ length: 12 }, () => longestCard(false)), 4_294_967_295),
+    doing: column(Array.from({ length: 12 }, () => longestCard(true)), 4_294_967_295),
+    waiting: column(Array.from({ length: 12 }, () => longestCard(false)), 4_294_967_295),
+    done: 4_294_967_295,
+  },
 };
 
 const MINUTE_MS = 60_000;

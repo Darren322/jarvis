@@ -50,6 +50,17 @@ describe('Face', () => {
     expect(looking).toBeGreaterThan(after + 0.1);
   });
 
+  test('it keeps looking at a finger that stays down, and a moment longer', () => {
+    const face = new Face(() => 0.5);
+    face.watch(5, 0);
+    face.isTouched = true;
+    const looking = run(face, 'idle', 0.5).eyes[0] ?? 0;
+    expect(run(face, 'idle', 10).eyes[0]).toBeCloseTo(looking, 2);
+    face.isTouched = false;
+    expect(run(face, 'idle', 1).eyes[0]).toBeCloseTo(looking, 2);
+    expect(run(face, 'idle', 1.5).eyes[0]).toBeLessThan(looking - 0.1);
+  });
+
   test('with reduced motion a pose is there at once and nothing moves by itself', () => {
     const face = new Face(() => 0, true);
     face.step(FRAME, 'pleased', 0);

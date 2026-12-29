@@ -30,12 +30,13 @@ const SURPRISES: readonly Play[] = [
   [['puzzled', 1.8]],
   [['proud', 1.6]],
 ];
+const DIZZY: Play = [['dizzy', 2.4], ['wince', 0.35]];
 /** What the first, second, ... quick tap in a row gets; after the last it starts again. */
 const POKES: readonly Play[] = [
   [['giggle', 1.2]],
   [['giggle', 1.2]],
   [['annoyed', 1.7]],
-  [['dizzy', 2.4], ['wince', 0.35]],
+  DIZZY,
 ];
 const WOKEN: Play = [['woken', 0.95]];
 const ANSWERED: Play = [['pleased', 1.6]];
@@ -77,6 +78,12 @@ export class Mood {
     this.#pokedAt = now;
     this.#wake(now);
     this.#start(POKES[this.#pokes % POKES.length] ?? [], now);
+  }
+
+  /** It watched something go round too often. */
+  spin(now: number): void {
+    this.#wake(now);
+    this.#start(DIZZY, now);
   }
 
   /** Anyone touching the screen keeps it awake. */
