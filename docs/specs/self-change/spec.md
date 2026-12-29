@@ -1,7 +1,7 @@
 # Jarvis changes itself
 
-Status: parked
-Resume here: last in line. Darren agreed to the direction on 2026-12-29 (Q1 to Q3, Q5). His idea of a self-improving loop is written down as L1 to L5, not settled. Still open before any ticket file: the exact text of the cloud opt-in, the monthly budget, how the Pi reaches the Mac, and three changes he would ask for.
+Status: active
+Resume here: Darren chose the wording loop first (2026-12-29): L1, L3, L4 and L5 are settled. 01 is built and joined to `dev`; its first round on the Pi is next, then 02 adds GEPA (Darren wants it). L2 (questions from "that was wrong") and code changes by voice (A to D) still need a grilling: how the Pi reaches the Mac, and three changes he would ask for.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren agreed to planning it around Claude Code on the Mac (2026-12-29); the rest is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
 
@@ -26,7 +26,7 @@ Roadmap step 12. Darren (2026-11-21): "in the future, i will ask jarvis modify i
 
 ## A loop that improves what is already there
 
-Darren, 2026-12-29: "i think there is a self improvinhg loop skill or smnth that makes an agent improve its skill". A proposal, not settled.
+Darren, 2026-12-29: "i think there is a self improvinhg loop skill or smnth that makes an agent improve its skill". **Chosen first the same day,** in these words: "Claude Code on the Mac tries new wordings for Jarvis's instructions, the Pi scores each on the fixed question list, and you approve the winner. No code changes." That settles L1, L3, L4 and L5. L2 is not settled.
 
 It exists, and it fits Jarvis better than writing new code by itself, because the risk is small and the result can be scored. What Jarvis can and says he can do is text: the system prompt, the tools' descriptions and the notes after a prompt. Those were improved by hand on 2026-12-28 and 29 in exactly this loop: write two to five wordings, ask the real model the same questions with each, keep the best, check that nothing else got worse.
 
@@ -40,7 +40,22 @@ It exists, and it fits Jarvis better than writing new code by itself, because th
 
 Ready-made parts: pstack's `reflect` (reads a finished session and proposes edits to skills, for approval) and its Hillclimb playbook (one change, one measurement, keep or revert) are installed on the Mac. [Skill Evolution](https://hermesatlas.com/projects/Carlo1911/skill-evolution) does the same for Claude Code from past sessions; not tried, and it needs a look at its code first. [Warp](https://claude.com/blog/how-warp-builds-self-improving-agents-on-claude) runs one skill and a second one that improves it, with changes arriving as pull requests.
 
-## Proposed tickets
+## Claude Code on the 8 GB Pi (Darren, 2026-12-29)
+
+"is it possible for cc to be on my jarvis? my mac may not always be on", and yes ("that sounds good") to an account of its own. This changes Q2: the work may happen on the Pi that runs Jarvis, but in an account that cannot reach him.
+
+- `scripts/pi/claude-account.sh` made it, and says how to undo it. The account `claude` has no password and no admin rights. It cannot open Darren's home directory, Jarvis's ports, the model servers or the rest of the home network; the internet is open. Each was tried from the account.
+- Claude Code 2.1.358 and a clone of the public repo (`dev`) are in it. Darren signed in on 2026-12-29 and it works.
+- Before the wording loop can run there, it needs a way to a model that opens nothing private: the model server is closed to the account now.
+- Not measured: Jarvis's speed while Claude Code builds there. Limit its share of the processor first.
+- Seeing it from Jarvis: Claude Code's OpenTelemetry traces (beta), sent to the Jaeger of the observability spec.
+
+## Tickets
+
+- 01: [The wording loop](issues/01-the-wording-loop.md)
+- 02: [GEPA picks what to try](issues/02-gepa-picks-what-to-try.md)
+
+## Proposed tickets for code changes by voice
 
 | | Ticket | Needs |
 | --- | --- | --- |
