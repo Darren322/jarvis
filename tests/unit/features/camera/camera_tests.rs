@@ -39,7 +39,8 @@ impl FakeProgram {
             &script,
             format!(
                 "#!/bin/sh\necho $$ > '{here}/pid.tmp' && mv '{here}/pid.tmp' '{here}/pid'\n\
-                 echo \"$@\" > '{here}/args'\necho start >> '{here}/starts'\n{body}\n"
+                 echo \"$@\" > '{here}/args.tmp' && mv '{here}/args.tmp' '{here}/args'\n\
+                 echo start >> '{here}/starts'\n{body}\n"
             ),
         )
         .expect("the script is written");
