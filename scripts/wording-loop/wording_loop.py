@@ -393,31 +393,34 @@ class Loop:
         self.scratch.program.write_bytes(b"".join(path.read_bytes() for path in sources))
         self.scratch.program.chmod(0o755)
 
-    def score(self, name):
-        """Two runs of the model check on the program just built."""
+    def ask(self, saved, program, expected, only=False):
+        """One run of the model check. With `only`, it asks just the expected ids."""
         script = HERE / "pretend_check.py" if self.arguments.pretend else self.scratch.worktree / CHECK_SCRIPT
-        questions = self.scratch.worktree / QUESTIONS
-        expected = read_questions(questions)
         env = dict(os.environ)
         if self.arguments.pretend:
             env["WORDING_LOOP_PRETEND"] = str(Path(self.arguments.pretend).resolve())
+        errors = self.scratch.results / f"{saved}.log"
+        # Its output names every failure, also of the questions kept apart.
+        with open(errors, "wb") as output:
+            code = self.steps.run(
+                [sys.executable, "-B", str(script), str(program),
+                 "--env", str(self.repo / ".env"), "--questions", str(self.scratch.worktree / QUESTIONS),
+                 "--results", str(self.scratch.results), "--save", saved,
+                 *(["--only", ",".join(expected)] if only else [])],
+                CHECK_SECONDS, cwd=self.scratch.worktree, env=env,
+                stdout=subprocess.DEVNULL, stderr=output)
+        if code != 0:
+            raise CannotRun(f"the model check could not run while scoring {saved.rsplit('-', 1)[0]}: "
+                            f"{last_lines(errors, 3) or 'it ran too long'}")
+        return read_run(self.scratch.results / f"{saved}.json", expected)
+
+    def score(self, name):
+        """Two runs of the model check on the program just built."""
+        expected = read_questions(self.scratch.worktree / QUESTIONS)
         started, runs, models = date.today(), [], set()
         for run in range(1, RUNS + 1):
             say(f"wording loop: scoring {name}, run {run} of {RUNS}")
-            saved = f"{name}-{run}"
-            errors = self.scratch.results / f"{saved}.log"
-            # Its output names every failure, also of the questions kept apart.
-            with open(errors, "wb") as output:
-                code = self.steps.run(
-                    [sys.executable, "-B", str(script), str(self.scratch.program),
-                     "--env", str(self.repo / ".env"), "--questions", str(questions),
-                     "--results", str(self.scratch.results), "--save", saved],
-                    CHECK_SECONDS, cwd=self.scratch.worktree, env=env,
-                    stdout=subprocess.DEVNULL, stderr=output)
-            if code != 0:
-                raise CannotRun(f"the model check could not run while scoring {name}: "
-                                f"{last_lines(errors, 3) or 'it ran too long'}")
-            model, found = read_run(self.scratch.results / f"{saved}.json", expected)
+            model, found = self.ask(f"{name}-{run}", self.scratch.program, expected)
             models.add(model)
             runs.append(found)
         if date.today() != started:

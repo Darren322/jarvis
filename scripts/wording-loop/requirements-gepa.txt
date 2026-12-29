@@ -1,0 +1,6 @@
+# For gepa_loop.py only, on the Mac, in its own environment. Never part of Jarvis.
+# GEPA 0.1.4 needs no other package (Darren approved this pin alone, 2026-12-29).
+#
+#   python3 -m venv data/wording-loop/gepa-venv
+#   data/wording-loop/gepa-venv/bin/pip install --require-hashes --no-deps -r scripts/wording-loop/requirements-gepa.txt
+gepa==0.1.4 --hash=sha256:12b971039599625c156d2231f6d72a29c31a22e9c237689459b5f1a3c353f532

@@ -26,10 +26,10 @@ Darren, 2026-12-29: "wait i thought we are using gepa?" GEPA 0.1.4 (MIT, no requ
 - It has a time limit and a limit on tries, stops when Darren creates a stop file, and never commits or deploys.
 
 ## Acceptance criteria
-- [ ] A pretend run on the Mac goes from start to a winner, with no Pi, model or Claude Code, and is a test.
-- [ ] A test shows that no question kept apart is in anything given to GEPA or the writer.
-- [ ] A refused proposal is never built, and the reason goes back to the writer.
-- [ ] Each limit ends the run, and a report is there also after an early end.
+- [x] A pretend run on the Mac goes from start to a winner, with no Pi, model or Claude Code, and is a test.
+- [x] A test shows that no question kept apart is in anything given to GEPA or the writer.
+- [x] A refused proposal is never built, and the reason goes back to the writer.
+- [x] Each limit ends the run, and a report is there also after an early end.
 - [ ] One real run on jokes, compared with the round of 01 done by hand: time, score, and whether it was worth it.
 
 ## Comments
@@ -37,3 +37,4 @@ Darren, 2026-12-29: "wait i thought we are using gepa?" GEPA 0.1.4 (MIT, no requ
 - 2026-12-29, measured on the Pi: the 97 questions take 8 min 20 s, a changed build 1.5 to 2 min, nine questions with a new preamble 1 min 45 s (the first one reads the whole prompt anew, 45 s).
 - 2026-12-29: a preamble can be tried without a build. It is one text inside the program, so a copy of the program with that text overwritten, padded to the same length, asks the real model at once. Only for trying: a winner is always scored on a real build.
 - 2026-12-29: the first run after a changed prompt can fail questions that pass in every later run (H5, S2 and G4 did, with a text that had not changed). Warm the prompt up first, and never judge a wording on one run.
+- 2026-12-29: `scripts/wording-loop/gepa_loop.py` is built and reviewed. Its tests use the real GEPA with a pretend writer, build and model. Checked for real, apart from each other: the writer (`claude -p`, 5 s for a short text), the SSH login, and that the live program holds the preamble once, so it can be tried in place. Left: the real run on jokes, at a time Darren agrees to. A try asks once, right after the prompt changed, so its score is a weak sign (see the comment above); only the full score decides.
