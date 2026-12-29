@@ -1,6 +1,6 @@
 # 04: Drag, bin, tick, and open Done
 
-Status: ready-for-human (built and joined 2026-12-29; not on the Pi yet; Darren tries it on the real screen)
+Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:39, `f0682ed`; Darren tries it with his finger)
 Stories: US1, US3
 Blocked by: None (built against the messages in 03, joined after it)
 Assignee: Claude (Opus agent)
@@ -32,7 +32,7 @@ Darren on the real screen, 2026-12-29: "cant drag the cards using the finger so 
 
 ## Comments
 
-2026-12-29, built by an Opus agent, reviewed and joined by the coordinator. `scripts/verify.sh` passes (1181 `jarvis` unit tests, 921 UI tests). The coordinator also ran the real program with the built UI in Chrome at 800 x 480, mouse events, a temporary database and the real tickets: two quick moves, bin and Undo (also for a done ticket with open checks), a refusal, a tick, and a restart after which the moves and the tick were still there. Not tried on the Pi yet.
+2026-12-29, built by an Opus agent, reviewed and joined by the coordinator. `scripts/verify.sh` passes (1181 `jarvis` unit tests, 921 UI tests). The coordinator also ran the real program with the built UI in Chrome at 800 x 480, mouse events, a temporary database and the real tickets: two quick moves, bin and Undo (also for a done ticket with open checks), a refusal, a tick, and a restart after which the moves and the tick were still there. Live since the same evening; a picture of the real screen shows it.
 
 - Times: 300 ms rest picks a card up, 3 s without an answer sends it back, 9 s for Undo, 6 s for a refusal's reason.
 - Left out from the prototype: flicking a card, its tilt, and the crumpled paper.

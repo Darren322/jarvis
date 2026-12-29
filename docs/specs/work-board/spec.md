@@ -1,7 +1,7 @@
 # The work board
 
 Status: active
-Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are live since the same day (`bbcfcb1`). 03 and 04 (drag, bin, tick, open Done) are built and joined since the same day; they go to the Pi with the next deploy, then Darren tries them. Pull requests and Yes or No (D to F) still need a grilling. UI work goes to an Opus agent.
+Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are live since the same day (`bbcfcb1`). 03 and 04 (drag, bin, tick, open Done) are built and joined since the same day; and live since that evening (`f0682ed`). Darren tries them. Pull requests and Yes or No (D to F) still need a grilling. UI work goes to an Opus agent.
 
 ## Settled for the first version (Darren, 2026-12-29)
 

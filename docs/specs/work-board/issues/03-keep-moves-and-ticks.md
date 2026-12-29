@@ -1,6 +1,6 @@
 # 03: Keep moves, ticks and the bin
 
-Status: in-review (built and joined 2026-12-29; it reaches Jarvis with the next deploy)
+Status: done (live on the 8 GB Pi since 2026-12-29 19:39, `f0682ed`)
 Stories: US1, US3
 Blocked by: None (01 and 02 are live)
 Assignee: Claude (Sonnet agent)

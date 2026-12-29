@@ -1,6 +1,6 @@
 # 09: A name in a greeting is not Darren's name
 
-Status: in-review (built; it reaches Jarvis with the next deploy)
+Status: done (live on the 8 GB Pi since 2026-12-29 19:39, `f0682ed`)
 Stories: US3
 Blocked by: None
 Assignee: Claude
@@ -15,7 +15,7 @@ Darren, 2026-12-29: "jarvis is calling me jarvis btw".
 
 ## Acceptance criteria
 - [x] Both greetings from the Pi, and others like them, note no name; a name he gives is noted; other facts of the same turn stay (`a_name_is_noted_only_when_darren_gives_it_as_his_own`, seen failing first).
-- [ ] The wrong facts are gone from the Pi, after Darren says which.
+- [x] The wrong facts are gone from the Pi, after Darren says which (he said yes; both deleted with the deploy).
 
 ## Comments
 - 2026-12-29, seen on the way, not part of this ticket: "Thanks for watching!" and "you" stand in the archive as things Darren said. Whisper is known to write such words when it hears nothing. Jarvis answered both. It needs a ticket of its own in listening.
