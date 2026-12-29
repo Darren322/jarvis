@@ -5,8 +5,9 @@
 # The account has no password, no admin rights and no other groups. It cannot
 # open Darren's home directory. The firewall rules below keep it from Jarvis's
 # own ports (the screen's connection carries the calendar and starts the
-# microphone, and any local program can fake the page's address) and from the
-# rest of the home network, the model servers included. The internet stays open.
+# microphone, and any local program can fake the page's address), from Immich
+# (2283) and from the rest of the home network, the model servers included. The
+# internet stays open.
 #
 # To undo: systemctl disable --now claude-account-firewall
 #          rm /etc/systemd/system/claude-account-firewall.service /etc/claude-account.nft
@@ -25,8 +26,8 @@ table inet claude_account {
     type filter hook output priority filter; policy accept;
     meta skuid != "claude" accept
     ip daddr 192.168.50.1 meta l4proto { tcp, udp } th dport 53 accept
-    oifname "lo" tcp dport { 8765, 8766, 20241 } reject
-    ip daddr 192.168.50.207 tcp dport { 8765, 8766, 20241 } reject
+    oifname "lo" tcp dport { 2283, 8765, 8766, 20241 } reject
+    ip daddr 192.168.50.207 tcp dport { 2283, 8765, 8766, 20241 } reject
     oifname "lo" accept
     ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
     ip6 daddr { fc00::/7, fe80::/10 } reject
