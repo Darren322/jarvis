@@ -14,7 +14,10 @@ PI_HOST="${JARVIS_PI_HOST:-darrenrasp@jarvis}"
 PI_UI_DIST="jarvis/ui/dist"              # relative to the Pi home; the service serves this
 PI_SERVICE_DIR=".config/systemd/user"
 PI_BIN_DIR=".local/bin"
-SSH_OPTS="ssh -o NumberOfPasswordPrompts=1"
+# Through nc: ssh's own connection fails on this Mac at times ("Undefined error: 0",
+# docs/agents/pi.md). %h is the host.
+PROXY="ProxyCommand=nc -G5 %h 22"
+SSH_OPTS="ssh -o NumberOfPasswordPrompts=1 -o '$PROXY'"
 
 dry_run=false
 case "${1:-}" in
@@ -46,11 +49,11 @@ pi() { run scripts/pi/ssh.exp "$@"; }
 pi rsync -az --delete -e "$SSH_OPTS" ui/dist/ "$PI_HOST:$PI_UI_DIST/"
 pi rsync -a -e "$SSH_OPTS" scripts/pi/jarvis-ui.service "$PI_HOST:$PI_SERVICE_DIR/"
 pi rsync -a -e "$SSH_OPTS" scripts/pi/jarvis-kiosk.sh "$PI_HOST:$PI_BIN_DIR/"
-pi ssh -o NumberOfPasswordPrompts=1 "$PI_HOST" \
+pi ssh -o NumberOfPasswordPrompts=1 -o "$PROXY" "$PI_HOST" \
     "chmod 755 ~/$PI_BIN_DIR/jarvis-kiosk.sh && systemctl --user daemon-reload"
 # The kiosk keeps the page it loaded (on 2026-11-26 it still ran the page from
 # 21 November), so restart it on the new one.
-pi ssh -o NumberOfPasswordPrompts=1 "$PI_HOST" \
+pi ssh -o NumberOfPasswordPrompts=1 -o "$PROXY" "$PI_HOST" \
     "pkill -x chromium; sleep 2; (XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 setsid nohup ~/$PI_BIN_DIR/jarvis-kiosk.sh > /tmp/jarvis-kiosk.log 2>&1 &)"
 
 if $dry_run; then
