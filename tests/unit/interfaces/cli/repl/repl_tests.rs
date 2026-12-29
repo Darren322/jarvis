@@ -2301,7 +2301,7 @@ async fn what_can_you_do_is_printed_and_said_with_no_model_request() {
 
     let printed = notices(&shown);
     let said = [
-        "I tell the time, run timers and remember what you tell me, master.",
+        "I tell the time, run timers and remember what you tell me, sir.",
         "The full list is on the screen, should you doubt me.",
     ];
     assert_eq!(printed[..2], said);

@@ -98,7 +98,7 @@ async fn the_screen_gets_the_list_that_is_printed() {
     assert_eq!(
         texts(&abilities.said),
         [
-            "I tell the time, run timers and remember what you tell me, master.",
+            "I tell the time, run timers and remember what you tell me, sir.",
             "The full list is on the screen, should you doubt me.",
         ]
     );
@@ -115,7 +115,7 @@ async fn a_refused_panel_is_never_said_to_be_on_the_screen() {
     assert_eq!(
         texts(&abilities.said),
         [
-            "I tell the time, run timers and remember what you tell me, master.",
+            "I tell the time, run timers and remember what you tell me, sir.",
             "Ask away, and try not to look so impressed.",
         ]
     );
@@ -182,7 +182,7 @@ async fn with_no_screen_the_list_is_only_printed_and_nothing_is_wrong() {
     assert_eq!(
         texts(&abilities.said),
         [
-            "I tell the time, run timers and remember what you tell me, master.",
+            "I tell the time, run timers and remember what you tell me, sir.",
             "Ask away, and try not to look so impressed.",
         ]
     );

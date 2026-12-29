@@ -1,6 +1,6 @@
 # 03: Keep moves, ticks and the bin
 
-Status: in-progress
+Status: in-review (built and joined 2026-12-29; it reaches Jarvis with the next deploy)
 Stories: US1, US3
 Blocked by: None (01 and 02 are live)
 Assignee: Claude (Sonnet agent)
@@ -47,12 +47,12 @@ Every card gets an `id`, and `done` becomes a column like the others, beside a n
 - `FromOrb` is `Copy` today and cannot stay so with a card's id in it.
 
 ## Acceptance criteria
-- [ ] The four examples above decode and encode exactly; every limit is tested at its edge.
-- [ ] A database of version 9 with real-looking rows opens as version 10 with all of them.
-- [ ] Moves, ticks and binned cards are on the board again after a restart.
-- [ ] A changed ticket file wins over an older move and an older tick, and their rows are gone.
-- [ ] To Done with an open check, an unknown card, an unknown check and a missing archive are each refused in words, and nothing is stored.
-- [ ] A change that comes after the board was closed is stored and opens nothing.
-- [ ] No ticket file is ever written.
+- [x] The four examples above decode and encode exactly; every limit is tested at its edge.
+- [x] A database of version 9 with real-looking rows opens as version 10 with all of them.
+- [x] Moves, ticks and binned cards are on the board again after a restart.
+- [x] A changed ticket file wins over an older move and an older tick, and their rows are gone.
+- [x] To Done with an open check, an unknown card, an unknown check and a missing archive are each refused in words, and nothing is stored.
+- [x] A change that comes after the board was closed is stored and opens nothing.
+- [x] No ticket file is ever written.
 
 ## Comments

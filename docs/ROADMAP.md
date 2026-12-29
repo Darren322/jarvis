@@ -94,6 +94,7 @@ The order is in the delivery plan above. Each step ends with a commit and a shor
 
 **Recognizing is not authenticating.** This replaces the earlier rule that a face match "never authenticates a speaker, unlocks anything ... or reveals private data".
 - *Recognized* (a voice match or a face match alone): Jarvis knows who it is probably talking to. That may personalize a greeting and anything that is not private. It reveals no private memory.
+- *Names* (Darren, 2026-12-29): Jarvis calls everyone "sir" until recognition exists. A person's name is used only once Jarvis has recognized or authenticated them, never because a saved fact or a transcript gives it; which of the two is for the grilling.
 - *Authenticated*: stronger evidence that the recognized person is really there. Only then does Jarvis recall that person's own memories. Proposed, to settle by grilling before 12D: voice and face matching the same enrolled person at the same moment, lasting until the conversation goes quiet.
 - *MASTER* (Darren) can recall everyone's memories, so it needs one step more. Proposed: a PIN on the touchscreen once per session.
 - Unknown or ambiguous gets the most restricted space, never a guess.

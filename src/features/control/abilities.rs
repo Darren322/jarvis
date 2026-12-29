@@ -41,7 +41,7 @@ const PANEL_TITLE: &str = "What I can do";
 const LIST_TITLE: &str = "Try saying";
 
 /// The first sentence. It names only what needs no screen and no setting.
-const SUMMARY: &str = "I tell the time, run timers and remember what you tell me, master.";
+const SUMMARY: &str = "I tell the time, run timers and remember what you tell me, sir.";
 const ON_SCREEN: &str = "The full list is on the screen, should you doubt me.";
 const NO_SCREEN: &str = "Ask away, and try not to look so impressed.";
 

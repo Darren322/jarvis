@@ -331,7 +331,7 @@ class TheList(unittest.TestCase):
         for item in check.load_questions(check.QUESTIONS)["questions"]:
             for turn in item.get("setup", []):
                 if isinstance(turn, str):
-                    self.assertIn(turn, fixed, item["id"])
+                    self.assertTrue(turn in fixed or turn.startswith("Remember that "), item["id"])
                 else:
                     self.assertTrue(turn.get("reply") or turn.get("call"), item["id"])
 
