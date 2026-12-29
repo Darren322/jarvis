@@ -1,7 +1,7 @@
 # The work board
 
 Status: active
-Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are being built. Moving cards, pull requests and Yes or No (C to F) still need a grilling. UI work goes to an Opus agent.
+Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are live since the same day (`bbcfcb1`). Moving cards, pull requests and Yes or No (C to F) still need a grilling. UI work goes to an Opus agent.
 
 ## Settled for the first version (Darren, 2026-12-29)
 

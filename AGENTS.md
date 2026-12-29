@@ -4,9 +4,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 
 ## Current work
 
-- As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. The 8 GB Pi runs `eb741d7` since 2026-12-29. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
+- As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. The 8 GB Pi runs `bbcfcb1` since 2026-12-29 15:07. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
 - `calendar` (step 5): 01 to 05 are built and live on the 8 GB Pi since 2026-12-29 (`eb741d7`, read only), and Darren's own questions work (03). 07 (a week is a ring of days) is built. Left: he sees the Panels (04, 07). 06 (adding events) is not written.
-- Built on 2026-12-29 after `eb741d7`: the Orb's face (jarvis-ui 20), the ring (calendar 07), `work-board` 01 and 02, the menu on the screen (`panel-touch` 01), questions about its own code through OpenRouter (`code-questions` 01) and the wording loop (`self-change` 01). Each ticket's `Status:` line says what is left.
+- Built on 2026-12-29 and live since `bbcfcb1` (the wording loop is a tool on the Mac and the Pi, not part of Jarvis): the Orb's face (jarvis-ui 20), the ring (calendar 07), `work-board` 01 and 02, the menu on the screen (`panel-touch` 01), questions about its own code through OpenRouter (`code-questions` 01) and the wording loop (`self-change` 01). Each ticket's `Status:` line says what is left.
 - Code questions send what `refs/remotes/origin/dev` holds, so only a fetch from the public repository may move that ref. Darren set "ZDR only" in the OpenRouter account on 2026-12-29; keep it so.
 - Planned with Darren, with no code yet: `observability`, `speaks-first`, `offline`, and GEPA (`self-change` 02).
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.

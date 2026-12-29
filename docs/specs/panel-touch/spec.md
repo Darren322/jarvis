@@ -1,7 +1,7 @@
 # Touching the Panels
 
 Status: active
-Resume here: 01 (a menu on the screen, asked for by Darren on 2026-12-29) is built. The rest still needs a grilling. UI work goes to an Opus agent.
+Resume here: 01 (a menu on the screen, asked for by Darren on 2026-12-29) is live (`bbcfcb1`). The rest still needs a grilling. UI work goes to an Opus agent.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled,** apart from ticket [01](issues/01-a-menu-on-the-screen.md): every row is a recommendation for the grilling, and the ticket table is only a proposed split.
 

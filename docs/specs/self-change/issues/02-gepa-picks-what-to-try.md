@@ -36,3 +36,4 @@ Darren, 2026-12-29: "wait i thought we are using gepa?" GEPA 0.1.4 (MIT, no requ
 
 - 2026-12-29, measured on the Pi: the 97 questions take 8 min 20 s, a changed build 1.5 to 2 min, nine questions with a new preamble 1 min 45 s (the first one reads the whole prompt anew, 45 s).
 - 2026-12-29: a preamble can be tried without a build. It is one text inside the program, so a copy of the program with that text overwritten, padded to the same length, asks the real model at once. Only for trying: a winner is always scored on a real build.
+- 2026-12-29: the first run after a changed prompt can fail questions that pass in every later run (H5, S2 and G4 did, with a text that had not changed). Warm the prompt up first, and never judge a wording on one run.
