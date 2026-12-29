@@ -6,7 +6,7 @@ use std::{
     pin::pin,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -38,6 +38,7 @@ use crate::{
     config::{EmbeddingConfig, SpeechToTextConfig},
     features::{
         assistant::{Assistant, CacheWarmup, ToolUse},
+        code_questions::CodeQuestions,
         control::{Command, MemoryControl},
         conversation::ConversationSession,
         listening::{Listener, Recorder},
@@ -56,6 +57,9 @@ use super::{
 use crate::features::control::{Notice, Tap};
 
 type CapturedAnswers = Arc<Mutex<Vec<String>>>;
+
+/// Code questions as they are without a key.
+static NO_CODE: LazyLock<CodeQuestions> = LazyLock::new(CodeQuestions::off);
 
 fn answer_capture() -> (CapturedAnswers, Arc<Semaphore>, impl FnMut(&str)) {
     let answers = Arc::new(Mutex::new(Vec::new()));
@@ -118,6 +122,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     )
     .await
     .expect("piped input should complete after both serial model runs");
@@ -261,6 +266,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait for speech release: {result:?}"),
@@ -385,6 +391,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait while queued speech is active: {result:?}"),
@@ -493,6 +500,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait while speech is preparing: {result:?}"),
@@ -843,6 +851,7 @@ async fn run_with_timers<S: SpeechControl>(
         &harness.panels,
         &harness.board_dir,
         timers,
+        &NO_CODE
     ));
     let user = async {
         script(&mut driver).await;
@@ -1068,6 +1077,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             &harness.panels,
             &harness.board_dir,
             None,
+            &NO_CODE
         ),
         user
     );
@@ -1824,6 +1834,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     )
     .await
     .expect("piped input should complete");
@@ -1901,6 +1912,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         &panels,
         Path::new(NO_BOARD),
         None,
+        &NO_CODE,
     )
     .await
     .expect("piped input should complete");
@@ -2045,6 +2057,7 @@ async fn run_with_cue_speech(
         &harness.panels,
         &harness.board_dir,
         None,
+        &NO_CODE
     ));
     let user = async {
         script(&mut driver).await;
@@ -3064,6 +3077,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         &panels,
         Path::new(NO_BOARD),
         Some(link),
+        &NO_CODE,
     )
     .await
     .expect("piped input should complete");
@@ -3659,3 +3673,8 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
         ToolUse::Offered
     );
 }
+
+// ---- questions about the code (code-questions 01) ---------------------------------------
+
+#[path = "code_question_tests.rs"]
+mod code_question;

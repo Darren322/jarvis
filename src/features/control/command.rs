@@ -31,6 +31,12 @@ pub(crate) enum Command {
     /// "what's on the screen" and its fixed variants: Gemma, told what shows,
     /// opened the stats over it. No model call.
     WhatIsShown,
+    /// `/code <question>`: ask a cloud model about Jarvis's code. A spoken
+    /// question that names the code is a `Prompt`, which the interface sends the
+    /// same way (see `asks_about_the_code`).
+    Code(String),
+    /// `/code-model`: list the cloud models, or switch to the one named.
+    CodeModel(Option<String>),
     /// `/recall <question>`: run the question as a prompt with a memory search forced.
     Recall(String),
     /// `/remember <fact>` or "remember that <fact>": save the fact as stated. No model call
@@ -84,6 +90,8 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("forget that",      "forget the last answer, the single listed memory, or the fact just saved or noted"),
     ("forget <detail>",  "forget the one memory or fact that matches <detail>"),
     ("/recall <question>", "answer <question> after searching old conversations"),
+    ("/code <question>", "ask a cloud model about my code (\"how does your code handle timers?\" works too)"),
+    ("/code-model [name]", "list the cloud models for /code, or switch until the next start"),
     ("/remember <fact>", "save a fact about you (\"remember that <fact>\" works too)"),
     ("/import <path>",   "remember a .txt or .md file (up to 1 MiB)"),
     ("/memory facts",   "list saved facts: a number, who gave it (stated or noted) and the text (\"list my facts\" works too)"),
@@ -130,6 +138,8 @@ pub(crate) fn parse(input: String) -> Command {
         "/report" => return Command::Report,
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
+        "/code" => return Command::Usage(CODE_USAGE),
+        "/code-model" => return Command::CodeModel(None),
         "/memories" => return Command::Memory(MemoryCommand::List(None)),
         "/forget" => return Command::Usage(FORGET_USAGE),
         "/memory facts" => return Command::Memory(MemoryCommand::Facts),
@@ -180,6 +190,12 @@ pub(crate) fn parse(input: String) -> Command {
             Err(_) => Command::Usage(FORGET_FACT_USAGE),
         };
     }
+    if let Some(question) = trimmed.strip_prefix("/code ") {
+        return Command::Code(question.trim().to_owned());
+    }
+    if let Some(name) = trimmed.strip_prefix("/code-model ") {
+        return Command::CodeModel(Some(name.trim().to_owned()));
+    }
     if let Some(question) = trimmed.strip_prefix("/recall ") {
         return Command::Recall(question.trim().to_owned());
     }
@@ -222,6 +238,8 @@ const FORGET_USAGE: &str = "Use /forget followed by a numeric memory ID.";
 /// `/forget <id>`; facts have their own numbers, from `/memory facts`.
 const FORGET_FACT_USAGE: &str =
     "Use /memory forget followed by a fact number from /memory facts. (Memories use /forget <id>.)";
+
+const CODE_USAGE: &str = "Use /code followed by your question about my code.";
 
 const RECALL_USAGE: &str = "Use /recall followed by what you want to remember.";
 

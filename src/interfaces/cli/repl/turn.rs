@@ -30,7 +30,7 @@ use super::warmup::WarmupTask;
 const TEXT_DELTA_QUEUE: usize = 32;
 
 /// Shown in place of an answer that a tap dropped before any of it was printed.
-const ANSWER_DROPPED: &str = "Answer dropped.";
+pub(super) const ANSWER_DROPPED: &str = "Answer dropped.";
 
 /// The canned lines said when a search starts (spec D4), used in this order and
 /// wrapping after the last. They are never sent to the model or stored.

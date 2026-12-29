@@ -9,6 +9,7 @@
 
 mod abilities;
 mod board;
+mod code_question;
 mod command;
 mod fact_match;
 mod memory;
@@ -20,6 +21,7 @@ mod tool_request;
 
 pub(crate) use abilities::{SwitchedOn, show_abilities};
 pub(crate) use board::show_board;
+pub(crate) use code_question::{asks_about_the_code, code_model};
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;

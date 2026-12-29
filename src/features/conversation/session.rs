@@ -53,6 +53,14 @@ pub(crate) struct ConversationTurn {
     pub(crate) cache_warmup: Option<CacheWarmup>,
 }
 
+/// What recording a cloud model's turn came to.
+pub(crate) struct CloudTurn {
+    pub(crate) archive_error: Option<StorageError>,
+    pub(crate) context_warning: Option<&'static str>,
+    /// Set when the turn trimmed the history, as `ConversationTurn::cache_warmup`.
+    pub(crate) cache_warmup: Option<CacheWarmup>,
+}
+
 impl ConversationSession {
     // LEARNING: `impl Into<PathBuf>` accepts anything convertible into an owned path, including
     // borrowed text or path inputs, and stores the converted value in the session.
@@ -196,7 +204,7 @@ impl ConversationSession {
                 MemoryEligibility::ArchiveOnly
             }
             ToolUse::Offered | ToolUse::Remark | ToolUse::Required
-                if self.history.holds_calendar_answer() =>
+                if self.history.holds_answer_not_to_recall() =>
             {
                 MemoryEligibility::WordsOnly
             }
@@ -329,6 +337,55 @@ impl ConversationSession {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Adds a turn the conversation's model had no part in: a question about the
+    /// code, answered by a cloud model. It is archived and joins the
+    /// conversation as the question and its answer alone, but is no memory
+    /// (code-questions S7). While it is in the conversation a later answer can
+    /// repeat it, so only Darren's words are saved then, as after a calendar
+    /// answer. It has no report: `/report` is about the model at home. A turn
+    /// with no answer is archived only.
+    pub(crate) async fn record_cloud_turn(
+        &mut self,
+        prompt: &str,
+        outcome: ArchiveOutcome,
+    ) -> CloudTurn {
+        let answer = match &outcome {
+            ArchiveOutcome::Completed(answer) => Some(answer.clone()),
+            ArchiveOutcome::PromptFailed
+            | ArchiveOutcome::TimedOut
+            | ArchiveOutcome::InvalidResponse => None,
+        };
+        let archive_error = match self.archive.as_ref() {
+            Some(archive) => archive
+                .append_turn(prompt, outcome, MemoryEligibility::ArchiveOnly, &[], None)
+                .await
+                .err(),
+            None => None,
+        };
+        let mut turn = CloudTurn {
+            archive_error,
+            context_warning: None,
+            cache_warmup: None,
+        };
+        let Some(answer) = answer else {
+            return turn;
+        };
+        let exchange = [Message::user(prompt), Message::assistant(answer)];
+        match self
+            .history
+            .record_success(Some(&exchange), &[], None, true)
+        {
+            Recorded::Kept => {}
+            Recorded::Trimmed => {
+                let (facts, _warning) = self.facts_for_request().await;
+                turn.cache_warmup = self.cache_warmup(facts);
+            }
+            Recorded::Cleared(warning) => turn.context_warning = Some(warning),
+        }
+        self.last_answer_at = Some(Instant::now());
+        turn
     }
 
     /// Saves a safe, non-eligible outcome when terminal output fails mid-stream. It

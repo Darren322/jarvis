@@ -2,7 +2,7 @@ use orb_protocol::PanelName;
 
 use crate::storage::{FactId, MemoryId};
 
-use super::{COMMANDS, Command, MemoryCommand, REMEMBER_USAGE, help_text, parse};
+use super::{CODE_USAGE, COMMANDS, Command, MemoryCommand, REMEMBER_USAGE, help_text, parse};
 use crate::features::control::timer::TimerAnswer;
 
 const FACT_USAGE: &str =
@@ -91,6 +91,16 @@ fn parses_each_command_and_its_nearest_non_command() {
         ("what's on the board game shelf", Command::Prompt("what's on the board game shelf".into())),
         ("what's on the whiteboard", Command::Prompt("what's on the whiteboard".into())),
         ("/help", Command::Help),
+        ("/code how are timers handled?", Command::Code("how are timers handled?".into())),
+        // Q4 of code-questions: `/code` asks without the routing rules.
+        (" /code what happens when the speaker is unplugged? ", Command::Code("what happens when the speaker is unplugged?".into())),
+        ("/code", Command::Usage(CODE_USAGE)),
+        ("/code   ", Command::Usage(CODE_USAGE)),
+        ("/codex", Command::Usage(UNKNOWN)),
+        ("/code-model", Command::CodeModel(None)),
+        ("/code-model sonnet", Command::CodeModel(Some("sonnet".into()))),
+        ("/code-model  sonnet ", Command::CodeModel(Some("sonnet".into()))),
+        ("/code-models", Command::Usage(UNKNOWN)),
         ("/report", Command::Report),
         ("  /report  ", Command::Report),
         ("/report x", Command::Usage(UNKNOWN)),

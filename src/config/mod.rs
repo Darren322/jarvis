@@ -1,5 +1,6 @@
 mod board;
 mod calendar;
+mod code_questions;
 mod cues;
 mod embedding;
 mod local_llm;
@@ -16,6 +17,7 @@ use std::{
 
 pub use board::BoardConfig;
 pub use calendar::CalendarConfig;
+pub use code_questions::{ApiKey, CodeQuestionsConfig};
 pub use cues::{CueConfig, CueVolume};
 pub use embedding::EmbeddingConfig;
 pub use local_llm::LocalLlmConfig;
@@ -41,6 +43,8 @@ pub struct AppConfig {
     /// `None` when no Calendar login file is named.
     pub calendar: Option<CalendarConfig>,
     pub board: BoardConfig,
+    /// `None` when no OpenRouter key is set.
+    pub code_questions: Option<CodeQuestionsConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,6 +107,7 @@ impl AppConfig {
             panel: PanelConfig::from_env()?,
             calendar: CalendarConfig::from_env(&current_dir),
             board: BoardConfig::from_env(&current_dir),
+            code_questions: CodeQuestionsConfig::from_env(&current_dir),
         })
     }
 }

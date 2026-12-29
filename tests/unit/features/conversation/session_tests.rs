@@ -1011,6 +1011,104 @@ async fn a_reminder_is_archived_and_joins_the_history_but_is_no_memory() {
     remove_archive(&path);
 }
 
+/// Code-questions S7: kept in the archive and in the conversation, no memory.
+#[tokio::test]
+async fn a_cloud_models_answer_is_archived_and_joins_the_history_but_is_no_memory() {
+    let (assistant, model) = assistant_answering(1);
+    let (mut session, path) = open_session().await;
+
+    let turn = session
+        .record_cloud_turn(
+            "How does your code handle timers?",
+            ArchiveOutcome::Completed("In src/features/timers.".to_owned()),
+        )
+        .await;
+
+    assert!(turn.archive_error.is_none() && turn.context_warning.is_none());
+    assert!(turn.cache_warmup.is_none());
+    assert!(
+        session.quiet_for().is_some(),
+        "the 30-minute rule counts it"
+    );
+    session.respond(&assistant, "what was that?").await;
+    let history = model.requests()[0].chat_history.clone();
+    assert_eq!(history.len(), 3, "{history:?}");
+    assert_eq!(
+        history[0],
+        user_message("How does your code handle timers?")
+    );
+    assert_eq!(history[1], Message::assistant("In src/features/timers."));
+
+    drop(session);
+    assert_eq!(
+        saved_rows(&path, "SELECT user_text, outcome FROM turns ORDER BY id")[0],
+        ["How does your code handle timers?", "completed"]
+    );
+    // The follow-up may repeat the cloud's answer, so only Darren's words are saved.
+    assert_eq!(
+        saved_rows(
+            &path,
+            "SELECT t.user_text, m.conversation_text FROM memories m
+             JOIN sources s ON s.id = m.source_id JOIN turns t ON t.id = s.turn_id
+             ORDER BY m.id",
+        ),
+        [["what was that?", "user"]]
+    );
+    assert_eq!(
+        saved_rows(&path, "SELECT COUNT(*) FROM sources WHERE turn_id = 1"),
+        [["0"]]
+    );
+    assert_eq!(
+        saved_rows(&path, "SELECT COUNT(*) FROM turn_reports WHERE turn_id = 1"),
+        [["0"]]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_cloud_question_without_an_answer_is_archived_only() {
+    let (assistant, model) = assistant_answering(1);
+    let (mut session, path) = open_session().await;
+
+    session
+        .record_cloud_turn("question one", ArchiveOutcome::PromptFailed)
+        .await;
+    session
+        .record_cloud_turn("question two", ArchiveOutcome::TimedOut)
+        .await;
+
+    assert!(session.quiet_for().is_none());
+    session.respond(&assistant, "hello").await;
+    assert_eq!(model.requests()[0].chat_history, [user_message("hello")]);
+    drop(session);
+    assert_eq!(
+        saved_rows(&path, "SELECT user_text, outcome FROM turns ORDER BY id")[..2],
+        [
+            ["question one", "prompt_failed"],
+            ["question two", "timed_out"]
+        ]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_cloud_turn_that_trims_the_history_hands_back_the_warm_up() {
+    // `MAX_EXCHANGES` in `history.rs`.
+    let (mut session, path) = open_session().await;
+
+    for number in 1..=13 {
+        let turn = session
+            .record_cloud_turn(
+                &format!("question {number}"),
+                ArchiveOutcome::Completed("answer".to_owned()),
+            )
+            .await;
+
+        assert_eq!(turn.cache_warmup.is_some(), number == 13, "turn {number}");
+    }
+    remove_archive(&path);
+}
+
 /// Calendar P4: the answer is kept in the archive and in this conversation, but
 /// an old appointment must never be recalled as current.
 #[tokio::test]

@@ -35,8 +35,9 @@ pub(super) struct History {
 struct HistoryBatch {
     messages: Vec<Message>,
     source_ids: Vec<SourceId>,
-    /// Its turn read the calendar, so the answer may name an appointment.
-    read_calendar: bool,
+    /// The answer must not become a memory, so neither may a later one that
+    /// repeats it: its turn read the calendar, or a cloud model gave it.
+    not_to_recall: bool,
 }
 
 /// What recording a successful run did to the stored history.
@@ -91,10 +92,10 @@ impl History {
         sources
     }
 
-    /// Whether a stored exchange read the calendar. A later answer can repeat it
-    /// without reading the calendar itself (calendar 05).
-    pub(super) fn holds_calendar_answer(&self) -> bool {
-        self.batches.iter().any(|batch| batch.read_calendar)
+    /// Whether a stored exchange has an answer that must not be recalled. A later
+    /// answer can repeat it (calendar 05).
+    pub(super) fn holds_answer_not_to_recall(&self) -> bool {
+        self.batches.iter().any(|batch| batch.not_to_recall)
     }
 
     pub(super) fn record_success(
@@ -102,7 +103,7 @@ impl History {
         messages: Option<&[Message]>,
         recalled_source_ids: &[SourceId],
         current_source_id: Option<SourceId>,
-        read_calendar: bool,
+        not_to_recall: bool,
     ) -> Recorded {
         // LEARNING: `Option<&[Message]>` is an optionally present borrowed slice; Rust makes absence
         // explicit instead of using null.
@@ -136,7 +137,7 @@ impl History {
         self.batches.push_back(HistoryBatch {
             messages: messages.to_vec(),
             source_ids,
-            read_calendar,
+            not_to_recall,
         });
 
         match self.trim_if_full() {

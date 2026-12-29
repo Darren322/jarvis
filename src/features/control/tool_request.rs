@@ -138,7 +138,7 @@ const LENGTH_UNITS: &[&str] = &["minute", "minutes", "hour", "hours"];
 const CLOCK_WORDS: &[&str] = &["am", "pm", "noon", "midnight", "oclock", "o'clock"];
 
 /// Words that may come before a question about the calendar without changing it.
-const QUESTION_OPENERS: &[&str] = &[
+pub(super) const QUESTION_OPENERS: &[&str] = &[
     "jarvis", "hey", "hi", "ok", "okay", "so", "and", "oh", "um", "well", "right", "alright",
     "please",
 ];

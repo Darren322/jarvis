@@ -1,9 +1,54 @@
 # Questions about its own code
 
-Status: parked
-Resume here: ticket A is done (see "Measured on 2026-12-29"): Gemma gets facts right but invents reasons. Darren, 2026-12-29: use a cloud model, through "a gateway where i can freely add any llms". Next: settle G1 to G5 with him.
+Status: active
+Resume here: Darren agreed to the opt-in, the limit and the hosts on 2026-12-29 (see "Settled"). 01 is being built. Then he makes an OpenRouter account and key, and 02 chooses the default model.
 
-Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled:** every row is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
+Draft written 2026-12-28 at Darren's request to plan the whole roadmap.
+
+## Settled (Darren, 2026-12-29)
+
+| ID | Decision |
+| --- | --- |
+| S1 | **The opt-in, in these words:** "When I ask Jarvis about its own code, it may send OpenRouter, and the company running the chosen model, my question as text and parts of files from the public Jarvis repo. Never my voice, conversations, facts, memories, calendar, passwords or private notes." Off until an OpenRouter key is on the Pi. |
+| S2 | **$5 a month,** set as the limit of the key at OpenRouter. |
+| S3 | **Only hosts that neither keep the text nor train on it.** Every request demands it; there is no setting to turn it off. |
+| S4 | A gateway where he can add any model (G1, G2). Only OpenRouter: the opt-in names no other service, so another address needs its own yes. |
+| S9 | **Cheap Chinese models** (Darren, 2026-12-29: "the api cost seem abit expensive, may we cld we use chinese nmodels"). They replace the list with Sonnet, Haiku and Gemini. S3 still holds: they run on hosts that keep nothing, which are usually not the makers' own. |
+
+The list, checked on 2026-12-29 against OpenRouter's public prices and its list of zero-retention hosts. A question is 90,000 tokens in and 500 out, an estimate; the lower figure is the cheapest such host, the higher one the list price.
+
+| Name | Model | One question |
+| --- | --- | --- |
+| deepseek (default until 02) | `deepseek/deepseek-v4.1-flash-1214` | about $0.002 |
+| qwen | `qwen/qwen4-35b-a3b` | about $0.002 |
+| glm-flash | `z-ai/glm-5.3-flash` | $0.003 to $0.007 |
+| glm | `z-ai/glm-5.3` | $0.008 to $0.04 |
+| kimi | `moonshotai/kimi-k3` | $0.02 to $0.03 |
+
+Claude's choices that follow from these:
+
+| ID | Choice |
+| --- | --- |
+| S5 | **Only published files are read.** Search and read go through git at the revision that is on GitHub (`origin/dev`), never through the working tree. So `.env`, `notes/`, `data/` and unpushed work cannot be sent, whatever the cloud model asks for. |
+| S6 | **Code decides what is a code question, never a model.** The question has to name the code ("your code") or start with `/code`. Gemma cannot start one, so nothing it reads can make Jarvis send something. |
+| S7 | **Only that one question is sent,** without what was said before it. The answer is kept in the conversation and the archive, and is no memory (as calendar P4). |
+| S8 | At most 10 steps and 60 seconds a question; reads of 100 lines; searches of 50 hits (G5). |
+
+### Example sentences
+
+Proposed by Claude, not yet confirmed by Darren.
+
+| # | Darren says | Expected |
+| --- | --- | --- |
+| Q1 | "How does your code handle timers?" | The cloud reads the files and answers in two or three sentences, naming the file |
+| Q2 | "Why does your code force a tool call for the time?" | The true reason, from the docs |
+| Q3 | "Where in your code is the calendar read?" | The file |
+| Q4 | "/code what happens when the speaker is unplugged?" | As Q1 |
+| Q5 | "How do you set a timer?" | Stays with Gemma: it does not name the code |
+| Q6 | "What did I say about your code?" | A memory search at home, never the cloud |
+| Q7 | "How does your code read my calendar, and what's on today?" | One question to the cloud, as he said it; the calendar itself is never sent |
+
+**The rest of this file is the draft it came from.**
 
 ## Problem Statement
 
@@ -79,7 +124,12 @@ Suggested: 10 steps and 60 seconds at most per question; reads of 100 lines; sea
 
 **Only Darren can decide:** the exact words of the opt-in, the monthly limit, and whether hosts that keep the text are ever allowed.
 
-## Proposed tickets
+## Tickets
+
+- 01: [Ask a cloud model about the code](issues/01-ask-a-cloud-model-about-the-code.md)
+- 02: Choose the default model: the 12 questions of the Gemma test asked of each model in the list. Needs Darren's key. Written after 01.
+
+## Proposed tickets (the draft for Gemma, replaced by the above)
 
 | | Ticket | Needs |
 | --- | --- | --- |

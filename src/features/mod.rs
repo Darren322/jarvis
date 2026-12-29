@@ -1,6 +1,7 @@
 pub(crate) mod assistant;
 pub(crate) mod board;
 pub(crate) mod camera;
+pub(crate) mod code_questions;
 pub(crate) mod control;
 pub(crate) mod conversation;
 pub(crate) mod listening;

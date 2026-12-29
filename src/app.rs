@@ -18,6 +18,7 @@ use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE},
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
+    code_questions::CodeQuestions,
     control::answer_tap,
     conversation::ConversationSession,
     listening::{Listener, Recorder, run_level_meter},
@@ -79,6 +80,8 @@ pub struct App {
     /// The Dashboard's health checks of the two servers on the 16 GB Pi.
     llama_health: HealthCheck,
     bge_health: HealthCheck,
+    /// Questions about the code, off without an OpenRouter key.
+    code_questions: CodeQuestions,
 }
 
 impl App {
@@ -119,6 +122,11 @@ impl App {
             None => None,
         };
 
+        let code_questions = CodeQuestions::open(config.code_questions.as_ref());
+        if let Some(error) = code_questions.setup_error() {
+            eprintln!("Warning: code questions are off: {}", error_chain(error));
+        }
+
         // LEARNING: `Self` means `App` here. Field shorthand moves each local
         // into its same-named field; it does not make an extra copy.
         Ok(Self {
@@ -139,6 +147,7 @@ impl App {
             answer_reports,
             llama_health: HealthCheck::new(&config.local_llm.base_url)?,
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
+            code_questions,
         })
     }
 
@@ -359,6 +368,7 @@ impl App {
                 &self.panels,
                 &self.board_config.dir,
                 timer_link,
+                &self.code_questions,
             ) => result,
             never = serve_orb => match never {},
             never = play_cues => match never {},

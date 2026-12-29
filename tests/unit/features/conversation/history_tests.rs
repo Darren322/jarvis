@@ -265,12 +265,12 @@ fn a_calendar_answer_is_in_the_history_until_its_exchange_leaves() {
 
     for case in cases {
         let mut history = History::default();
-        assert!(!history.holds_calendar_answer(), "{}", case.name);
+        assert!(!history.holds_answer_not_to_recall(), "{}", case.name);
         for number in 1..=MAX_EXCHANGES {
             let read_calendar = number == case.calendar_exchange;
             history.record_success(Some(&exchange(number)), &[], None, read_calendar);
         }
-        assert!(history.holds_calendar_answer(), "{}", case.name);
+        assert!(history.holds_answer_not_to_recall(), "{}", case.name);
 
         let trimming = exchange(MAX_EXCHANGES + 1);
         assert_eq!(
@@ -278,14 +278,14 @@ fn a_calendar_answer_is_in_the_history_until_its_exchange_leaves() {
             Recorded::Trimmed
         );
         assert_eq!(
-            history.holds_calendar_answer(),
+            history.holds_answer_not_to_recall(),
             case.kept_by_the_trim,
             "{}",
             case.name
         );
 
         history.clear();
-        assert!(!history.holds_calendar_answer(), "{}", case.name);
+        assert!(!history.holds_answer_not_to_recall(), "{}", case.name);
     }
 }
 

@@ -5,6 +5,7 @@ use tokio::io::AsyncBufRead;
 use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, CacheWarmup, ToolUse},
+    code_questions::CodeQuestions,
     control::{
         self, AnswerOutcome, Command, MemoryControl, Notice, SwitchedOn, TapAction, TimerReaction,
         tap_action,
@@ -21,12 +22,14 @@ use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps,
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{Speaker, TurnId};
 
+mod code_question;
 mod idle;
 mod listen;
 mod speech;
 mod turn;
 mod warmup;
 
+use code_question::run_code_question;
 use idle::read_line_during_idle_work;
 use listen::{ListenEnd, ListenStop, NOT_CONFIGURED, listen};
 use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, speak_lines};
@@ -50,6 +53,7 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// `startup_warmup`, when given, is sent ahead before the first read so the first
 /// question does not wait for a cold read of the prompt (fast-memory 13).
 /// `board_dir` holds the ticket files "show the board" reads.
+/// `code` answers questions about Jarvis's code, when a key switches that on.
 #[expect(
     clippy::too_many_arguments,
     reason = "the composition root hands over each service once"
@@ -68,6 +72,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     panels: &PanelHandle,
     board_dir: &Path,
     timers: Option<TimerLink>,
+    code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -88,6 +93,7 @@ where
         panels,
         board_dir,
         timers,
+        code,
     )
     .await;
     if let Some(speech) = speech.as_mut()
@@ -119,6 +125,7 @@ async fn run_input_loop_inner<R, S, P>(
     panels: &PanelHandle,
     board_dir: &Path,
     mut timers: Option<TimerLink>,
+    code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -348,6 +355,16 @@ where
                     }
                     command => command,
                 };
+                // A spoken or typed question that names the code goes the way of
+                // `/code`, when that is on (code-questions S6).
+                let command = match command {
+                    Command::Prompt(prompt)
+                        if code.is_ready() && control::asks_about_the_code(&prompt) =>
+                    {
+                        Command::Code(prompt)
+                    }
+                    command => command,
+                };
                 let recall = recall_mode(&command);
                 match command {
                     Command::Exit => return Ok(()),
@@ -465,6 +482,41 @@ where
                                 speech_available = false;
                             }
                         }
+                        idle_work_due = true;
+                    }
+                    Command::Code(question) => {
+                        // It reports its own states, starting with `Thinking`.
+                        reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                        let end = run_code_question(
+                            code,
+                            &question,
+                            session,
+                            presenter,
+                            &mut input,
+                            &mut taps,
+                            available(speech, speech_available),
+                        )
+                        .await?;
+                        if end.exit {
+                            return Ok(());
+                        }
+                        if let Some(cache_warmup) = end.cache_warmup {
+                            warmup.start(assistant, cache_warmup);
+                        }
+                        if end.answered {
+                            memory_control.focus_on_turn(None);
+                        }
+                        if end.speech_lost {
+                            speech_available = false;
+                        }
+                        prompt_is_visible = end.prompt_shown;
+                        listen_due = end.listen_next;
+                        state_awaiting_idle = end.next_input.is_some();
+                        next_input = end.next_input;
+                        idle_work_due = true;
+                    }
+                    Command::CodeModel(name) => {
+                        print_notices(&[control::code_model(code, name.as_deref())]);
                         idle_work_due = true;
                     }
                     Command::Prompt(prompt) | Command::Recall(prompt) => {
@@ -663,6 +715,8 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::WhatIsShown
         | Command::Help
         | Command::Report
+        | Command::Code(_)
+        | Command::CodeModel(_)
         | Command::Memory(_)
         | Command::Remember(_)
         | Command::Usage(_)
