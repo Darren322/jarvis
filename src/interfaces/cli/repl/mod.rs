@@ -1,4 +1,4 @@
-use std::{future::Future, io, mem, pin::Pin, time::Duration};
+use std::{future::Future, io, mem, path::Path, pin::Pin, time::Duration};
 
 use tokio::io::AsyncBufRead;
 
@@ -49,6 +49,7 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// events while idle (timers 06); pass `None` for a session without timers.
 /// `startup_warmup`, when given, is sent ahead before the first read so the first
 /// question does not wait for a cold read of the prompt (fast-memory 13).
+/// `board_dir` holds the ticket files "show the board" reads.
 #[expect(
     clippy::too_many_arguments,
     reason = "the composition root hands over each service once"
@@ -65,6 +66,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     presenter: &mut P,
     listener: Option<&Listener>,
     panels: &PanelHandle,
+    board_dir: &Path,
     timers: Option<TimerLink>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -84,6 +86,7 @@ where
         presenter,
         listener,
         panels,
+        board_dir,
         timers,
     )
     .await;
@@ -114,6 +117,7 @@ async fn run_input_loop_inner<R, S, P>(
     presenter: &mut P,
     listener: Option<&Listener>,
     panels: &PanelHandle,
+    board_dir: &Path,
     mut timers: Option<TimerLink>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
@@ -370,6 +374,20 @@ where
                     Command::Close => print_notices(&[control::close_panel(panels).await]),
                     Command::Show(panel) => {
                         print_notices(&[control::show_panel(panels, panel).await]);
+                    }
+                    Command::ShowBoard => {
+                        let reply = control::show_board(panels, board_dir).await;
+                        print_notices(&reply.printed);
+                        if let Some(said) = reply.said {
+                            presenter.notice(said.text())?;
+                            if let Some(speech) = available(speech, speech_available) {
+                                speak_lines(speech, &[said.text()]).await;
+                                if speech.is_disabled() {
+                                    speech_available = false;
+                                }
+                            }
+                        }
+                        idle_work_due = true;
                     }
                     Command::Abilities => {
                         let switched_on = SwitchedOn {
@@ -640,6 +658,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Reset
         | Command::Close
         | Command::Show(_)
+        | Command::ShowBoard
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Help

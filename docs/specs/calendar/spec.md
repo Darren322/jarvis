@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Left: Darren asks C1 to C6 about the real calendar (03) and sees the Panel (04). For later: dates ("on January 5th") and adding events (06).
+Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Darren's own questions work (03). 07 (the ring) is joined to `dev`, not live. Left: he sees the Panels (04, 07). For later: dates ("on January 5th") and adding events (06).
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -22,7 +22,7 @@ Q1 to Q7 are settled: Darren, 2026-12-29, "yes to all". P1 to P5 are Claude's ch
 | ID | Decision |
 | --- | --- |
 | Q1 | **Login with OAuth, no API key.** A one-time browser login on the Mac, for the main calendar of a personal account Darren owns. |
-| Q2 | **The opt-in Darren agreed to, in these words:** "Jarvis may send Google my login token, calendar ID and the dates asked about. No speech, history or memory." Off unless configured. |
+| Q2 | **The opt-in Darren agreed to, in these words:** "Jarvis may send Google my login token, calendar ID and the dates asked about. No speech, history or memory." Off unless configured. **Widened on 2026-12-29 (Darren: "Yes, every 10 minutes"):** Jarvis may also read today's and tomorrow's events by itself every 10 minutes, to warn before events (speaks-first S2). |
 | Q3 | **What is read:** his own primary calendar; title, start and end, and the place only when asked. At most 8 events. No descriptions or attendees. The token itself could read every calendar he owns. |
 | Q4 | **Not remembered:** answers stay in the archive but never become memories, or an old appointment could be recalled as current. |
 | Q5 | **Titles are untrusted:** an invitation's title can come from a stranger. It is shown and read out, and never treated as an instruction. |

@@ -75,6 +75,21 @@ fn parses_each_command_and_its_nearest_non_command() {
         ("bring up the camera now", Command::Prompt("bring up the camera now".into())),
         ("show me the camera settings", Command::Prompt("show me the camera settings".into())),
         ("close the camera", Command::Prompt("close the camera".into())),
+        ("show the board", Command::ShowBoard),
+        ("Show the board.", Command::ShowBoard),
+        ("Okay, bring up the board again please.", Command::ShowBoard),
+        ("show the board please", Command::ShowBoard),
+        ("show the board now", Command::Prompt("show the board now".into())),
+        ("don't show the board", Command::Prompt("don't show the board".into())),
+        ("show me the board of directors", Command::Prompt("show me the board of directors".into())),
+        ("show the chess board", Command::Prompt("show the chess board".into())),
+        ("close the board", Command::Prompt("close the board".into())),
+        ("add this to my tasks", Command::Prompt("add this to my tasks".into())),
+        ("What's on the board?", Command::ShowBoard),
+        ("what\u{2019}s on the board", Command::ShowBoard),
+        ("Hey Jarvis, what is on the board?", Command::ShowBoard),
+        ("what's on the board game shelf", Command::Prompt("what's on the board game shelf".into())),
+        ("what's on the whiteboard", Command::Prompt("what's on the whiteboard".into())),
         ("/help", Command::Help),
         ("/report", Command::Report),
         ("  /report  ", Command::Report),
@@ -279,4 +294,15 @@ fn help_lists_the_fact_commands() {
     let help = help_text();
     assert!(help.contains("/memory facts"));
     assert!(help.contains("/memory forget <number>"));
+}
+
+/// Every verb with every name for it (work-board 01).
+#[test]
+fn every_way_of_asking_for_the_board_shows_it() {
+    for verb in ["show", "show me", "bring up", "open"] {
+        for name in ["the board", "the work board", "the tickets", "my tasks"] {
+            let line = format!("{verb} {name}");
+            assert_eq!(parse(line.clone()), Command::ShowBoard, "{line}");
+        }
+    }
 }

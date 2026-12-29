@@ -1,10 +1,12 @@
 //! The panel on the orb screen: which one shows, and when it goes away.
 //!
 //! One panel shows at a time. Whatever asks for one (the `show_panel`,
-//! `build_panel` and `calendar` tools) or closes it (the "close it" phrase)
-//! uses a [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
-//! `ShowBuiltPanel`, `ShowCalendar` and `HidePanel` through the orb handle,
-//! hears `PanelClosed` from the orb and hides a panel whose time is up.
+//! `build_panel` and `calendar` tools, the "show the board" phrase) or closes it
+//! (the "close it" phrase) uses a [`PanelHandle`]; the [`PanelInbox`] owns the
+//! state, sends `ShowPanel`, `ShowBuiltPanel`, `ShowCalendar`, `ShowBoard` and
+//! `HidePanel` through the orb handle, hears `PanelClosed` and `PanelTouched`
+//! from the orb and hides a panel whose time is up. A touch starts that time
+//! again.
 //!
 //! A panel shows only on a connected screen. With none connected nothing is
 //! opened, and whoever asked is told so ([`Showing::NoScreen`]); a screen is
@@ -18,7 +20,7 @@
 
 use std::{convert::Infallible, future, time::Duration};
 
-use orb_protocol::{BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
+use orb_protocol::{BoardPanel, BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
 use thiserror::Error;
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -27,22 +29,31 @@ use tokio::{
 
 use crate::interfaces::orb::OrbHandle;
 
-/// How long the stats panel, a built one or the calendar stays up when nobody
-/// closes it (spec proposal P2, jarvis-ui 12 G6, calendar 04).
+/// How long the stats panel, a built one, the calendar or the work board stays up
+/// when nobody closes it (spec proposal P2, jarvis-ui 12 G6, calendar 04,
+/// work-board B5).
 /// The default of the configurable value.
 pub(crate) const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Requests waiting for the panel state. Showing or closing waits when it is full.
 const REQUEST_QUEUE: usize = 4;
 
-/// How long `panel` stays up, if it times out at all. A built Panel
-/// (G6) and the calendar time out like the stats one; the camera returns `None`:
-/// it stays until closed (jarvis-ui D8).
+/// How long `panel` stays up, if it times out at all. A built Panel (G6), the
+/// calendar and the board time out like the stats one; the camera returns
+/// `None`: it stays until closed (jarvis-ui D8).
 pub(crate) fn timeout_for(panel: PanelName, dashboard_timeout: Duration) -> Option<Duration> {
     match panel {
-        PanelName::Stats | PanelName::Built | PanelName::Calendar => Some(dashboard_timeout),
+        PanelName::Stats | PanelName::Built | PanelName::Calendar | PanelName::Board => {
+            Some(dashboard_timeout)
+        }
         PanelName::Camera => None,
     }
+}
+
+/// When a panel opened or touched now goes away; `None` when it stays. A timeout
+/// too long to add to the clock never fires.
+fn deadline_from_now(panel: PanelName, dashboard_timeout: Duration) -> Option<Instant> {
+    timeout_for(panel, dashboard_timeout).and_then(|timeout| Instant::now().checked_add(timeout))
 }
 
 #[derive(Debug, Error)]
@@ -55,6 +66,9 @@ pub(crate) enum PanelError {
     /// The calendar opens with its events (`show_calendar`), never by name.
     #[error("the calendar panel is shown with its events, not by name")]
     CalendarByName,
+    /// The board opens with its cards (`show_board`), never by name.
+    #[error("the board is shown with its cards, not by name")]
+    BoardByName,
 }
 
 /// The most of a panel's title that [`ShownPanel::described`] repeats.
@@ -73,6 +87,8 @@ pub(crate) enum ShownPanel {
     Calendar {
         title: String,
     },
+    /// The work board.
+    Board,
 }
 
 impl ShownPanel {
@@ -82,6 +98,7 @@ impl ShownPanel {
             Self::Camera => PanelName::Camera,
             Self::Built { .. } => PanelName::Built,
             Self::Calendar { .. } => PanelName::Calendar,
+            Self::Board => PanelName::Board,
         }
     }
 
@@ -99,6 +116,7 @@ impl ShownPanel {
                 title if title.is_empty() => "the calendar".to_owned(),
                 title => format!("the calendar, {title}"),
             },
+            Self::Board => "the work board".to_owned(),
         }
     }
 }
@@ -142,15 +160,17 @@ pub(crate) struct PanelHandle {
 }
 
 impl PanelHandle {
-    /// Shows `panel`, replacing the one already shown. The built Panel and the
-    /// calendar have no content to show by name, so asking for one is
-    /// [`PanelError::BuiltByName`] or [`PanelError::CalendarByName`].
+    /// Shows `panel`, replacing the one already shown. The built Panel, the
+    /// calendar and the board have no content to show by name, so asking for one
+    /// is [`PanelError::BuiltByName`], [`PanelError::CalendarByName`] or
+    /// [`PanelError::BoardByName`].
     pub(crate) async fn show(&self, panel: PanelName) -> Result<Showing, PanelError> {
         let shown = match panel {
             PanelName::Stats => ShownPanel::Stats,
             PanelName::Camera => ShownPanel::Camera,
             PanelName::Built => return Err(PanelError::BuiltByName),
             PanelName::Calendar => return Err(PanelError::CalendarByName),
+            PanelName::Board => return Err(PanelError::BoardByName),
         };
         self.open(shown, ToOrb::ShowPanel { panel }).await
     }
@@ -173,6 +193,11 @@ impl PanelHandle {
             ToOrb::ShowCalendar(calendar),
         )
         .await
+    }
+
+    /// Shows `board`, replacing the panel already shown, with the stats timeout.
+    pub(crate) async fn show_board(&self, board: BoardPanel) -> Result<Showing, PanelError> {
+        self.open(ShownPanel::Board, ToOrb::ShowBoard(board)).await
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
@@ -279,9 +304,7 @@ impl PanelInbox {
                             continue;
                         }
                         // State first: a send that waits must not leave the old deadline.
-                        // A timeout too long to add to the clock never fires.
-                        deadline = timeout_for(panel.name(), dashboard_timeout)
-                            .and_then(|timeout| Instant::now().checked_add(timeout));
+                        deadline = deadline_from_now(panel.name(), dashboard_timeout);
                         self.shown.send_replace(Some(panel));
                         let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;
@@ -300,11 +323,27 @@ impl PanelInbox {
                         deadline = None;
                     }
                 }
-                // The orb closed it itself, so there is nothing to send back.
-                Some(FromOrb::PanelClosed {}) = from_orb.recv() => {
-                    self.shown.send_replace(None);
-                    deadline = None;
-                }
+                Some(message) = from_orb.recv() => match message {
+                    // The orb closed it itself, so there is nothing to send back.
+                    FromOrb::PanelClosed {} => {
+                        self.shown.send_replace(None);
+                        deadline = None;
+                    }
+                    // Only read: nothing on the screen changes. With no panel
+                    // shown there is no time to start.
+                    FromOrb::PanelTouched {} => {
+                        deadline = self
+                            .shown
+                            .borrow()
+                            .as_ref()
+                            .and_then(|shown| deadline_from_now(shown.name(), dashboard_timeout));
+                    }
+                    // Routed elsewhere by the orb interface.
+                    FromOrb::Tap {}
+                    | FromOrb::CancelTimer { .. }
+                    | FromOrb::ConfirmTimer { .. }
+                    | FromOrb::RejectTimer { .. } => {}
+                },
                 () = expired => {
                     self.shown.send_replace(None);
                     deadline = None;

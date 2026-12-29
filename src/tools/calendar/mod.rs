@@ -8,7 +8,6 @@ mod screen;
 use std::{future::Future, time::Duration};
 
 use jiff::Zoned;
-use orb_protocol::CalendarPanel;
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
@@ -17,11 +16,12 @@ use crate::error_chain::error_chain;
 use crate::features::panel::{PanelHandle, Showing};
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
+use screen::Screen;
 
 /// The longest one call waits in all, over every read it makes. The client's own
 /// limits are per request, and add up to far more than a spoken answer can wait.
 const CALL_DEADLINE: Duration = Duration::from_secs(12);
-/// Added to the answer once the events are on a connected screen.
+/// Added to the answer once two events or more are on a connected screen.
 const SCREEN_NOTE: &str = "The list is on the screen.";
 /// The answer about a time that is not on the list, such as last week or a month.
 const UNLISTED_WHEN: &str = "Tell the user: \"I can only look at today, the coming days, \
@@ -71,8 +71,8 @@ impl From<&CalendarError> for CalendarFailure {
 struct Answer {
     /// What the model reads.
     text: String,
-    /// `None` when there is too little to show.
-    screen: Option<CalendarPanel>,
+    /// `None` when there is nothing to open.
+    screen: Option<Screen>,
 }
 
 impl Answer {
@@ -154,15 +154,21 @@ impl CalendarTool {
         answer
     }
 
-    /// Shows the events, and says so only when they are on a screen. A panel
-    /// that cannot be shown does not fail the call.
+    /// Opens the calendar, and says so only when a list of events is on a
+    /// screen. A panel that cannot be shown does not fail the call.
     async fn with_screen(&self, answer: Answer) -> String {
         let Answer { mut text, screen } = answer;
-        if let Some(calendar) = screen
-            && let Ok(Showing::OnScreen) = self.panels.show_calendar(calendar).await
+        let (calendar, note) = match screen {
+            Some(Screen::Told(calendar)) => (calendar, Some(SCREEN_NOTE)),
+            Some(Screen::Quiet(calendar)) => (calendar, None),
+            None => return text,
+        };
+        let showing = self.panels.show_calendar(calendar).await;
+        if let Some(note) = note
+            && matches!(showing, Ok(Showing::OnScreen))
         {
             text.push('\n');
-            text.push_str(SCREEN_NOTE);
+            text.push_str(note);
         }
         text
     }

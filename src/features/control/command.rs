@@ -22,6 +22,9 @@ pub(crate) enum Command {
     /// "bring up the stats", "show the camera" and their fixed variants: show a
     /// panel. No model call.
     Show(PanelName),
+    /// "show the board" and its fixed variants: the work board, read from the
+    /// ticket files. No model call.
+    ShowBoard,
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
@@ -92,6 +95,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/listen",          "speak instead of typing; Enter sends what you said"),
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
+    ("show the board",   "put the tickets on the screen as a board (\"what's on the board\" works too)"),
     ("what can you do",  "hear it in two sentences, with the full list on the screen"),
     ("what's on the screen", "hear which panel is on the screen"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
@@ -146,6 +150,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if let Some(panel) = shown_by_phrase(trimmed) {
         return Command::Show(panel);
+    }
+    if is_board_request(trimmed) {
+        return Command::ShowBoard;
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
@@ -443,6 +450,35 @@ fn shown_by_phrase(trimmed: &str) -> Option<PanelName> {
     } else {
         None
     }
+}
+
+/// The requests for the work board that skip the model, after `request_core`.
+const SHOW_BOARD_PHRASES: &[&str] = &[
+    "show the board",
+    "show the work board",
+    "show the tickets",
+    "show my tasks",
+    "show me the board",
+    "show me the work board",
+    "show me the tickets",
+    "show me my tasks",
+    "bring up the board",
+    "bring up the work board",
+    "bring up the tickets",
+    "bring up my tasks",
+    "open the board",
+    "open the work board",
+    "open the tickets",
+    "open my tasks",
+];
+
+/// The whole questions that ask for the board. "What's" reads as "what" here.
+const BOARD_QUESTIONS: &[&str] = &["what on the board", "what is on the board"];
+
+/// Whether the whole line asks to see the work board.
+fn is_board_request(trimmed: &str) -> bool {
+    SHOW_BOARD_PHRASES.contains(&request_core(trimmed).as_str())
+        || BOARD_QUESTIONS.contains(&question_core(trimmed).as_str())
 }
 
 /// The whole questions that ask what Jarvis can do.

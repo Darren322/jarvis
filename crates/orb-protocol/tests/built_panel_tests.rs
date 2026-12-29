@@ -356,23 +356,18 @@ fn widest_built_panel() -> BuiltPanel {
 }
 
 #[test]
-fn the_line_limit_to_the_orb_is_the_size_of_the_widest_built_panel() {
+fn the_widest_built_panel_fits_the_line_limit_to_the_orb() {
     let line = ToOrb::ShowBuiltPanel(widest_built_panel())
         .encode()
         .expect("the widest panel encodes");
     let widest = line.trim_end_matches('\n');
-    assert_eq!(widest.len(), MAX_TO_ORB_LINE_BYTES);
+    // A ring of the calendar is wider, and sets the limit.
+    assert!(widest.len() < MAX_TO_ORB_LINE_BYTES);
     assert!(ToOrb::decode(widest).is_ok());
-    // One byte more (a space is valid JSON) is rejected before parsing.
-    assert!(matches!(
-        ToOrb::decode(&format!("{widest} ")),
-        Err(ProtocolError::LineTooLong { len, limit })
-            if len == MAX_TO_ORB_LINE_BYTES + 1 && limit == MAX_TO_ORB_LINE_BYTES
-    ));
 }
 
 #[test]
-fn a_card_is_narrower_on_the_wire_than_a_list_so_lists_set_the_limit() {
+fn a_card_is_narrower_on_the_wire_than_a_list() {
     let widest = |count: usize| chars('\u{1}', count);
     let cards = BuiltPanel::new(
         widest(MAX_PANEL_TITLE_CHARS),
@@ -385,6 +380,6 @@ fn a_card_is_narrower_on_the_wire_than_a_list_so_lists_set_the_limit() {
         ],
     )
     .expect("within the limits");
-    let line = ToOrb::ShowBuiltPanel(cards).encode().expect("encodes");
-    assert!(line.len() < MAX_TO_ORB_LINE_BYTES);
+    let line = |panel| ToOrb::ShowBuiltPanel(panel).encode().expect("encodes");
+    assert!(line(cards).len() < line(widest_built_panel()).len());
 }

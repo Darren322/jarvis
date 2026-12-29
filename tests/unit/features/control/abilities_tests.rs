@@ -21,7 +21,7 @@ const ALWAYS: [&str; 6] = [
     r#"About you: "remember that I like jazz" or "forget jazz""#,
     r#"Past talks: "what did I say about holidays?""#,
     r#"Lists and notes: "make me a shopping list: milk and eggs""#,
-    r#"Camera and Pi health: "show the camera" or "show the stats""#,
+    r#"See: "show the stats", "show the camera", "show the board""#,
 ];
 const CALENDAR: &str = r#"Calendar: "what's on today?""#;
 const TALKING: &str = "Talking: tap the screen or type /listen, then speak";
@@ -144,8 +144,9 @@ async fn the_examples_do_what_the_list_says() {
             "forget jazz",
             "what did I say about holidays?",
             "make me a shopping list: milk and eggs",
-            "show the camera",
             "show the stats",
+            "show the camera",
+            "show the board",
         ]
     );
 
@@ -167,6 +168,7 @@ async fn the_examples_do_what_the_list_says() {
     for line in ["show the camera", "show the stats"] {
         assert!(matches!(parse(line.to_owned()), Command::Show(_)), "{line}");
     }
+    assert_eq!(parse("show the board".to_owned()), Command::ShowBoard);
     assert_eq!(parse("/listen".to_owned()), Command::Listen);
 }
 

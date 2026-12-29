@@ -83,9 +83,9 @@ impl Tool for ShowPanelTool {
                                   the user closes it. You cannot see its picture. Tell the \
                                   user it is open."
                 .to_owned(),
-            // Never reached: neither name deserializes into the arguments, and
-            // `show` refuses both Panels by name.
-            PanelName::Built | PanelName::Calendar => {
+            // Never reached: none of these names deserializes into the
+            // arguments, and `show` refuses these Panels by name.
+            PanelName::Built | PanelName::Calendar | PanelName::Board => {
                 "The panel is now shown on the screen.".to_owned()
             }
         })

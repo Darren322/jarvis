@@ -78,12 +78,14 @@ fn every_panel_message_has_its_documented_line_and_round_trips() {
         );
     }
 
-    let line = FromOrb::PanelClosed {}.encode().expect("encodes");
-    assert_eq!(line, "{\"type\":\"panel_closed\"}\n");
-    assert_eq!(
-        FromOrb::decode(&line).expect("decodes"),
-        FromOrb::PanelClosed {}
-    );
+    for (message, wire) in [
+        (FromOrb::PanelClosed {}, r#"{"type":"panel_closed"}"#),
+        (FromOrb::PanelTouched {}, r#"{"type":"panel_touched"}"#),
+    ] {
+        let line = message.encode().expect("encodes");
+        assert_eq!(line, format!("{wire}\n"));
+        assert_eq!(FromOrb::decode(&line).expect("decodes"), message);
+    }
 }
 
 #[test]
@@ -480,6 +482,7 @@ fn unknown_fields_variants_and_malformed_lines_are_rejected() {
 
     let from_orb = [
         r#"{"type":"tap","extra":1}"#,
+        r#"{"type":"panel_touched","extra":1}"#,
         r#"{"type":"swipe"}"#,
         r#"{"type":"state","state":"idle"}"#,
         r#"{}"#,

@@ -158,6 +158,7 @@ async fn taps_come_in_order_and_one_whose_id_cannot_be_stored_is_skipped() {
         },
         FromOrb::Tap {},
         FromOrb::PanelClosed {},
+        FromOrb::PanelTouched {},
         FromOrb::CancelTimer { id: 4 },
     ] {
         messages.send(message).await.expect("room");

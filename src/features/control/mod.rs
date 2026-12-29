@@ -8,6 +8,7 @@
 //! as `/stop` or `/exit`.
 
 mod abilities;
+mod board;
 mod command;
 mod fact_match;
 mod memory;
@@ -18,6 +19,7 @@ mod timer;
 mod tool_request;
 
 pub(crate) use abilities::{SwitchedOn, show_abilities};
+pub(crate) use board::show_board;
 pub(crate) use command::{Command, MemoryCommand, help_text, parse};
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;

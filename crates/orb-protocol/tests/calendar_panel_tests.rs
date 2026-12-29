@@ -1,13 +1,16 @@
 //! The calendar Panel (calendar 04): its message and its limits.
 
 use orb_protocol::{
-    CalendarDay, CalendarEvent, CalendarPanel, CalendarPanelError, MAX_CALENDAR_DAYS,
-    MAX_CALENDAR_LABEL_CHARS, MAX_CALENDAR_TEXT_CHARS, MAX_CALENDAR_TITLE_CHARS,
+    CalendarDay, CalendarEvent, CalendarPanel, CalendarPanelError, CalendarView, MAX_CALENDAR_DAYS,
+    MAX_CALENDAR_LABEL_CHARS, MAX_CALENDAR_TEXT_CHARS, MAX_CALENDAR_TITLE_CHARS, MAX_RING_EVENTS,
     MAX_TO_ORB_LINE_BYTES, PanelName, ProtocolError, ToOrb,
 };
 
 /// `ui/tests/link/protocol.test.ts` reads this same line.
-const A_WEEK: &str = r#"{"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Mum's birthday","next":false},{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]},{"label":"Friday 1 January","events":[{"time":"All day","title":"Busy","next":false}]}],"has_more":true}"#;
+const A_WEEK: &str = r#"{"type":"show_calendar","view":"list","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Mum's birthday","next":false},{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]},{"label":"Friday 1 January","events":[{"time":"All day","title":"Busy","next":false}]}],"has_more":true}"#;
+
+/// `ui/tests/link/protocol.test.ts` reads this same line too.
+const A_RING: &str = r#"{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","next":true}]},{"label":"Tomorrow","events":[]},{"label":"Thursday 31 December","events":[{"time":"Until 2 January","title":"Camp","next":false}]}],"has_more":false}"#;
 
 fn event(time: &str, title: &str) -> CalendarEvent {
     CalendarEvent {
@@ -27,6 +30,7 @@ fn day(label: &str, events: Vec<CalendarEvent>) -> CalendarDay {
 
 fn a_week() -> CalendarPanel {
     CalendarPanel::new(
+        CalendarView::List,
         "This week".to_owned(),
         vec![
             day(
@@ -59,9 +63,36 @@ fn the_calendar_message_has_its_documented_line_and_round_trips() {
 }
 
 #[test]
+fn a_ring_with_an_empty_day_has_its_documented_line_and_round_trips() {
+    let dentist = CalendarEvent {
+        next: true,
+        ..event("2:00 PM to 3:00 PM", "Dentist")
+    };
+    let ring = CalendarPanel::new(
+        CalendarView::Ring,
+        "This week".to_owned(),
+        vec![
+            day("Today", vec![dentist]),
+            day("Tomorrow", vec![]),
+            day(
+                "Thursday 31 December",
+                vec![event("Until 2 January", "Camp")],
+            ),
+        ],
+        false,
+    )
+    .expect("within the limits");
+    assert_eq!(ring.view(), CalendarView::Ring);
+    let message = ToOrb::ShowCalendar(ring);
+    assert_eq!(message.encode().expect("encodes"), format!("{A_RING}\n"));
+    assert_eq!(ToOrb::decode(A_RING).expect("decodes"), message);
+}
+
+#[test]
 fn a_strangers_title_with_quotes_newlines_and_markup_survives_the_wire_on_one_line() {
     let message = ToOrb::ShowCalendar(
         CalendarPanel::new(
+            CalendarView::List,
             "Today".to_owned(),
             vec![day(
                 "Today",
@@ -80,6 +111,10 @@ fn a_strangers_title_with_quotes_newlines_and_markup_survives_the_wire_on_one_li
 fn a_malformed_calendar_line_is_rejected() {
     // Each replaces the first match in the valid line.
     let cases = [
+        (r#""view":"list","#, ""),
+        (r#""view":"list""#, r#""view":null"#),
+        (r#""view":"list""#, r#""view":"grid""#),
+        (r#""view":"list""#, r#""view":"Ring""#),
         (r#""title":"This week","#, ""),
         (r#","has_more":true"#, ""),
         (r#""has_more":true"#, r#""has_more":1"#),
@@ -96,10 +131,6 @@ fn a_malformed_calendar_line_is_rejected() {
         (r#""next":true"#, r#""next":true,"guests":[]"#),
         // The limits hold on the wire too.
         (r#""next":false"#, r#""next":true"#),
-        (
-            r#"[{"time":"All day","title":"Busy","next":false}]"#,
-            r#"[]"#,
-        ),
     ];
     for (from, to) in cases {
         let line = A_WEEK.replacen(from, to, 1);
@@ -148,23 +179,23 @@ fn second_day(change: impl FnOnce(&mut CalendarDay)) -> Vec<CalendarDay> {
 #[test]
 fn every_limit_accepts_its_last_value_and_rejects_the_first_one_over() {
     use CalendarPanelError as E;
+    use CalendarView::{List, Ring};
 
-    let title = |count: usize| (chars('a', count), days_of(&[1]));
-    let counts = |counts: &[usize]| ("T".to_owned(), days_of(counts));
-    let label = |text: String| ("T".to_owned(), second_day(|day| day.label = text));
-    let time = |text: String| ("T".to_owned(), second_day(|day| day.events[0].time = text));
-    let event_title = |text: String| ("T".to_owned(), second_day(|day| day.events[0].title = text));
-    let place = |text: String| {
-        let days = second_day(|day| day.events[0].place = Some(text));
-        ("T".to_owned(), days)
-    };
+    let title = |count: usize| (List, chars('a', count), days_of(&[1]));
+    let counts = |view, counts: &[usize]| (view, "T".to_owned(), days_of(counts));
+    let second = |days| (List, "T".to_owned(), days);
+    let label = |text: String| second(second_day(|day| day.label = text));
+    let time = |text: String| second(second_day(|day| day.events[0].time = text));
+    let event_title = |text: String| second(second_day(|day| day.events[0].title = text));
+    let place = |text: String| second(second_day(|day| day.events[0].place = Some(text)));
     let next = |flags: [bool; 2]| {
         let mut days = days_of(&[1, 1]);
         for (day, flag) in days.iter_mut().zip(flags) {
             day.events[0].next = flag;
         }
-        ("T".to_owned(), days)
+        second(days)
     };
+    let too_many = |events, limit| Some(E::TooManyEvents { events, limit });
 
     let cases = [
         ("title of 40", title(40), None),
@@ -173,22 +204,45 @@ fn every_limit_accepts_its_last_value_and_rejects_the_first_one_over() {
             title(41),
             Some(E::TitleTooLong { chars: 41 }),
         ),
-        ("0 days", counts(&[]), Some(E::NoDays)),
-        ("1 day", counts(&[1]), None),
-        ("8 days", counts(&[1; 8]), None),
-        ("9 days", counts(&[1; 9]), Some(E::TooManyDays { days: 9 })),
-        ("0 events", counts(&[1, 0]), Some(E::EmptyDay { day: 2 })),
-        ("8 events on one day", counts(&[8]), None),
+        ("0 days", counts(List, &[]), Some(E::NoDays)),
+        ("1 day", counts(List, &[1]), None),
+        ("8 days", counts(List, &[1; 8]), None),
         (
-            "9 events on one day",
-            counts(&[9]),
-            Some(E::TooManyEvents { events: 9 }),
+            "9 days",
+            counts(List, &[1; 9]),
+            Some(E::TooManyDays { days: 9 }),
         ),
-        ("8 events over three days", counts(&[3, 3, 2]), None),
+        ("a day with no event", counts(List, &[1, 0]), None),
+        ("a list with no event", counts(List, &[0]), None),
+        ("a ring with no event", counts(Ring, &[0, 0]), None),
+        ("a list of 8 on one day", counts(List, &[8]), None),
+        ("a list of 9 on one day", counts(List, &[9]), too_many(9, 8)),
         (
-            "9 events over three days",
-            counts(&[3, 3, 3]),
-            Some(E::TooManyEvents { events: 9 }),
+            "a list of 8 over three days",
+            counts(List, &[3, 3, 2]),
+            None,
+        ),
+        (
+            "a list of 9 over three days",
+            counts(List, &[3, 3, 3]),
+            too_many(9, 8),
+        ),
+        ("a ring of 9", counts(Ring, &[9]), None),
+        ("a ring of 16 on one day", counts(Ring, &[16]), None),
+        (
+            "a ring of 17 on one day",
+            counts(Ring, &[17]),
+            too_many(17, 16),
+        ),
+        (
+            "a ring of 16 over three days",
+            counts(Ring, &[6, 6, 4]),
+            None,
+        ),
+        (
+            "a ring of 17 over three days",
+            counts(Ring, &[6, 6, 5]),
+            too_many(17, 16),
         ),
         ("no next event", next([false, false]), None),
         ("1 next event", next([false, true]), None),
@@ -234,14 +288,36 @@ fn every_limit_accepts_its_last_value_and_rejects_the_first_one_over() {
             }),
         ),
     ];
-    for (name, (title, days), expected) in cases {
-        let built = CalendarPanel::new(title, days, false);
+    for (name, (view, title, days), expected) in cases {
+        let built = CalendarPanel::new(view, title, days, false);
         assert_eq!(built.err(), expected, "{name}");
     }
 }
 
 #[test]
-fn the_widest_calendar_fits_the_line_limit_to_the_orb() {
+fn a_broken_event_limit_is_said_with_the_limit_of_the_view() {
+    for (view, events, said) in [
+        (
+            CalendarView::List,
+            9,
+            "a calendar has at most 8 events, not 9",
+        ),
+        (
+            CalendarView::Ring,
+            17,
+            "a calendar has at most 16 events, not 17",
+        ),
+    ] {
+        let error = CalendarPanel::new(view, "T".to_owned(), days_of(&[events]), false)
+            .expect_err("over the limit");
+        assert_eq!(error.to_string(), said);
+    }
+}
+
+/// All the events on one day and none on the others is the widest shape: it has
+/// the most commas between events.
+#[test]
+fn the_widest_ring_fits_in_a_line_to_the_orb() {
     // JSON writes U+0001 widest: six bytes.
     let widest = |count: usize| chars('\u{1}', count);
     let event = CalendarEvent {
@@ -250,20 +326,24 @@ fn the_widest_calendar_fits_the_line_limit_to_the_orb() {
         place: Some(widest(MAX_CALENDAR_TEXT_CHARS)),
         next: false,
     };
-    let day = CalendarDay {
+    let empty = CalendarDay {
         label: widest(MAX_CALENDAR_LABEL_CHARS),
-        events: vec![event],
+        events: vec![],
     };
+    let mut days = vec![empty; MAX_CALENDAR_DAYS];
+    days[0].events = vec![event; MAX_RING_EVENTS];
     let message = ToOrb::ShowCalendar(
         CalendarPanel::new(
+            CalendarView::Ring,
             widest(MAX_CALENDAR_TITLE_CHARS),
-            vec![day; MAX_CALENDAR_DAYS],
+            days,
             false,
         )
         .expect("within the limits"),
     );
     let line = message.encode().expect("the widest calendar encodes");
-    // The built Panel is still the wider of the two and sets the limit.
-    assert!(line.trim_end().len() < MAX_TO_ORB_LINE_BYTES);
+    let widest_line = line.trim_end_matches('\n');
+    // The board is wider, and sets the limit.
+    assert!(widest_line.len() < MAX_TO_ORB_LINE_BYTES);
     assert_eq!(ToOrb::decode(&line).expect("decodes"), message);
 }

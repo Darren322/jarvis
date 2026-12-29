@@ -33,7 +33,7 @@ const ABILITIES: &[(Needs, &str)] = &[
     (Needs::Nothing,    r#"About you: "remember that I like jazz" or "forget jazz""#),
     (Needs::Nothing,    r#"Past talks: "what did I say about holidays?""#),
     (Needs::Nothing,    r#"Lists and notes: "make me a shopping list: milk and eggs""#),
-    (Needs::Nothing,    r#"Camera and Pi health: "show the camera" or "show the stats""#),
+    (Needs::Nothing,    r#"See: "show the stats", "show the camera", "show the board""#),
     (Needs::PushToTalk, "Talking: tap the screen or type /listen, then speak"),
 ];
 

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use orb_protocol::{
-    BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel, FromOrb, GaugeSource, PanelName,
-    PanelPart, ToOrb,
+    BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel, CalendarView,
+    FromOrb, GaugeSource, PanelName, PanelPart, ToOrb,
 };
 use tokio::{
     sync::{
@@ -104,6 +104,27 @@ impl Rig {
         );
     }
 
+    async fn show_board(&mut self) {
+        let showing = self.panels.show_board(board()).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
+        assert_eq!(
+            self.shown_to_orb.recv().await,
+            Some(ToOrb::ShowBoard(board()))
+        );
+    }
+
+    /// The orb says the panel was touched, and the panel state hears it.
+    async fn touch(&mut self) {
+        self.from_orb
+            .send(FromOrb::PanelTouched {})
+            .await
+            .expect("the panel task is running");
+        settle().await;
+    }
+
     fn nothing_sent(&mut self) {
         assert!(matches!(
             self.shown_to_orb.try_recv(),
@@ -141,7 +162,8 @@ fn today() -> CalendarPanel {
         label: "Today".to_owned(),
         events: vec![event],
     };
-    CalendarPanel::new("Today".to_owned(), vec![day], false).expect("within the limits")
+    CalendarPanel::new(CalendarView::List, "Today".to_owned(), vec![day], false)
+        .expect("within the limits")
 }
 
 #[test]
@@ -607,4 +629,184 @@ fn a_panel_is_described_by_its_title_on_one_line_of_at_most_40_characters() {
     assert_eq!(calendar(""), "the calendar");
     assert_eq!(ShownPanel::Stats.described(), "the stats");
     assert_eq!(ShownPanel::Camera.described(), "the camera");
+    assert_eq!(ShownPanel::Board.described(), "the work board");
+}
+
+/// The configured time, so that a touch is seen to use it and not the default.
+const TOUCHED_TIMEOUT: Duration = Duration::from_secs(7);
+
+#[tokio::test(start_paused = true)]
+async fn a_touch_starts_the_time_of_a_shown_panel_again() {
+    for panel in [
+        PanelName::Stats,
+        PanelName::Built,
+        PanelName::Calendar,
+        PanelName::Board,
+    ] {
+        let mut rig = start_with(TOUCHED_TIMEOUT);
+        match panel {
+            PanelName::Stats => rig.show_stats().await,
+            PanelName::Built => rig.show_built().await,
+            PanelName::Calendar => rig.show_calendar().await,
+            PanelName::Board => rig.show_board().await,
+            PanelName::Camera => unreachable!("it has no time to start again"),
+        }
+        tokio::time::advance(TOUCHED_TIMEOUT - ONE_MILLISECOND).await;
+        settle().await;
+        let mut changes = rig.panels.watch_shown();
+        changes.mark_unchanged();
+
+        rig.touch().await;
+        // The first deadline passes, and then all but the last of the new time.
+        tokio::time::advance(TOUCHED_TIMEOUT - ONE_MILLISECOND).await;
+        settle().await;
+        assert_eq!(rig.panels.shown(), Some(panel));
+        rig.nothing_sent();
+        // A touch changes nothing for whoever follows the shown panel.
+        assert!(!changes.has_changed().expect("the panel task is running"));
+
+        tokio::time::advance(ONE_MILLISECOND).await;
+        settle().await;
+        assert_eq!(
+            rig.shown_to_orb.try_recv(),
+            Ok(ToOrb::HidePanel {}),
+            "{panel:?}"
+        );
+        assert_eq!(rig.panels.shown(), None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_touch_leaves_the_camera_without_a_time_limit() {
+    let mut rig = start();
+    rig.show(PanelName::Camera).await;
+
+    rig.touch().await;
+    tokio::time::advance(OVER_AN_HOUR).await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), Some(PanelName::Camera));
+    rig.nothing_sent();
+}
+
+/// A touch can arrive after the panel it was on has gone.
+#[tokio::test(start_paused = true)]
+async fn a_touch_with_no_panel_shown_does_nothing() {
+    let mut rig = start();
+    rig.show_stats().await;
+    tokio::time::advance(PANEL_TIMEOUT).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+
+    rig.touch().await;
+    tokio::time::advance(PANEL_TIMEOUT * 2).await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+/// A board with nothing on it: its cards do not matter to the panel state.
+fn board() -> BoardPanel {
+    let empty = BoardColumn {
+        total: 0,
+        cards: vec![],
+    };
+    BoardPanel::new(
+        "Files of today".to_owned(),
+        empty.clone(),
+        empty.clone(),
+        empty,
+        3,
+    )
+    .expect("within the limits")
+}
+
+#[test]
+fn the_board_times_out_with_the_stats_timeout() {
+    let timeout = Duration::from_secs(7);
+    assert_eq!(timeout_for(PanelName::Board, timeout), Some(timeout));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_board_is_shown_with_its_cards_until_the_stats_timeout() {
+    let mut rig = start();
+    rig.show_board().await;
+
+    tokio::time::advance(PANEL_TIMEOUT - ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Board));
+    rig.nothing_sent();
+
+    tokio::time::advance(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_board_closes_by_voice_and_by_a_tap_outside() {
+    let mut rig = start();
+    rig.show_board().await;
+    rig.panels.close().await.expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+
+    rig.show_board().await;
+    rig.from_orb
+        .send(FromOrb::PanelClosed {})
+        .await
+        .expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_board_opens_over_every_other_panel_and_each_opens_over_it() {
+    let mut rig = start();
+    rig.show_stats().await;
+    rig.show_board().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+    rig.show_stats().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Stats));
+
+    rig.show_built().await;
+    rig.show_board().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+    rig.show_built().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Built));
+
+    rig.show_calendar().await;
+    rig.show_board().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+    rig.show_calendar().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Calendar));
+
+    // The camera drops the board's deadline, and the board brings one back.
+    rig.show_board().await;
+    rig.show(PanelName::Camera).await;
+    tokio::time::advance(PANEL_TIMEOUT * 2).await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Camera));
+    rig.nothing_sent();
+    rig.show_board().await;
+    tokio::time::advance(PANEL_TIMEOUT).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_board_cannot_be_shown_by_name() {
+    let mut rig = start();
+    assert!(matches!(
+        rig.panels.show(PanelName::Board).await,
+        Err(PanelError::BoardByName)
+    ));
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
 }

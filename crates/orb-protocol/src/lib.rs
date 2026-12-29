@@ -87,8 +87,11 @@ pub const MAX_CALENDAR_TITLE_CHARS: usize = 40;
 pub const MIN_CALENDAR_DAYS: usize = 1;
 /// The most days a calendar Panel has.
 pub const MAX_CALENDAR_DAYS: usize = 8;
-/// The most events a calendar Panel has, over all its days.
+/// The most events a calendar Panel shown as a list has, over all its days.
 pub const MAX_CALENDAR_EVENTS: usize = 8;
+/// The most events a calendar Panel shown as a ring has, over all its days. An
+/// event over several days counts once on each (calendar 07).
+pub const MAX_RING_EVENTS: usize = 16;
 /// The most characters in a day's label or in an event's time.
 pub const MAX_CALENDAR_LABEL_CHARS: usize = 40;
 /// The most characters in an event's title or in its place.
@@ -103,9 +106,10 @@ const WIDEST_CALENDAR_EVENT_BYTES: usize = r#"{"time":"#.len()
     + widest_string(MAX_CALENDAR_TEXT_CHARS)
     + r#","next":false}"#.len();
 
-/// The bytes of the widest [`ToOrb::ShowCalendar`]: the most days and the most
-/// events, one on each day.
-const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","title":"#.len()
+/// The bytes of the widest [`ToOrb::ShowCalendar`]: a ring with the most days
+/// and the most events, all of them on one day, which puts the most commas
+/// between events.
+const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","view":"ring","title":"#.len()
     + widest_string(MAX_CALENDAR_TITLE_CHARS)
     + r#","days":["#.len()
     + MAX_CALENDAR_DAYS
@@ -113,8 +117,73 @@ const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","title":"#.
             + widest_string(MAX_CALENDAR_LABEL_CHARS)
             + r#","events":[]}"#.len())
     + (MAX_CALENDAR_DAYS - 1)
-    + MAX_CALENDAR_EVENTS * WIDEST_CALENDAR_EVENT_BYTES
+    + MAX_RING_EVENTS * WIDEST_CALENDAR_EVENT_BYTES
+    + (MAX_RING_EVENTS - 1)
     + r#"],"has_more":false}"#.len();
+
+/// The most cards one column of the board is sent (work-board 01).
+pub const MAX_BOARD_CARDS: usize = 12;
+/// The most checks a card of the board is sent.
+pub const MAX_BOARD_CHECKS: usize = 12;
+/// The most characters in the board's day, "Files of 29 December".
+pub const MAX_BOARD_AS_OF_CHARS: usize = 40;
+/// The most characters in a card's area.
+pub const MAX_BOARD_AREA_CHARS: usize = 40;
+/// The most characters in a card's title.
+pub const MAX_BOARD_TITLE_CHARS: usize = 90;
+/// The most characters in a card's note.
+pub const MAX_BOARD_NOTE_CHARS: usize = 160;
+/// The most characters in a card's goal.
+pub const MAX_BOARD_GOAL_CHARS: usize = 400;
+/// The most characters in one check of a card.
+pub const MAX_BOARD_CHECK_CHARS: usize = 160;
+
+/// The digits of the widest count in a board message.
+const WIDEST_COUNT_BYTES: usize = u32::MAX.ilog10() as usize + 1;
+
+/// The widest check of a card: `false` is one byte longer than `true`.
+const WIDEST_BOARD_CHECK_BYTES: usize =
+    r#"{"text":"#.len() + widest_string(MAX_BOARD_CHECK_CHARS) + r#","met":false}"#.len();
+
+/// The widest card: every text at its limit, both optional ones present, and the
+/// most checks.
+const WIDEST_BOARD_CARD_BYTES: usize = r#"{"area":"#.len()
+    + widest_string(MAX_BOARD_AREA_CHARS)
+    + r#","title":"#.len()
+    + widest_string(MAX_BOARD_TITLE_CHARS)
+    + r#","note":"#.len()
+    + widest_string(MAX_BOARD_NOTE_CHARS)
+    + r#","goal":"#.len()
+    + widest_string(MAX_BOARD_GOAL_CHARS)
+    + r#","checks":["#.len()
+    + MAX_BOARD_CHECKS * WIDEST_BOARD_CHECK_BYTES
+    + (MAX_BOARD_CHECKS - 1)
+    + r#"],"met":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","total":"#.len()
+    + WIDEST_COUNT_BYTES
+    + "}".len();
+
+const WIDEST_BOARD_COLUMN_BYTES: usize = r#"{"total":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","cards":["#.len()
+    + MAX_BOARD_CARDS * WIDEST_BOARD_CARD_BYTES
+    + (MAX_BOARD_CARDS - 1)
+    + "]}".len();
+
+/// The bytes of the widest [`ToOrb::ShowBoard`]: three full columns of the
+/// widest card. About 580 KB; a real board is a small part of that.
+const WIDEST_BOARD_LINE_BYTES: usize = r#"{"type":"show_board","as_of":"#.len()
+    + widest_string(MAX_BOARD_AS_OF_CHARS)
+    + r#","todo":"#.len()
+    + WIDEST_BOARD_COLUMN_BYTES
+    + r#","doing":"#.len()
+    + WIDEST_BOARD_COLUMN_BYTES
+    + r#","waiting":"#.len()
+    + WIDEST_BOARD_COLUMN_BYTES
+    + r#","done":"#.len()
+    + WIDEST_COUNT_BYTES
+    + "}".len();
 
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
@@ -126,12 +195,16 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
     + "]}".len();
 
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
-/// the newline: the widest of the widest [`ToOrb::ShowBuiltPanel`],
-/// [`ToOrb::ShowCalendar`] and [`ToOrb::Timers`] the limits allow. A bound by
-/// construction; tests build each line and check the largest equals this.
+/// the newline: the widest of the widest [`ToOrb::ShowBoard`],
+/// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`] and [`ToOrb::Timers`] the
+/// limits allow. A bound by construction; tests build each line and check the
+/// largest equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
-    WIDEST_BUILT_PANEL_LINE_BYTES,
-    wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+    WIDEST_BOARD_LINE_BYTES,
+    wider(
+        WIDEST_BUILT_PANEL_LINE_BYTES,
+        wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+    ),
 );
 
 /// `usize::max`, which is not a `const fn`.
@@ -266,8 +339,8 @@ impl From<CpuPercent> for f32 {
     }
 }
 
-/// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"` or
-/// `"calendar"`.
+/// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
+/// `"calendar"` or `"board"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -284,6 +357,10 @@ pub enum PanelName {
     /// [`ToOrb::ShowCalendar`], which carries them, and like `Built` never by name.
     #[serde(skip_deserializing)]
     Calendar,
+    /// The work board ([`BoardPanel`]). It opens with [`ToOrb::ShowBoard`],
+    /// which carries its cards, and like `Built` never by name.
+    #[serde(skip_deserializing)]
+    Board,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -469,7 +546,29 @@ pub struct CalendarEvent {
     pub next: bool,
 }
 
-/// One day of a calendar Panel and its events, in the order they are shown.
+/// How a calendar Panel is drawn. Jarvis decides; the UI never guesses. On the
+/// wire: `"list"` or `"ring"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarView {
+    /// The events under their days.
+    List,
+    /// Every day of a range on a ring that turns under a finger (calendar 07).
+    Ring,
+}
+
+impl CalendarView {
+    /// The most events the view holds, over all its days.
+    pub const fn max_events(self) -> usize {
+        match self {
+            Self::List => MAX_CALENDAR_EVENTS,
+            Self::Ring => MAX_RING_EVENTS,
+        }
+    }
+}
+
+/// One day of a calendar Panel and its events, in the order they are shown. No
+/// events means that nothing is planned that day.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarDay {
@@ -482,6 +581,7 @@ pub struct CalendarDay {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "UncheckedCalendarPanel")]
 pub struct CalendarPanel {
+    view: CalendarView,
     title: String,
     days: Vec<CalendarDay>,
     /// Whether some events are not shown.
@@ -492,6 +592,7 @@ pub struct CalendarPanel {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UncheckedCalendarPanel {
+    view: CalendarView,
     title: String,
     days: Vec<CalendarDay>,
     has_more: bool,
@@ -507,12 +608,11 @@ pub enum CalendarPanelError {
     NoDays,
     #[error("a calendar has at most {MAX_CALENDAR_DAYS} days, not {days}")]
     TooManyDays { days: usize },
-    #[error("a calendar has at most {MAX_CALENDAR_EVENTS} events, not {events}")]
-    TooManyEvents { events: usize },
+    /// `limit` is [`CalendarView::max_events`] of the view.
+    #[error("a calendar has at most {limit} events, not {events}")]
+    TooManyEvents { events: usize, limit: usize },
     #[error("at most one event comes next, not {events}")]
     SeveralNext { events: usize },
-    #[error("day {day}: a day has at least one event")]
-    EmptyDay { day: usize },
     #[error("day {day}: a label has at most {MAX_CALENDAR_LABEL_CHARS} characters, not {chars}")]
     DayLabelTooLong { day: usize, chars: usize },
     #[error(
@@ -546,9 +646,6 @@ fn check_day(day: usize, content: &CalendarDay) -> Result<(), CalendarPanelError
     if let Some(chars) = over_limit(&content.label, MAX_CALENDAR_LABEL_CHARS) {
         return Err(CalendarPanelError::DayLabelTooLong { day, chars });
     }
-    if content.events.is_empty() {
-        return Err(CalendarPanelError::EmptyDay { day });
-    }
     for (index, content) in content.events.iter().enumerate() {
         let event = index + 1;
         if let Some(chars) = over_limit(&content.time, MAX_CALENDAR_LABEL_CHARS) {
@@ -572,6 +669,7 @@ impl CalendarPanel {
     /// Checks every limit, the whole Panel's first and then each day in order,
     /// and returns the first one broken.
     pub fn new(
+        view: CalendarView,
         title: String,
         days: Vec<CalendarDay>,
         has_more: bool,
@@ -586,8 +684,9 @@ impl CalendarPanel {
             return Err(CalendarPanelError::TooManyDays { days: days.len() });
         }
         let events = days.iter().map(|day| day.events.len()).sum();
-        if events > MAX_CALENDAR_EVENTS {
-            return Err(CalendarPanelError::TooManyEvents { events });
+        let limit = view.max_events();
+        if events > limit {
+            return Err(CalendarPanelError::TooManyEvents { events, limit });
         }
         let next = days
             .iter()
@@ -601,10 +700,15 @@ impl CalendarPanel {
             check_day(index + 1, day)?;
         }
         Ok(Self {
+            view,
             title,
             days,
             has_more,
         })
+    }
+
+    pub fn view(&self) -> CalendarView {
+        self.view
     }
 
     pub fn title(&self) -> &str {
@@ -625,7 +729,348 @@ impl TryFrom<UncheckedCalendarPanel> for CalendarPanel {
     type Error = CalendarPanelError;
 
     fn try_from(unchecked: UncheckedCalendarPanel) -> Result<Self, Self::Error> {
-        Self::new(unchecked.title, unchecked.days, unchecked.has_more)
+        Self::new(
+            unchecked.view,
+            unchecked.title,
+            unchecked.days,
+            unchecked.has_more,
+        )
+    }
+}
+
+/// One acceptance criterion of a card. On the wire:
+/// `{"text":"It opens over the camera","met":true}`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardCheck {
+    pub text: String,
+    pub met: bool,
+}
+
+/// One card of the board: a ticket, or a spec that is planned. Its texts come
+/// from files, and are shown as text, never as markup. On the wire, with `note`
+/// and `goal` omitted when there is none:
+///
+/// ```text
+/// {"area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"text":"It opens over the camera","met":true}],"met":5,"total":6}
+/// ```
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardCard {
+    /// Where it belongs: the epic and the ticket's number, or "Planned".
+    pub area: String,
+    pub title: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_text"
+    )]
+    pub note: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_text"
+    )]
+    pub goal: Option<String>,
+    /// The first checks, open ones first.
+    pub checks: Vec<BoardCheck>,
+    /// How many checks are met, also among those not sent.
+    pub met: u32,
+    /// How many checks there are, also those not sent.
+    pub total: u32,
+}
+
+/// One column of the board: its first cards, and how many it has in all.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardColumn {
+    pub total: u32,
+    pub cards: Vec<BoardCard>,
+}
+
+/// Which column of the board an error is about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoardColumnName {
+    Todo,
+    Doing,
+    Waiting,
+}
+
+impl std::fmt::Display for BoardColumnName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Todo => "todo",
+            Self::Doing => "doing",
+            Self::Waiting => "waiting",
+        })
+    }
+}
+
+/// The work board, within every limit by construction. Decoding checks the
+/// limits too, so a line over them is invalid.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedBoardPanel")]
+pub struct BoardPanel {
+    /// Of which day the board is.
+    as_of: String,
+    todo: BoardColumn,
+    doing: BoardColumn,
+    waiting: BoardColumn,
+    /// How many tickets are done. They have no cards.
+    done: u32,
+}
+
+/// A board as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedBoardPanel {
+    as_of: String,
+    todo: BoardColumn,
+    doing: BoardColumn,
+    waiting: BoardColumn,
+    done: u32,
+}
+
+/// The first limit a board breaks. Card and check numbers count from 1, cards
+/// within their column.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum BoardPanelError {
+    #[error("the day of a board has at most {MAX_BOARD_AS_OF_CHARS} characters, not {chars}")]
+    AsOfTooLong { chars: usize },
+    #[error("{column}: a column has at most {MAX_BOARD_CARDS} cards, not {cards}")]
+    TooManyCards {
+        column: BoardColumnName,
+        cards: usize,
+    },
+    #[error("{column}: a total of {total} is less than the {cards} cards sent")]
+    TotalBelowCards {
+        column: BoardColumnName,
+        total: u32,
+        cards: usize,
+    },
+    #[error(
+        "{column}, card {card}: an area has at most {MAX_BOARD_AREA_CHARS} characters, not {chars}"
+    )]
+    AreaTooLong {
+        column: BoardColumnName,
+        card: usize,
+        chars: usize,
+    },
+    #[error(
+        "{column}, card {card}: a title has at most {MAX_BOARD_TITLE_CHARS} characters, not {chars}"
+    )]
+    TitleTooLong {
+        column: BoardColumnName,
+        card: usize,
+        chars: usize,
+    },
+    #[error(
+        "{column}, card {card}: a note has at most {MAX_BOARD_NOTE_CHARS} characters, not {chars}"
+    )]
+    NoteTooLong {
+        column: BoardColumnName,
+        card: usize,
+        chars: usize,
+    },
+    #[error(
+        "{column}, card {card}: a goal has at most {MAX_BOARD_GOAL_CHARS} characters, not {chars}"
+    )]
+    GoalTooLong {
+        column: BoardColumnName,
+        card: usize,
+        chars: usize,
+    },
+    #[error("{column}, card {card}: a card has at most {MAX_BOARD_CHECKS} checks, not {checks}")]
+    TooManyChecks {
+        column: BoardColumnName,
+        card: usize,
+        checks: usize,
+    },
+    #[error("{column}, card {card}: a total of {total} is less than the {checks} checks sent")]
+    TotalBelowChecks {
+        column: BoardColumnName,
+        card: usize,
+        total: u32,
+        checks: usize,
+    },
+    #[error("{column}, card {card}: {met} checks met is more than the {total} there are")]
+    MetOverTotal {
+        column: BoardColumnName,
+        card: usize,
+        met: u32,
+        total: u32,
+    },
+    #[error(
+        "{column}, card {card}, check {check}: a check has at most {MAX_BOARD_CHECK_CHARS} characters, not {chars}"
+    )]
+    CheckTooLong {
+        column: BoardColumnName,
+        card: usize,
+        check: usize,
+        chars: usize,
+    },
+}
+
+/// Whether `total`, which counts what was not sent too, covers the `sent` ones.
+fn covers(total: u32, sent: usize) -> bool {
+    usize::try_from(total).map_or(true, |total| total >= sent)
+}
+
+/// Checks one column, its own limits first and then each card in order.
+fn check_column(column: BoardColumnName, content: &BoardColumn) -> Result<(), BoardPanelError> {
+    let cards = content.cards.len();
+    if cards > MAX_BOARD_CARDS {
+        return Err(BoardPanelError::TooManyCards { column, cards });
+    }
+    if !covers(content.total, cards) {
+        return Err(BoardPanelError::TotalBelowCards {
+            column,
+            total: content.total,
+            cards,
+        });
+    }
+    for (index, card) in content.cards.iter().enumerate() {
+        check_card(column, index + 1, card)?;
+    }
+    Ok(())
+}
+
+/// Checks one card, numbered `card` from 1 within its column.
+fn check_card(
+    column: BoardColumnName,
+    card: usize,
+    content: &BoardCard,
+) -> Result<(), BoardPanelError> {
+    if let Some(chars) = over_limit(&content.area, MAX_BOARD_AREA_CHARS) {
+        return Err(BoardPanelError::AreaTooLong {
+            column,
+            card,
+            chars,
+        });
+    }
+    if let Some(chars) = over_limit(&content.title, MAX_BOARD_TITLE_CHARS) {
+        return Err(BoardPanelError::TitleTooLong {
+            column,
+            card,
+            chars,
+        });
+    }
+    if let Some(chars) = content
+        .note
+        .as_deref()
+        .and_then(|note| over_limit(note, MAX_BOARD_NOTE_CHARS))
+    {
+        return Err(BoardPanelError::NoteTooLong {
+            column,
+            card,
+            chars,
+        });
+    }
+    if let Some(chars) = content
+        .goal
+        .as_deref()
+        .and_then(|goal| over_limit(goal, MAX_BOARD_GOAL_CHARS))
+    {
+        return Err(BoardPanelError::GoalTooLong {
+            column,
+            card,
+            chars,
+        });
+    }
+    let checks = content.checks.len();
+    if checks > MAX_BOARD_CHECKS {
+        return Err(BoardPanelError::TooManyChecks {
+            column,
+            card,
+            checks,
+        });
+    }
+    if !covers(content.total, checks) {
+        return Err(BoardPanelError::TotalBelowChecks {
+            column,
+            card,
+            total: content.total,
+            checks,
+        });
+    }
+    if content.met > content.total {
+        return Err(BoardPanelError::MetOverTotal {
+            column,
+            card,
+            met: content.met,
+            total: content.total,
+        });
+    }
+    for (index, check) in content.checks.iter().enumerate() {
+        if let Some(chars) = over_limit(&check.text, MAX_BOARD_CHECK_CHARS) {
+            return Err(BoardPanelError::CheckTooLong {
+                column,
+                card,
+                check: index + 1,
+                chars,
+            });
+        }
+    }
+    Ok(())
+}
+
+impl BoardPanel {
+    /// Checks every limit, the day first and then each column from left to
+    /// right, and returns the first one broken.
+    pub fn new(
+        as_of: String,
+        todo: BoardColumn,
+        doing: BoardColumn,
+        waiting: BoardColumn,
+        done: u32,
+    ) -> Result<Self, BoardPanelError> {
+        if let Some(chars) = over_limit(&as_of, MAX_BOARD_AS_OF_CHARS) {
+            return Err(BoardPanelError::AsOfTooLong { chars });
+        }
+        check_column(BoardColumnName::Todo, &todo)?;
+        check_column(BoardColumnName::Doing, &doing)?;
+        check_column(BoardColumnName::Waiting, &waiting)?;
+        Ok(Self {
+            as_of,
+            todo,
+            doing,
+            waiting,
+            done,
+        })
+    }
+
+    pub fn as_of(&self) -> &str {
+        &self.as_of
+    }
+
+    pub fn todo(&self) -> &BoardColumn {
+        &self.todo
+    }
+
+    pub fn doing(&self) -> &BoardColumn {
+        &self.doing
+    }
+
+    pub fn waiting(&self) -> &BoardColumn {
+        &self.waiting
+    }
+
+    pub fn done(&self) -> u32 {
+        self.done
+    }
+}
+
+impl TryFrom<UncheckedBoardPanel> for BoardPanel {
+    type Error = BoardPanelError;
+
+    fn try_from(unchecked: UncheckedBoardPanel) -> Result<Self, Self::Error> {
+        Self::new(
+            unchecked.as_of,
+            unchecked.todo,
+            unchecked.doing,
+            unchecked.waiting,
+            unchecked.done,
+        )
     }
 }
 
@@ -776,7 +1221,9 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_panel","panel":"stats"}
 /// {"type":"show_panel","panel":"camera"}
 /// {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},{"kind":"gauge","source":"cpu"}]}
-/// {"type":"show_calendar","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
+/// {"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
+/// {"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":false}]},{"label":"Tomorrow","events":[]}],"has_more":false}
+/// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,"storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
@@ -788,9 +1235,9 @@ pub enum ToOrb {
     State { state: OrbState },
     /// Sent about 30 times a second while there is something to hear.
     Level { level: Level, source: LevelSource },
-    /// Opens a panel over the orb. Never `PanelName::Built` or
-    /// `PanelName::Calendar`: those open with the message that carries their
-    /// content.
+    /// Opens a panel over the orb. Never `PanelName::Built`,
+    /// `PanelName::Calendar` or `PanelName::Board`: those open with the message
+    /// that carries their content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
@@ -798,6 +1245,9 @@ pub enum ToOrb {
     /// Opens a calendar Panel over the orb, replacing any panel, with its events
     /// in the same message. `HidePanel` closes it.
     ShowCalendar(CalendarPanel),
+    /// Opens the work board over the orb, replacing any panel, with its cards in
+    /// the same message. `HidePanel` closes it.
+    ShowBoard(BoardPanel),
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An
@@ -826,6 +1276,7 @@ pub enum ToOrb {
 ///
 /// ```text
 /// {"type":"tap"}
+/// {"type":"panel_touched"}
 /// {"type":"cancel_timer","id":3}
 /// ```
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -836,6 +1287,9 @@ pub enum FromOrb {
     Tap {},
     /// Darren tapped outside the open panel, and the orb closed it.
     PanelClosed {},
+    /// Darren touched the open panel, or used it by key, so its time starts
+    /// again (calendar 07).
+    PanelTouched {},
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },

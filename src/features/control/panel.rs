@@ -26,8 +26,11 @@ pub(crate) async fn show_panel(panels: &PanelHandle, panel: PanelName) -> Notice
         Ok(Showing::OnScreen) => Notice::Info(match panel {
             PanelName::Stats => "Showing the stats.".to_owned(),
             PanelName::Camera => "Showing the camera.".to_owned(),
-            // Never reached: `show` refuses both by name, and no phrase names them.
-            PanelName::Built | PanelName::Calendar => "Showing the panel.".to_owned(),
+            // Never reached: `show` refuses these by name, and no phrase that
+            // parses to `Show` names them.
+            PanelName::Built | PanelName::Calendar | PanelName::Board => {
+                "Showing the panel.".to_owned()
+            }
         }),
         Err(error) => Notice::Warning(format!("could not show the panel: {error}")),
     }

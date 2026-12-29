@@ -116,6 +116,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         &mut presenter,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     )
     .await
@@ -258,6 +259,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         &mut present_answer,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     ));
     tokio::select! {
@@ -381,6 +383,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         &mut present_answer,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     ));
     tokio::select! {
@@ -488,6 +491,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         &mut present_answer,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     ));
     tokio::select! {
@@ -662,7 +666,12 @@ struct Harness {
     script_dir: TempDir,
     listener: Option<Listener>,
     panels: crate::features::panel::PanelHandle,
+    /// Where "show the board" reads; [`NO_BOARD`] unless a test writes files.
+    board_dir: PathBuf,
 }
+
+/// A board directory that does not exist.
+const NO_BOARD: &str = "no/board/here";
 
 const REPLY: &str = "It is noon.";
 
@@ -703,6 +712,7 @@ async fn harness_answering(turns: Vec<Vec<MockStreamEvent>>) -> Harness {
         script_dir: tempfile::tempdir().expect("temporary script directory should open"),
         listener: None,
         panels: crate::features::panel::channel().0,
+        board_dir: PathBuf::from(NO_BOARD),
     }
 }
 
@@ -831,6 +841,7 @@ async fn run_with_timers<S: SpeechControl>(
         &mut presenter,
         harness.listener.as_ref(),
         &harness.panels,
+        &harness.board_dir,
         timers,
     ));
     let user = async {
@@ -1055,6 +1066,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             &mut presenter,
             harness.listener.as_ref(),
             &harness.panels,
+            &harness.board_dir,
             None,
         ),
         user
@@ -1810,6 +1822,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         &mut presenter,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     )
     .await
@@ -1886,6 +1899,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         &mut presenter,
         None,
         &panels,
+        Path::new(NO_BOARD),
         None,
     )
     .await
@@ -2029,6 +2043,7 @@ async fn run_with_cue_speech(
         &mut presenter,
         harness.listener.as_ref(),
         &harness.panels,
+        &harness.board_dir,
         None,
     ));
     let user = async {
@@ -2305,6 +2320,80 @@ async fn what_can_you_do_lists_the_calendar_and_talking_when_they_are_configured
     let printed = notices(&shown);
     assert!(printed.iter().any(|line| line.starts_with("Calendar:")));
     assert!(printed.iter().any(|line| line.starts_with("Talking:")));
+    assert!(harness.model.requests().is_empty());
+}
+
+#[tokio::test]
+async fn show_the_board_puts_the_ticket_files_on_the_screen_with_no_model_request() {
+    let mut harness = harness().await;
+    let specs = tempfile::tempdir().expect("a directory should open");
+    let issues = specs.path().join("e/issues");
+    fs::create_dir_all(&issues).expect("directories");
+    fs::write(issues.join("01-a.md"), "# 01: A\n\nStatus: in-progress\n").expect("writes");
+    harness.board_dir = specs.path().to_owned();
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, mut shown_to_orb) = mpsc::channel(16);
+    let (_events, from_orb) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
+    let service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    harness.panels = panels.clone();
+    let (release, released) = oneshot::channel();
+    release.send(()).expect("the receiver is held");
+    let mut speech = Some(speech_that_plays_until_released(released));
+
+    let shown = run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"Show the board.\n").await;
+    })
+    .await;
+
+    let Some(orb_protocol::ToOrb::ShowBoard(board)) = shown_to_orb.recv().await else {
+        panic!("the board is sent");
+    };
+    assert_eq!(board.doing().cards[0].title, "A");
+    assert_eq!(panels.shown(), Some(orb_protocol::PanelName::Board));
+    // Printed only: the screen is the answer.
+    assert!(notices(&shown).is_empty());
+    assert!(
+        speech
+            .expect("speech stays owned by the caller")
+            .calls
+            .is_empty()
+    );
+    assert!(
+        states(&shown).is_empty(),
+        "no model run, so no state change"
+    );
+    assert!(harness.model.requests().is_empty());
+    service.abort();
+}
+
+#[tokio::test]
+async fn with_no_ticket_files_jarvis_says_it_cannot_find_them() {
+    let mut harness = harness().await;
+    let (release, released) = oneshot::channel();
+    release.send(()).expect("the receiver is held");
+    let mut speech = Some(speech_that_plays_until_released(released));
+
+    let shown = run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"what's on the board\n").await;
+    })
+    .await;
+
+    let said = ["I cannot find the board's files."];
+    assert_eq!(notices(&shown), said);
+    assert_eq!(
+        speech.expect("speech stays owned by the caller").calls,
+        said
+    );
+    assert_eq!(harness.panels.shown(), None);
     assert!(harness.model.requests().is_empty());
 }
 
@@ -2973,6 +3062,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         &mut presenter,
         None,
         &panels,
+        Path::new(NO_BOARD),
         Some(link),
     )
     .await

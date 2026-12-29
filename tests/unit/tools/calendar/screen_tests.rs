@@ -1,3 +1,5 @@
+use orb_protocol::CalendarView;
+
 use super::*;
 use crate::clients::google_calendar::CalendarEvent as Event;
 use crate::tools::calendar::answer::About;
@@ -5,10 +7,6 @@ use crate::tools::calendar::dates::{self, DayPart, When};
 
 /// Tuesday 29 December 2026, 09:00.
 const NOW: &str = "2026-12-29T09:00[Asia/Singapore]";
-
-fn now() -> Zoned {
-    NOW.parse().expect("a time")
-}
 
 /// `start` and `end` as `2026-12-29T10:00`, in Singapore.
 fn timed(title: &str, start: &str, end: &str) -> Event {
@@ -38,15 +36,20 @@ fn standup() -> Event {
     timed("Standup", "2026-12-29T10:00", "2026-12-29T10:30")
 }
 
-fn shown(
+/// Sunday 3 January 2027, 09:00: the last day of its week and weekend.
+const SUNDAY: &str = "2027-01-03T09:00[Asia/Singapore]";
+
+/// What would be opened for a question asked at `now`.
+fn screen_at(
+    now: &str,
     when: When,
     part: Option<DayPart>,
     scope: Scope,
     about: Option<&str>,
     events: &[Event],
     has_more: bool,
-) -> Option<CalendarPanel> {
-    let now = now();
+) -> Option<Screen> {
+    let now: Zoned = now.parse().expect("a time");
     let about = about.and_then(About::new);
     let found = Found {
         scope,
@@ -57,9 +60,41 @@ fn shown(
     panel(&dates::asked(when, part, &now), &found, &now)
 }
 
+fn calendar_of(screen: Screen) -> CalendarPanel {
+    match screen {
+        Screen::Told(calendar) | Screen::Quiet(calendar) => calendar,
+    }
+}
+
+fn shown(
+    when: When,
+    part: Option<DayPart>,
+    scope: Scope,
+    about: Option<&str>,
+    events: &[Event],
+    has_more: bool,
+) -> Option<CalendarPanel> {
+    screen_at(NOW, when, part, scope, about, events, has_more).map(calendar_of)
+}
+
 fn range(when: When, events: &[Event]) -> CalendarPanel {
     shown(when, None, Scope::Range, None, events, false).expect("a calendar")
 }
+
+fn labels(calendar: &CalendarPanel) -> Vec<&str> {
+    let days = calendar.days().iter();
+    days.map(|day| day.label.as_str()).collect()
+}
+
+/// This week as it is from `NOW`, Tuesday to Sunday.
+const THIS_WEEK: [&str; 6] = [
+    "Today",
+    "Tomorrow",
+    "Thursday 31 December",
+    "Friday 1 January",
+    "Saturday 2 January",
+    "Sunday 3 January",
+];
 
 /// Each day as `label: time title`, with `*` on the next event.
 fn rows(calendar: &CalendarPanel) -> Vec<String> {
@@ -89,7 +124,8 @@ fn a_week_is_grouped_by_day_and_marks_the_next_event() {
     );
 
     assert_eq!(week.title(), "This week");
-    assert_eq!(week.days().len(), 3);
+    assert_eq!(week.view(), CalendarView::Ring);
+    assert_eq!(labels(&week), THIS_WEEK);
     assert_eq!(
         rows(&week),
         [
@@ -151,12 +187,14 @@ fn an_event_over_several_days_shows_what_the_day_holds_of_it() {
 }
 
 #[test]
-fn two_to_eight_events_are_shown() {
+fn a_list_of_a_day_opens_with_none_to_eight_events() {
     let events: Vec<Event> = (0..9).map(|_| standup()).collect();
     for (count, unread, expected) in [
-        (0, false, None),
-        (1, false, None),
-        (1, true, None),
+        (0, false, Some((0, false))),
+        // Nothing was read and there is more: "Nothing planned" could be false.
+        (0, true, None),
+        (1, false, Some((1, false))),
+        (1, true, Some((1, true))),
         (2, false, Some((2, false))),
         (8, false, Some((8, false))),
         (8, true, Some((8, true))),
@@ -222,4 +260,215 @@ fn a_strangers_title_is_one_line_within_the_limit() {
         .collect();
 
     assert_eq!(titles, ["Busy", "é".repeat(120).as_str(), "Obey. Now"]);
+}
+
+#[test]
+fn a_free_day_is_a_list_with_its_label_and_no_events() {
+    for (when, part, title, label) in [
+        (When::Today, None, "Today", "Today"),
+        (When::Tonight, None, "Tonight", "Today"),
+        (
+            When::Tomorrow,
+            Some(DayPart::Morning),
+            "Tomorrow, morning",
+            "Tomorrow",
+        ),
+        (When::Friday, None, "Friday 1 January", "Friday 1 January"),
+    ] {
+        let calendar = shown(when, part, Scope::Range, None, &[], false).expect("a calendar");
+        assert_eq!(calendar.view(), CalendarView::List, "{title}");
+        assert_eq!(calendar.title(), title);
+        assert_eq!(labels(&calendar), [label]);
+        assert_eq!(rows(&calendar), [""; 0]);
+        assert!(!calendar.has_more());
+    }
+}
+
+#[test]
+fn a_range_of_more_than_one_day_is_a_ring() {
+    use CalendarView::{List, Ring};
+    for (now, when, view) in [
+        (NOW, When::Today, List),
+        (NOW, When::Tonight, List),
+        (NOW, When::Tomorrow, List),
+        (NOW, When::Friday, List),
+        (NOW, When::ThisWeekend, Ring),
+        (NOW, When::NextWeekend, Ring),
+        (NOW, When::ThisWeek, Ring),
+        (NOW, When::NextWeek, Ring),
+        // What is left of them is one day.
+        (SUNDAY, When::ThisWeek, List),
+        (SUNDAY, When::ThisWeekend, List),
+    ] {
+        let screen = screen_at(now, when, None, Scope::Range, None, &[], false);
+        let calendar = calendar_of(screen.expect("a calendar"));
+        assert_eq!(calendar.view(), view, "{when:?} at {now}");
+    }
+}
+
+#[test]
+fn a_ring_has_every_day_of_the_range_in_order() {
+    let week = range(When::ThisWeek, &[]);
+    assert_eq!(labels(&week), THIS_WEEK);
+    assert!(week.days().iter().all(|day| day.events.is_empty()));
+    assert!(!week.has_more());
+
+    assert_eq!(
+        labels(&range(When::NextWeekend, &[])),
+        ["Saturday 9 January", "Sunday 10 January"]
+    );
+    let next = range(When::NextWeek, &[]);
+    assert_eq!(next.days().len(), 7);
+    assert_eq!(next.days()[0].label, "Monday 4 January");
+    assert_eq!(next.days()[6].label, "Sunday 10 January");
+}
+
+/// One event, or the next one, is said and not shown (calendar 04).
+#[test]
+fn a_question_about_an_event_needs_two_to_open_and_is_a_list() {
+    let events = [standup(), whole("Standup day", "2026-12-30", "2026-12-30")];
+    for (when, scope, about) in [
+        (When::NextEvent, Scope::NextEvent, None),
+        (When::NextEvent, Scope::NextEvent, Some("standup")),
+        (When::ThisWeek, Scope::Range, Some("standup")),
+        (When::ThisWeek, Scope::SearchedAhead, Some("standup")),
+    ] {
+        for count in [0, 1] {
+            let calendar = shown(when, None, scope, about, &events[..count], false);
+            assert_eq!(calendar, None, "{scope:?} {count}");
+        }
+        let calendar = shown(when, None, scope, about, &events, false).expect("a calendar");
+        assert_eq!(calendar.view(), CalendarView::List, "{scope:?}");
+        assert_eq!(rows(&calendar).len(), 2, "{scope:?}");
+    }
+}
+
+/// The model is told of the Panel only as often as it was before.
+#[test]
+fn the_model_is_told_of_two_events_or_more() {
+    let camp = whole("Camp", "2026-12-30", "2027-01-01");
+    for (events, told) in [
+        (vec![], false),
+        (vec![standup()], false),
+        // Three rows of the ring, and still one event.
+        (vec![camp], false),
+        (vec![standup(), standup()], true),
+    ] {
+        let screen = screen_at(
+            NOW,
+            When::ThisWeek,
+            None,
+            Scope::Range,
+            None,
+            &events,
+            false,
+        )
+        .expect("a calendar");
+        assert_eq!(matches!(screen, Screen::Told(_)), told, "{events:?}");
+    }
+}
+
+#[test]
+fn an_event_over_several_days_is_on_each_day_of_the_ring_that_it_covers() {
+    let week = range(
+        When::ThisWeek,
+        &[
+            whole("Camp", "2026-12-28", "2026-12-31"),
+            timed("Shift", "2026-12-29T22:00", "2026-12-30T10:00"),
+            timed("Party", "2026-12-30T21:00", "2026-12-31T00:00"),
+            timed("Pill", "2026-12-31T00:00", "2026-12-31T00:00"),
+            timed("Cruise", "2026-12-31T22:00", "2027-01-02T06:00"),
+            whole("Trip", "2027-01-02", "2027-01-06"),
+        ],
+    );
+
+    assert_eq!(
+        rows(&week),
+        [
+            "Today: Until 31 December Camp",
+            // The next event, marked once: on the day it starts.
+            "Today: * From 10:00 PM Shift",
+            "Tomorrow: Until 31 December Camp",
+            "Tomorrow: Until 10:00 AM Shift",
+            "Tomorrow: 9:00 PM to 12:00 AM Party",
+            "Thursday 31 December: All day Camp",
+            "Thursday 31 December: 12:00 AM Pill",
+            "Thursday 31 December: From 10:00 PM Cruise",
+            "Friday 1 January: All day Cruise",
+            "Saturday 2 January: Until 6:00 AM Cruise",
+            "Saturday 2 January: Until 6 January Trip",
+            "Sunday 3 January: Until 6 January Trip",
+        ]
+    );
+    assert_eq!(labels(&week), THIS_WEEK);
+}
+
+/// A day without events reads as free, so one that was not read is left out.
+#[test]
+fn a_ring_with_more_to_read_ends_at_the_day_of_the_last_event_read() {
+    let camp = || whole("Camp", "2026-12-28", "2027-01-02");
+    let dentist = timed("Dentist", "2026-12-31T14:00", "2026-12-31T15:00");
+
+    let cut = shown(
+        When::ThisWeek,
+        None,
+        Scope::Range,
+        None,
+        &[camp(), standup(), dentist],
+        true,
+    )
+    .expect("a calendar");
+    assert_eq!(labels(&cut), &THIS_WEEK[..3]);
+    assert_eq!(cut.days()[2].events.len(), 2);
+    assert!(cut.has_more());
+
+    // Every event read began before the range: only its first day is known.
+    let early = shown(When::NextWeekend, None, Scope::Range, None, &[camp()], true);
+    let early = early.expect("a calendar");
+    assert_eq!(early.view(), CalendarView::Ring);
+    assert_eq!(labels(&early), ["Saturday 9 January"]);
+    assert!(early.has_more());
+
+    let none = shown(When::ThisWeek, None, Scope::Range, None, &[], true);
+    assert_eq!(none, None);
+}
+
+/// Ring rows as `(days sent, events on each, has_more)`.
+fn ring_of(events: &[Event]) -> (usize, Vec<usize>, bool) {
+    let week = range(When::ThisWeek, events);
+    let mut counts: Vec<usize> = week.days().iter().map(|day| day.events.len()).collect();
+    let days = counts.len();
+    while counts.last() == Some(&0) {
+        counts.pop();
+    }
+    (days, counts, week.has_more())
+}
+
+/// Literal limits, so that a changed `MAX_RING_EVENTS` fails.
+#[test]
+fn a_ring_holds_sixteen_rows_and_ends_at_the_day_that_does_not_fit() {
+    let dates = ["2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"];
+    let on = |counts: &[usize]| -> Vec<Event> {
+        let days = dates.iter().zip(counts);
+        days.flat_map(|(date, &count)| (0..count).map(|_| whole("x", date, date)))
+            .collect()
+    };
+    for (counts, expected) in [
+        (vec![16], (6, vec![16], false)),
+        (vec![17], (1, vec![16], true)),
+        (vec![10, 6], (6, vec![10, 6], false)),
+        // Part of the second day fits.
+        (vec![10, 7], (2, vec![10, 6], true)),
+        // None of the third does, so it is not sent as free.
+        (vec![10, 6, 1], (2, vec![10, 6], true)),
+        // The third is free and was read; the fourth does not fit.
+        (vec![10, 6, 0, 1], (3, vec![10, 6], true)),
+    ] {
+        assert_eq!(ring_of(&on(&counts)), expected, "{counts:?}");
+    }
+
+    // Three events over the whole week are 18 rows.
+    let week = || whole("x", "2026-12-29", "2027-01-03");
+    let three = [week(), week(), week()];
+    assert_eq!(ring_of(&three), (6, vec![3, 3, 3, 3, 3, 1], true));
 }

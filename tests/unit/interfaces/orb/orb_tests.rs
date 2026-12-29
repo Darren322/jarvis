@@ -466,6 +466,22 @@ async fn a_panel_closed_from_a_websocket_client_reaches_the_handle_and_not_the_t
     .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_panel_touched_from_a_websocket_client_reaches_the_handle_and_not_the_tap_queue() {
+    serving(async |served| {
+        let mut browser = Browser::connect(served.address).await;
+        assert_eq!(browser.read().await, state(OrbState::Idle));
+
+        browser.send(r#"{"type":"panel_touched"}"#).await;
+        assert_eq!(
+            timeout(WAIT, served.handle.from_orb.recv()).await,
+            Ok(Some(FromOrb::PanelTouched {}))
+        );
+        assert!(served.taps.try_recv().is_err());
+    })
+    .await;
+}
+
 fn timer_list(ids: &[u64]) -> ToOrb {
     ToOrb::Timers {
         timers: ids
@@ -557,6 +573,7 @@ fn each_message_from_an_orb_goes_to_exactly_one_queue() {
     let cases = [
         (FromOrb::Tap {}, 1, 0, 0),
         (FromOrb::PanelClosed {}, 0, 0, 1),
+        (FromOrb::PanelTouched {}, 0, 0, 1),
         (FromOrb::ConfirmTimer { id: 1 }, 0, 1, 0),
         (FromOrb::RejectTimer { id: 1 }, 0, 1, 0),
         (FromOrb::CancelTimer { id: 1 }, 0, 1, 0),

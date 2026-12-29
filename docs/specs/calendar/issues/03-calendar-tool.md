@@ -1,6 +1,6 @@
 # 03: The `calendar` tool
 
-Status: ready-for-human (Darren asks C1 to C6 about his real calendar, after the deploy)
+Status: done
 Stories: US1, US2
 Blocked by: 02; the last criterion also by 01
 Assignee: Sonnet agent (2026-12-29)
@@ -38,7 +38,7 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
 - [x] With no login file, the tools and the whole request are byte for byte what they are today.
 - [x] `scripts/verify.sh` passes.
 - [x] On the Pi, with a fake calendar: C1 to C6 with Darren's facts and with an empty database, and the full model check with the ninth tool.
-- [ ] Darren asks C1 to C6 about his real calendar.
+- [x] Darren asks C1 to C6 about his real calendar.
 
 ## Comments
 
@@ -84,3 +84,5 @@ Traces to: Q3, Q4, Q5, Q6, P1, P2, P4
   - Events marked "free" in Google Calendar count as busy.
   - All-day events could show on the wrong day if the Google calendar's time zone is not the Pi's.
 - 2026-12-29, on the Pi at `b27cb5f`: the scored list (`scripts/model-check/`) got 92 of 92 right, 0 not run, in 6 min 23 s. Its calendar questions ran on an empty database. With Darren's facts, 16 of 16 were right (C1 to C6, next weekend, flights, lunch on Friday, a refused date, the next meeting's place), on `caaea1d`.
+
+- 2026-12-29: Darren asked Jarvis about his real calendar: "ok calendar and cc work".

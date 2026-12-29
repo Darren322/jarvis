@@ -11,8 +11,8 @@ use crate::clients::{
     remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText,
 };
 use crate::config::{
-    AppConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig, PanelConfig,
-    TtsConfig,
+    AppConfig, BoardConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig,
+    PanelConfig, TtsConfig,
 };
 use crate::error_chain::error_chain;
 use crate::features::{
@@ -65,6 +65,7 @@ pub struct App {
     orb_config: OrbConfig,
     cue_config: CueConfig,
     panel_config: PanelConfig,
+    board_config: BoardConfig,
     /// Taken once by `run`; the tool holds a clone of this handle.
     panels: PanelHandle,
     /// Taken once by `run`.
@@ -130,6 +131,7 @@ impl App {
             orb_config: config.orb.clone(),
             cue_config: config.cues.clone(),
             panel_config: config.panel.clone(),
+            board_config: config.board.clone(),
             panels,
             panel_inbox: Mutex::new(Some(panel_inbox)),
             timers,
@@ -355,6 +357,7 @@ impl App {
                 &mut presenter,
                 self.listener.as_ref(),
                 &self.panels,
+                &self.board_config.dir,
                 timer_link,
             ) => result,
             never = serve_orb => match never {},

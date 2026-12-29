@@ -1,9 +1,28 @@
 # The work board
 
-Status: parked
-Resume here: the clickable prototype is done (2026-12-29, `notes/work-board-prototype/index.html` on the Mac, made-up cards). Next: Darren tries it, then the grilling, then ticket files. UI work goes to an Opus agent.
+Status: active
+Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are being built. Moving cards, pull requests and Yes or No (C to F) still need a grilling. UI work goes to an Opus agent.
 
-**Nothing below is settled:** every row is a recommendation.
+## Settled for the first version (Darren, 2026-12-29)
+
+After trying the prototype he asked to "integrate the new UI with the calendar, and the board", and chose:
+
+| ID | Decision |
+| --- | --- |
+| B1 | **To do holds tickets and planned specs.** A spec that is parked and has no ticket files is one card, so the board shows the planned work from the first day. |
+| B2 | **Look and open only.** Columns scroll, a tap opens a card with its goal and its checks. Nothing is written. |
+| B3 | **Three columns side by side:** To do, In progress, For you. Done is a count at the bottom. |
+
+Claude's choices that follow from these, easy to change:
+
+| ID | Choice |
+| --- | --- |
+| B4 | Columns by `Status:`: `needs-triage` and `ready-for-agent` are To do; `in-progress` and `claimed` are In progress; `ready-for-human`, `needs-info` and `in-review` are For you, because each waits for Darren; `done` and `resolved` are only counted; `wontfix` is left out. |
+| B5 | It closes like the stats: by voice, by a tap outside, or 30 seconds after the last touch. |
+| B6 | It opens with a phrase ("show the board"), without the model. No new tool, so what Gemma reads does not change. |
+| B7 | It reads the ticket files on the Pi, and says of which day they are (W7). They change there only with a deploy. |
+
+**Nothing in the rest of this file is settled:** every row is a recommendation.
 
 ## Problem Statement
 
@@ -29,12 +48,17 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 | W6 | **Moving Panels around** comes last. One Panel shows at a time today, so there is nothing to arrange until two can show side by side. |
 | W7 | **The Pi has no copy of `docs/` that is up to date** unless it is deployed. The board reads the checkout on the Pi first, and says how old it is. |
 
+## Tickets
+
+- 01: [Read the ticket files and send the board](issues/01-read-and-send-the-board.md)
+- 02: [The board on the screen](issues/02-the-board-on-the-screen.md)
+
 ## Proposed tickets
 
 | | Ticket | Needs |
 | --- | --- | --- |
-| A | A clickable prototype with made-up cards | Nothing |
-| B | Read the ticket files into a board, show it, open a card | The grilling |
+| A | A clickable prototype with made-up cards | Done 2026-12-29 |
+| B | Read the ticket files into a board, show it, open a card | Now 01 and 02 |
 | C | Drag a card, checked and written by Jarvis | B, panel-touch A |
 | D | Pull requests as cards, with their checks | B |
 | E | Yes or no on a change | D, self-change |
@@ -43,9 +67,8 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 ## Needs from Darren
 
 - What he wants to do with a card besides moving it.
-- **Three columns or one?** In the prototype `#columns` shows three states at once and `#swipe` shows one large list under four tabs. The builder prefers one column: beside running timers the Panel is 432 px wide, and three columns then drop to 14 px titles that are cut.
-- Does the board close by itself after 30 seconds and on a tap outside, as the stats do? A drag that misses ends outside.
-- Does Done belong on the small screen?
+- Three columns or one: settled (B3). In the prototype `#columns` shows three states at once and `#swipe` shows one large list under four tabs. The builder prefers one column: beside running timers the Panel is 432 px wide, and three columns then drop to 14 px titles that are cut.
+- Whether 30 seconds after the last touch is long enough to read a card (B5).
 - Does the order inside a column mean anything? The ticket files hold none.
 - Where does a proposed change go after No?
 

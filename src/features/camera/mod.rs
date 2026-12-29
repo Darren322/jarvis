@@ -72,9 +72,13 @@ impl CameraUnavailable {
 pub(crate) fn is_camera(shown: Option<&ShownPanel>) -> bool {
     match shown {
         Some(ShownPanel::Camera) => true,
-        Some(ShownPanel::Stats | ShownPanel::Built { .. } | ShownPanel::Calendar { .. }) | None => {
-            false
-        }
+        Some(
+            ShownPanel::Stats
+            | ShownPanel::Built { .. }
+            | ShownPanel::Calendar { .. }
+            | ShownPanel::Board,
+        )
+        | None => false,
     }
 }
 

@@ -1,3 +1,4 @@
+mod board;
 mod calendar;
 mod cues;
 mod embedding;
@@ -13,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use board::BoardConfig;
 pub use calendar::CalendarConfig;
 pub use cues::{CueConfig, CueVolume};
 pub use embedding::EmbeddingConfig;
@@ -38,6 +40,7 @@ pub struct AppConfig {
     pub panel: PanelConfig,
     /// `None` when no Calendar login file is named.
     pub calendar: Option<CalendarConfig>,
+    pub board: BoardConfig,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,6 +102,7 @@ impl AppConfig {
             cues: CueConfig::from_env(&current_dir),
             panel: PanelConfig::from_env()?,
             calendar: CalendarConfig::from_env(&current_dir),
+            board: BoardConfig::from_env(&current_dir),
         })
     }
 }
