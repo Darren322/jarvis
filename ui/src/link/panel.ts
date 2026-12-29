@@ -3,13 +3,14 @@
  * D2, D8); this only follows its messages.
  */
 
-import type { BoardPanel, BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
+import { applyBoard, type BoardView, openBoard } from './board';
+import type { BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
 
 /**
  * No Panel, the stats Dashboard with its latest reading (`null` until the first
  * one arrives), the camera (its picture comes from `/camera`, not from here),
  * a built Panel with its parts and the latest reading its gauges show, the
- * calendar with its events, or the board with its cards.
+ * calendar with its events, or the board with its cards and the changes Jarvis has not answered.
  */
 export type PanelView =
   | { readonly kind: 'none' }
@@ -17,7 +18,7 @@ export type PanelView =
   | { readonly kind: 'camera' }
   | { readonly kind: 'built'; readonly panel: BuiltPanel; readonly reading: Stats | null }
   | { readonly kind: 'calendar'; readonly panel: CalendarPanel }
-  | { readonly kind: 'board'; readonly panel: BoardPanel };
+  | { readonly kind: 'board'; readonly view: BoardView };
 
 export const NO_PANEL: PanelView = { kind: 'none' };
 
@@ -35,7 +36,8 @@ function opened(panel: NamedPanel): PanelView {
  * The Panel after one message. ShowPanel opens with no reading, so a reopened
  * Dashboard never shows an old one; showing the Panel already open changes
  * nothing. ShowBuiltPanel always opens its own parts, with no reading, and
- * ShowCalendar and ShowBoard their own events and cards.
+ * ShowCalendar its own events. ShowBoard opens its cards, or updates the board
+ * that shows.
  * HidePanel closes it. A reading counts only while the Dashboard or a built
  * Panel shows. Returns `view` itself when nothing changes.
  */
@@ -48,7 +50,10 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
     case 'show_calendar':
       return { kind: 'calendar', panel: message.panel };
     case 'show_board':
-      return { kind: 'board', panel: message.panel };
+      return {
+        kind: 'board',
+        view: view.kind === 'board' ? applyBoard(view.view, { type: 'sent', panel: message.panel }) : openBoard(message.panel),
+      };
     case 'hide_panel':
       return NO_PANEL;
     case 'stats':

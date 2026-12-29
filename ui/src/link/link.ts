@@ -2,8 +2,9 @@
  * The UI's connection to Jarvis: one WebSocket on localhost.
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
- * store and sends a Tap, an OpenPanel, a PanelClosed or a PanelTouched when asked. It holds no logic about
- * what a tap means (jarvis-ui D2). The store has two parts:
+ * store and sends a Tap, an OpenPanel, a PanelClosed, a PanelTouched, or a
+ * change to a timer or a card when asked. It holds no logic about what a tap
+ * means (jarvis-ui D2). The store has three parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
@@ -12,15 +13,17 @@
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers.
  *
- * Nothing polls. There are two timers, each for one wait: the reconnect timer,
- * started when a connection closes or fails, and the one that ends the wait for
- * a Panel the menu asked for.
+ * Nothing polls. There are three timers, each for one wait: the reconnect timer,
+ * started when a connection closes or fails, the one that ends the wait for a
+ * Panel the menu asked for, and the board's, for whatever is over next there.
  */
 
+import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
-  type BoardPanel,
+  type BoardCheck,
+  type BoardPlace,
   type BuiltPanel,
   type CalendarPanel,
   encodeFromOrb,
@@ -124,8 +127,12 @@ export interface PanelSource {
   readonly builtPanel?: BuiltPanel | null;
   /** The calendar's events while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly calendarPanel?: CalendarPanel | null;
-  /** The board's cards while it shows; otherwise `null` (or absent, for a source that never shows one). */
-  readonly boardPanel?: BoardPanel | null;
+  /** The board and the changes that wait for Jarvis while it shows; otherwise `null` (or absent, for a source that never shows one). */
+  readonly boardView?: BoardView | null;
+  /** Darren carried a card to another place on the board. It shows there at once; Jarvis decides. */
+  readonly moveCard: (card: string, to: BoardPlace) => void;
+  /** Darren ticked a check of a card, or took the tick away. */
+  readonly tickCheck: (card: string, check: BoardCheck, met: boolean) => void;
   /** Whether Jarvis is there to open a Panel. */
   readonly isConnected: boolean;
   /** The Panel the menu asked for last, while Jarvis has not answered; otherwise `null`. */
@@ -174,6 +181,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   #panel: PanelView = NO_PANEL;
   /** The Panel the menu asked for, and the timer that ends the wait for it. */
   #opening: { readonly panel: MenuPanel; readonly timer: ReturnType<typeof setTimeout> } | null = null;
+  #boardTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #panelListeners = new Set<() => void>();
   #timers: ShownTimers = NO_TIMERS;
   readonly #timerListeners = new Set<() => void>();
@@ -226,8 +234,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     return this.#panel.kind === 'calendar' ? this.#panel.panel : null;
   }
 
-  get boardPanel(): BoardPanel | null {
-    return this.#panel.kind === 'board' ? this.#panel.panel : null;
+  get boardView(): BoardView | null {
+    return this.#panel.kind === 'board' ? this.#panel.view : null;
   }
 
   get shownTimers(): ShownTimers {
@@ -324,6 +332,20 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     return this.#send({ type: 'panel_touched' });
   };
 
+  /**
+   * Sends one MoveCard and shows the card there until Jarvis answers. Returns
+   * false and does nothing without a board, or when the card is there already.
+   */
+  readonly moveCard = (card: string, to: BoardPlace): boolean =>
+    this.#changeBoard({ type: 'move', id: card, to, nowMs: performance.now() }, { type: 'move_card', card, to });
+
+  /** Sends one TickCheck and shows it until Jarvis answers. Returns false and does nothing without a board or such a card. */
+  readonly tickCheck = (card: string, check: BoardCheck, met: boolean): boolean =>
+    this.#changeBoard(
+      { type: 'tick', id: card, check, met, nowMs: performance.now() },
+      { type: 'tick_check', card, number: check.number, met },
+    );
+
   /** Sends one ConfirmTimer with `id` if connected; returns false and sends nothing otherwise. */
   readonly confirmTimer = (id: number): boolean => this.#send({ type: 'confirm_timer', id });
 
@@ -353,7 +375,45 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
       this.#touchedAt = Number.NEGATIVE_INFINITY;
     }
     this.#panel = next;
+    this.#awaitBoard();
     this.#notifyPanel();
+  }
+
+  /** Changes the board that shows, if `event` does and `message` can be sent. */
+  #changeBoard(event: BoardEvent, message: FromOrb): boolean {
+    if (this.#panel.kind !== 'board') {
+      return false;
+    }
+    const view = applyBoard(this.#panel.view, event);
+    if (view === this.#panel.view || !this.#send(message)) {
+      return false;
+    }
+    this.#setPanel({ kind: 'board', view });
+    return true;
+  }
+
+  /** What Jarvis or the clock does to the board. Nothing without one. */
+  #updateBoard(event: BoardEvent): void {
+    if (this.#panel.kind === 'board') {
+      const view = applyBoard(this.#panel.view, event);
+      this.#setPanel(view === this.#panel.view ? this.#panel : { kind: 'board', view });
+    }
+  }
+
+  /** Waits for what is over next on the board, and for nothing without one. */
+  #awaitBoard(): void {
+    if (this.#boardTimer !== null) {
+      clearTimeout(this.#boardTimer);
+      this.#boardTimer = null;
+    }
+    const deadline = this.#panel.kind === 'board' ? nextDeadline(this.#panel.view) : null;
+    if (deadline !== null) {
+      // Rounded up, so it never wakes a moment before there is something to do.
+      const wait = Math.max(0, Math.ceil(deadline - performance.now()));
+      this.#boardTimer = setTimeout(() => {
+        this.#updateBoard({ type: 'time', nowMs: performance.now() });
+      }, wait);
+    }
   }
 
   #notifyPanel(): void {
@@ -372,9 +432,12 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     return true;
   }
 
-  /** The Panel after a message, and the end of the wait for one unless it is only a reading. Notifies at most once. */
+  /** The Panel after a message, and the end of the wait for one unless it only updates what shows. Notifies at most once. */
   #receivePanel(message: PanelMessage): void {
-    const hasAnswered = message.type !== 'stats' && this.#endOpening();
+    const isUpdate =
+      message.type === 'stats' ||
+      (message.type === 'show_board' && this.#panel.kind === 'board' && this.#opening?.panel !== 'board');
+    const hasAnswered = !isUpdate && this.#endOpening();
     const next = applyPanelMessage(this.#panel, message);
     if (next !== this.#panel) {
       this.#setPanel(next);
@@ -430,6 +493,9 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
         case 'hide_panel':
         case 'stats':
           this.#receivePanel(message);
+          return;
+        case 'board_refused':
+          this.#updateBoard({ type: 'refused', id: message.card, reason: message.reason, nowMs: performance.now() });
           return;
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });

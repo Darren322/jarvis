@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { shownBoard } from '../../src/link/board';
 import { CAMERA_URL, cameraUrl, JARVIS_PORT, JARVIS_URL, JarvisLink, RECONNECT_DELAY } from '../../src/link/link';
 import { latest, socketFactory } from './fakeSocket';
 
@@ -217,16 +218,16 @@ describe('the Panel', () => {
     const { link, sockets } = connectedLink();
     const socket = latest(sockets);
     socket.receive(
-      '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}',
+      '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}',
     );
     const empty = { total: 0, cards: [] };
-    const card = { area: 'Planned', title: 'Touching the Panels', note: null, goal: null, checks: [], met: 0, total: 0 };
-    expect([link.shownPanel, link.boardPanel]).toEqual([
+    const card = { id: 'panel-touch', area: 'Planned', title: 'Touching the Panels', note: null, goal: null, checks: [], met: 0, total: 0 };
+    expect([link.shownPanel, link.boardView?.sent]).toEqual([
       'board',
-      { asOf: 'Files of today', todo: { total: 1, cards: [card] }, doing: empty, waiting: empty, done: 70 },
+      { asOf: 'Files of today', todo: { total: 1, cards: [card] }, doing: empty, waiting: empty, done: empty, bin: empty },
     ]);
     socket.receive(SHOW_STATS);
-    expect([link.shownPanel, link.boardPanel]).toEqual(['stats', null]);
+    expect([link.shownPanel, link.boardView]).toEqual(['stats', null]);
   });
 
   test('a dropped connection hides the Panel and drops the reading', () => {
@@ -538,5 +539,99 @@ describe('timers', () => {
     expect(answers()).toEqual([false, false, false]);
     expect(latest(sockets).sent).toEqual([]);
     link.stop();
+  });
+});
+
+describe('the board', () => {
+  const RENAME = { id: 'timers/11', area: 'Timers 11', title: 'Rename a timer', checks: [{ number: 3, text: 'It shows', met: false }], met: 0, total: 1 };
+  const none = { total: 0, cards: [] };
+  const board = (place: string, card: object = RENAME) =>
+    JSON.stringify({ type: 'show_board', as_of: 'Files of today', todo: none, doing: none, waiting: none, done: none, bin: none, [place]: { total: 1, cards: [card] } });
+  const REFUSED = '{"type":"board_refused","card":"timers/11","reason":"No."}';
+
+  function withBoard() {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(board('todo'));
+    let changes = 0;
+    link.subscribePanel(() => {
+      changes += 1;
+    });
+    /** Where the card shows. */
+    const where = () => {
+      const view = link.boardView;
+      const shown = view === null ? null : shownBoard(view);
+      return shown === null ? null : (['todo', 'doing', 'waiting', 'done', 'bin'] as const).filter((place) => shown[place].cards.length === 1);
+    };
+    return { link, socket, where, changes: () => changes };
+  }
+
+  test('a move is sent once and shows at once; the board that answers it leaves nothing to wait for', () => {
+    const { link, socket, where, changes } = withBoard();
+    expect(link.moveCard('timers/11', 'doing')).toBe(true);
+    expect([socket.sent, where(), changes(), vi.getTimerCount()]).toEqual([['{"type":"move_card","card":"timers/11","to":"doing"}'], ['doing'], 1, 1]);
+    socket.receive(board('doing'));
+    expect([where(), vi.getTimerCount()]).toEqual([['doing'], 0]);
+  });
+
+  test('a tick is sent with the number of the check in its file, and shows at once', () => {
+    const { link, socket } = withBoard();
+    expect(link.tickCheck('timers/11', { number: 3, text: 'It shows', met: false }, true)).toBe(true);
+    expect([socket.sent, link.boardView && shownBoard(link.boardView).todo.cards[0]?.met]).toEqual([
+      ['{"type":"tick_check","card":"timers/11","number":3,"met":true}'],
+      1,
+    ]);
+  });
+
+  test('a move to where the card is, of a card that is not there, or without a board sends nothing', () => {
+    const { link, socket } = withBoard();
+    expect([link.moveCard('timers/11', 'todo'), link.moveCard('timers/12', 'doing')]).toEqual([false, false]);
+    socket.receive(HIDE_PANEL);
+    expect([link.moveCard('timers/11', 'doing'), link.tickCheck('timers/11', { number: 3, text: '', met: false }, true), socket.sent]).toEqual([false, false, []]);
+  });
+
+  test('without an answer the card is back after 3 s, and the reason goes 6 s later', () => {
+    const { link, where } = withBoard();
+    link.moveCard('timers/11', 'doing');
+    vi.advanceTimersByTime(2999);
+    expect(where()).toEqual(['doing']);
+    vi.advanceTimersByTime(1);
+    expect([where(), link.boardView?.refusal?.reason]).toEqual([['todo'], null]);
+    vi.advanceTimersByTime(5999);
+    expect(link.boardView?.refusal).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect([link.boardView?.refusal, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test('a refusal takes the move back; without a board it is nothing and opens nothing', () => {
+    const { link, socket, where } = withBoard();
+    link.moveCard('timers/11', 'done');
+    socket.receive(REFUSED);
+    expect([where(), link.boardView?.refusal?.reason]).toEqual([['todo'], 'No.']);
+    link.closePanel();
+    socket.receive(REFUSED);
+    expect([link.shownPanel, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test.each<[string, (parts: ReturnType<typeof withBoard>) => void]>([
+    ['closed', ({ link }) => link.closePanel()],
+    ['replaced', ({ socket }) => socket.receive(SHOW_STATS)],
+    ['left behind by a stop', ({ link }) => link.stop()],
+  ])('a board that is %s forgets what waited: no timer is left, and the next one starts anew', (_, leave) => {
+    const parts = withBoard();
+    parts.link.moveCard('timers/11', 'bin');
+    leave(parts);
+    expect([parts.link.boardView, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test('an update does not end the wait for another Panel the menu asked for, a refusal neither; the Panel does', () => {
+    const { link, socket } = withBoard();
+    link.openPanel('calendar');
+    socket.receive(board('doing'));
+    socket.receive(REFUSED);
+    expect(link.openingPanel).toBe('calendar');
+    link.openPanel('board');
+    socket.receive(board('doing'));
+    expect(link.openingPanel).toBeNull();
   });
 });

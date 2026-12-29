@@ -26,8 +26,10 @@
  *   `-4`, `-6` and `-8`; or as a ring of days: `ring-week`, `ring-empty`,
  *   `ring-weekend`, `ring-rest`, `ring-eight-today`, `ring-sixteen-today`,
  *   `ring-longest`, `ring-has-more`, `ring-eight-days`, `ring-one-day`.
- * - `board`: the board's cards, one of `BOARDS` in `fixtures.ts`: `few` (default), `empty`,
- *   `full` (12 cards in each column, and more not sent) or `longest`.
+ * - `board`: the board's cards, one of `BOARDS` in `fixtures.ts`: `few` (default, with 80 done), `empty`,
+ *   `full` (12 cards in each column, and more not sent) or `longest`. A pretend
+ *   Jarvis (`pretendJarvis.ts`) answers what is done with them.
+ * - `answers`: how he does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  * - `busy`: `board`, `calendar`, `stats` or `camera`: the menu waits for that Panel.
  *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
  * - `font`: a CSS font-family for the Panel, to try a wider font than this
@@ -39,13 +41,14 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Display } from '../link/display';
-import type { OrbSource, PanelSource, TimerSource } from '../link/link';
+import { JarvisLink, type OrbSource, type PanelSource, type TimerSource } from '../link/link';
 import type { MenuPanel, PanelName } from '../link/protocol';
 import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
 import { type FrameScheduler, Orb } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
 import { BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
+import { isAnswers, PretendJarvis } from './pretendJarvis';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
 const DEFAULT_LEVEL = 0.08;
@@ -114,12 +117,13 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     stats,
     builtPanel: panel === 'built' ? BUILT_PANEL : null,
     calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
-    boardPanel: panel === 'board' ? (BOARDS[params.get('board') ?? 'few'] ?? null) : null,
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
     openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),
     closePanel: () => console.info('{"type":"panel_closed"}'),
     touchPanel: () => console.info('{"type":"panel_touched"}'),
+    moveCard: () => undefined,
+    tickCheck: () => undefined,
   };
 }
 
@@ -135,6 +139,21 @@ function fixedTimers(name: string | null): TimerSource {
     rejectTimer: log('reject_timer'),
     cancelTimer: log('cancel_timer'),
   };
+}
+
+/** The board changes, so it comes over a real link, from a pretend Jarvis. */
+function boardSource(timers: string | null, params: URLSearchParams): OrbSource & PanelSource & TimerSource {
+  const answers = params.get('answers');
+  const board = BOARDS[params.get('board') ?? 'few'];
+  if (board === undefined) {
+    throw new Error('no such board in fixtures.ts');
+  }
+  const { shownTimers } = fixedTimers(timers);
+  const link = new JarvisLink({
+    createSocket: () => new PretendJarvis(board, shownTimers.timers, isAnswers(answers) ? answers : 'yes'),
+  });
+  link.start();
+  return link;
 }
 
 const params = new URLSearchParams(window.location.search);
@@ -167,7 +186,11 @@ const timersParam = params.get('timers');
 const screen =
   panel !== null || timersParam !== null ? (
     <Screen
-      source={{ ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }}
+      source={
+        panel === 'board'
+          ? boardSource(timersParam, params)
+          : { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }
+      }
       onTap={() => undefined}
       createRenderer={createOrbRenderer}
       frames={frames}

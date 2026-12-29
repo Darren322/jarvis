@@ -417,9 +417,59 @@ describe('the calendar', () => {
 });
 
 describe('the board', () => {
-  // The same line as A_BOARD in crates/orb-protocol/tests/board_panel_tests.rs.
+  // The lines of work-board 03, word for word: the contract with Jarvis.
+  const TICKET_BOARD =
+    '{"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":1,"cards":[{"id":"work-board/01-read-and-send-the-board","area":"The work board 01","title":"Read the ticket files and send the board","goal":"a board.","checks":[{"number":2,"text":"It opens","met":true}],"met":1,"total":1}]},"bin":{"total":0,"cards":[]}}';
+
+  test("the ticket's board parses", () => {
+    const empty = { total: 0, cards: [] };
+    expect(parseToOrb(TICKET_BOARD)).toEqual({
+      type: 'show_board',
+      panel: {
+        asOf: 'Files of 29 December',
+        todo: {
+          total: 1,
+          cards: [{ id: 'panel-touch', area: 'Planned', title: 'Touching the Panels', note: 'Not planned in detail yet', goal: null, checks: [], met: 0, total: 0 }],
+        },
+        doing: empty,
+        waiting: empty,
+        done: {
+          total: 1,
+          cards: [
+            {
+              id: 'work-board/01-read-and-send-the-board',
+              area: 'The work board 01',
+              title: 'Read the ticket files and send the board',
+              note: null,
+              goal: 'a board.',
+              checks: [{ number: 2, text: 'It opens', met: true }],
+              met: 1,
+              total: 1,
+            },
+          ],
+        },
+        bin: empty,
+      },
+    });
+  });
+
+  test("the ticket's refusal parses, and its move and tick are sent exactly so", () => {
+    const card = 'work-board/02-the-board-on-the-screen';
+    expect(parseToOrb('{"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}')).toEqual({
+      type: 'board_refused',
+      card,
+      reason: 'Not done yet. 2 checks are still open.',
+    });
+    expect(encodeFromOrb({ type: 'move_card', card, to: 'doing' })).toBe(
+      '{"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}',
+    );
+    expect(encodeFromOrb({ type: 'tick_check', card, number: 3, met: true })).toBe(
+      '{"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}',
+    );
+  });
+
   const A_BOARD =
-    '{"type":"show_board","as_of":"Files of 29 December","todo":{"total":3,"cards":[{"area":"Timers 11","title":"Rename a running timer","goal":"A running timer can get another name.","checks":[{"text":"The new name shows at once","met":false}],"met":0,"total":1},{"area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":1,"cards":[{"area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"text":"Darren has seen it","met":false},{"text":"It opens over the camera","met":true}],"met":1,"total":2}]},"done":70}';
+    '{"type":"show_board","as_of":"Files of 29 December","todo":{"total":3,"cards":[{"id":"timers/11-rename","area":"Timers 11","title":"Rename a running timer","goal":"A running timer can get another name.","checks":[{"number":1,"text":"The new name shows at once","met":false}],"met":0,"total":1},{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":1,"cards":[{"id":"calendar/04-the-panel","area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"number":2,"text":"Darren has seen it","met":false},{"number":1,"text":"It opens over the camera","met":true}],"met":1,"total":2}]},"done":{"total":70,"cards":[]},"bin":{"total":0,"cards":[]}}';
 
   test('the wire example parses, an absent note or goal as null', () => {
     expect(parseToOrb(A_BOARD)).toEqual({
@@ -430,15 +480,16 @@ describe('the board', () => {
           total: 3,
           cards: [
             {
+              id: 'timers/11-rename',
               area: 'Timers 11',
               title: 'Rename a running timer',
               note: null,
               goal: 'A running timer can get another name.',
-              checks: [{ text: 'The new name shows at once', met: false }],
+              checks: [{ number: 1, text: 'The new name shows at once', met: false }],
               met: 0,
               total: 1,
             },
-            { area: 'Planned', title: 'Touching the Panels', note: 'Not planned in detail yet', goal: null, checks: [], met: 0, total: 0 },
+            { id: 'panel-touch', area: 'Planned', title: 'Touching the Panels', note: 'Not planned in detail yet', goal: null, checks: [], met: 0, total: 0 },
           ],
         },
         doing: { total: 0, cards: [] },
@@ -446,31 +497,40 @@ describe('the board', () => {
           total: 1,
           cards: [
             {
+              id: 'calendar/04-the-panel',
               area: 'Google Calendar 04',
               title: 'The Calendar Panel',
               note: 'Darren sees it on the real screen',
               goal: 'a Panel made for events.',
               checks: [
-                { text: 'Darren has seen it', met: false },
-                { text: 'It opens over the camera', met: true },
+                { number: 2, text: 'Darren has seen it', met: false },
+                { number: 1, text: 'It opens over the camera', met: true },
               ],
               met: 1,
               total: 2,
             },
           ],
         },
-        done: 70,
+        done: { total: 70, cards: [] },
+        bin: { total: 0, cards: [] },
       },
     });
   });
 
   // Each replaces the first match in the valid line.
   test.each([
-    [',"done":70', ''],
-    ['"done":70', '"done":-1'],
-    ['"done":70', '"done":1.5'],
-    ['"done":70', '"done":"70"'],
-    ['"done":70', '"done":70,"left":1'],
+    [',"done":{"total":70,"cards":[]}', ''],
+    [',"bin":{"total":0,"cards":[]}', ''],
+    ['"done":{"total":70,"cards":[]}', '"done":70'],
+    ['"done":{"total":70', '"done":{"total":-1'],
+    ['"done":{"total":70', '"done":{"total":1.5'],
+    ['"done":{"total":70', '"done":{"total":"70"'],
+    ['"bin":', '"left":1,"bin":'],
+    ['"id":"timers/11-rename",', ''],
+    ['"id":"timers/11-rename"', '"id":11'],
+    ['"number":1,', ''],
+    ['"number":1', '"number":"1"'],
+    ['"number":1', '"number":1.5'],
     ['"as_of":"Files of 29 December",', ''],
     ['"as_of":"Files of 29 December"', '"as_of":null'],
     ['"doing":{"total":0,"cards":[]},', ''],
@@ -480,13 +540,13 @@ describe('the board', () => {
     ['{"total":0,"cards":[]}', '{"total":0,"cards":{}}'],
     ['{"total":0,"cards":[]}', '{"total":1,"cards":[null]}'],
     ['"area":"Timers 11",', ''],
-    ['"area":"Timers 11"', '"area":"Timers 11","id":1'],
+    ['"area":"Timers 11"', '"area":"Timers 11","file":1'],
     ['"title":"Rename a running timer",', ''],
     ['"goal":"A running timer can get another name."', '"goal":null'],
     ['"note":"Not planned in detail yet"', '"note":null'],
     ['"met":false}', '"met":false,"x":1}'],
     ['"met":false}', '"met":0}'],
-    ['{"text":"The new name shows at once","met":false}', '"The new name shows at once"'],
+    ['{"number":1,"text":"The new name shows at once","met":false}', '"The new name shows at once"'],
     [',"met":0,"total":1}', ',"total":1}'],
     [',"met":0,"total":1}', ',"met":0}'],
     // The limits hold on the wire too.
@@ -502,16 +562,19 @@ describe('the board', () => {
   });
 
   const text = (count: number, unit = 'a') => unit.repeat(count);
-  const card = (changes: object = {}) => ({ area: 'A', title: 't', checks: [], met: 0, total: 0, ...changes });
+  const card = (changes: object = {}) => ({ id: 'a', area: 'A', title: 't', checks: [], met: 0, total: 0, ...changes });
   const cards = (count: number, total = count) => ({ total, cards: Array.from({ length: count }, () => card()) });
   const board = (changes: object = {}) =>
-    JSON.stringify({ type: 'show_board', as_of: 'Files of today', todo: cards(0), doing: cards(0), waiting: cards(0), done: 0, ...changes });
+    JSON.stringify({ type: 'show_board', as_of: 'Files of today', todo: cards(0), doing: cards(0), waiting: cards(0), done: cards(0), bin: cards(0), ...changes });
   /** A board whose second card in "In progress" has these changes. */
   const second = (changes: object) => board({ doing: { total: 2, cards: [card(), card(changes)] } });
-  const checks = (count: number) => Array.from({ length: count }, () => ({ text: 'c', met: false }));
-  const secondCheck = (value: string) => second({ checks: [{ text: 'c', met: false }, { text: value, met: true }], met: 1, total: 2 });
+  const checks = (count: number) => Array.from({ length: count }, (_, index) => ({ number: index + 1, text: 'c', met: false }));
+  const secondCheck = (value: string) => second({ checks: [{ number: 1, text: 'c', met: false }, { number: 2, text: value, met: true }], met: 1, total: 2 });
 
-  // The limits of crates/orb-protocol at their edges, as literals (work-board 01).
+  const numbered = (number: number) => second({ checks: [{ number, text: 'c', met: false }], total: 1 });
+  const refusal = (changes: object) => JSON.stringify({ type: 'board_refused', card: 'a', reason: 'No.', ...changes });
+
+  // The limits of crates/orb-protocol at their edges, as literals (work-board 01 and 03).
   test.each([
     ['as_of of 40 🍎', board({ as_of: text(40, '🍎') }), true],
     ['as_of of 41', board({ as_of: text(41) }), false],
@@ -521,6 +584,28 @@ describe('the board', () => {
     ['13 cards in progress', board({ doing: cards(13) }), false],
     ['12 cards waiting', board({ waiting: cards(12) }), true],
     ['13 cards waiting', board({ waiting: cards(13) }), false],
+    ['100 cards done', board({ done: cards(100, 1234) }), true],
+    ['101 cards done', board({ done: cards(101, 1234) }), false],
+    ['12 cards in the bin', board({ bin: cards(12) }), true],
+    ['13 cards in the bin', board({ bin: cards(13) }), false],
+    ['an id of 120', second({ id: text(120) }), true],
+    ['an id of 121', second({ id: text(121) }), false],
+    ['an id of 0', second({ id: '' }), false],
+    ['an id of every character', second({ id: 'aZ0-_./9' }), true],
+    ['an id with two slashes', second({ id: 'a/b/c' }), false],
+    ['an id with a space', second({ id: 'a b' }), false],
+    ['an id with a line end', second({ id: 'a\n' }), false],
+    ['an id with an umlaut', second({ id: 'ä' }), false],
+    ['check number 1', numbered(1), true],
+    ['check number 0', numbered(0), false],
+    ['check number 4294967295', numbered(4_294_967_295), true],
+    ['check number 4294967296', numbered(4_294_967_296), false],
+    ['a reason of 120 🍎', refusal({ reason: text(120, '🍎') }), true],
+    ['a reason of 121', refusal({ reason: text(121) }), false],
+    ['a refusal of an id of 120', refusal({ card: text(120) }), true],
+    ['a refusal of an id of 121', refusal({ card: text(121) }), false],
+    ['a refusal with more', refusal({ to: 'done' }), false],
+    ['a refusal without a card', refusal({ card: undefined }), false],
     ['more cards counted than sent', board({ todo: cards(2, 90) }), true],
     ['as many counted as sent', board({ waiting: cards(2, 2) }), true],
     ['fewer counted than sent', board({ waiting: cards(2, 1) }), false],
@@ -541,8 +626,6 @@ describe('the board', () => {
     ['check of 160 🍎', secondCheck(text(160, '🍎')), true],
     ['check of 161', secondCheck(text(161)), false],
     // The counts are a u32 in Rust.
-    ['4294967295 done', board({ done: 4_294_967_295 }), true],
-    ['4294967296 done', board({ done: 4_294_967_296 }), false],
     ['4294967295 cards in all', board({ todo: cards(1, 4_294_967_295) }), true],
     ['4294967296 cards in all', board({ todo: cards(1, 4_294_967_296) }), false],
     ['4294967296 checks in all', second({ total: 4_294_967_296 }), false],

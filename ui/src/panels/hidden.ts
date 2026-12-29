@@ -16,14 +16,17 @@ export function useHidden(listRef: RefObject<HTMLElement | null>): { readonly ab
       setAbove(list.scrollTop > SIGN_SLOP);
       setBelow(list.scrollHeight - list.clientHeight - list.scrollTop > SIGN_SLOP);
     };
-    // It calls once at the start, and again when the timers make the Panel narrower.
+    // It calls once at the start, and again when the timers make the Panel narrower or the content grows or shrinks.
     const observer = new ResizeObserver(look);
-    observer.observe(list);
+    for (const each of [list, ...list.children]) {
+      observer.observe(each);
+    }
     list.addEventListener('scroll', look, { passive: true });
     return () => {
       observer.disconnect();
       list.removeEventListener('scroll', look);
     };
-  }, [listRef]);
+    // After every render: another one may have brought other children.
+  });
   return { above, below };
 }

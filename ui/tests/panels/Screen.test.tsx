@@ -21,7 +21,7 @@ const SHOW_CALENDAR =
 const SHOW_RING =
   '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[]},{"label":"Tomorrow","events":[]},{"label":"Day 3","events":[]},{"label":"Day 4","events":[]},{"label":"Day 5","events":[]},{"label":"Day 6","events":[]},{"label":"Day 7","events":[]}],"has_more":false}';
 const SHOW_BOARD =
-  '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}';
+  '{"type":"show_board","as_of":"Files of today","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 
@@ -526,12 +526,15 @@ describe('the board Panel', () => {
     expect([boardPanel(), socket.sent]).toEqual([null, [PANEL_TOUCHED, PANEL_CLOSED]]);
   });
 
-  test('a timer leaves an opened card open, and a new board starts with none', async () => {
+  test('a timer and an updated board leave an opened card open; a board that opens again starts with none', async () => {
     const { receive } = await mountScreen();
     await receive(SHOW_BOARD);
     await act(async () => card().click());
     await receive('{"type":"timers","timers":[{"id":1,"ends_at_ms":1763830800000,"state":"running"}]}');
     expect(isOpened()).toBe(true);
+    await receive(SHOW_BOARD);
+    expect(isOpened()).toBe(true);
+    await receive(HIDE_PANEL);
     await receive(SHOW_BOARD);
     expect(isOpened()).toBe(false);
   });

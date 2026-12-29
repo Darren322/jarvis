@@ -30,11 +30,11 @@ test('the only interval is the timer strip clock, one for the whole strip (timer
   expect(intervals).toEqual(['../../src/panels/Timers.tsx']);
 });
 
-test('the only timers are the two in the link, each for one wait: to reconnect, and for a Panel the menu asked for', () => {
+test('the only timers are three in the link and one for a card under a finger, each for one wait (work-board 04)', () => {
   const timers = Object.entries(SOURCES).flatMap(([path, text]) =>
     [...text.matchAll(/\bsetTimeout\s*\(/g)].map(() => path),
   );
-  expect(timers).toEqual(['../../src/link/link.ts', '../../src/link/link.ts']);
+  expect(timers).toEqual([...Array.from({ length: 3 }, () => '../../src/link/link.ts'), '../../src/panels/board/carrier.ts']);
 });
 
 test('the Panels ask for display frames in one place, the loop that stops when nothing moves (calendar 07, work-board 02)', () => {

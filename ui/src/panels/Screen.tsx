@@ -56,11 +56,10 @@ function useSendCount(panel: object | null): number {
   return sent.count + 1;
 }
 
-/** The board, fed from the source. Each one Jarvis sends starts anew, with no card opened. */
+/** The board, fed from the source. Another one while it shows is an update: what is open stays open. */
 function LiveBoard({ source }: { readonly source: PanelSource }) {
-  const panel = useSyncExternalStore(source.subscribePanel, () => source.boardPanel ?? null);
-  const count = useSendCount(panel);
-  return panel === null ? null : <Board key={count} panel={panel} />;
+  const view = useSyncExternalStore(source.subscribePanel, () => source.boardView ?? null);
+  return view === null ? null : <Board view={view} onMove={source.moveCard} onTick={source.tickCheck} onUse={source.touchPanel} />;
 }
 
 /** The calendar, fed from the source. Each one Jarvis sends starts anew, at its first day. */

@@ -224,28 +224,51 @@ export const CALENDARS: Readonly<Record<string, CalendarPanel>> = {
 
 const words = (text: string, count: number) => text.repeat(Math.ceil(count / text.length)).slice(0, count).trimEnd();
 const checks = (met: number, open: number, text = 'It opens over the camera') => [
-  ...Array.from({ length: open }, () => ({ text, met: false })),
-  ...Array.from({ length: met }, () => ({ text, met: true })),
+  ...Array.from({ length: open }, (_, index) => ({ number: met + index + 1, text, met: false })),
+  ...Array.from({ length: met }, (_, index) => ({ number: index + 1, text, met: true })),
 ];
+
+let cardCount = 0;
+/** An id like a ticket's, never the same twice. */
+function cardId(area: string): string {
+  cardCount += 1;
+  return `${area.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}/${cardCount}`;
+}
 
 function card(area: string, title: string, met: number, total: number, more: Partial<BoardCard> = {}): BoardCard {
   const sent = Math.min(12, total);
   const open = Math.min(sent, total - met);
-  return { area, title, note: null, goal: null, checks: checks(sent - open, open), met, total, ...more };
+  return { id: cardId(area), area, title, note: null, goal: null, checks: checks(sent - open, open), met, total, ...more };
 }
 
 const column = (cards: readonly BoardCard[], total = cards.length): BoardColumn => ({ total, cards });
 const EMPTY_COLUMN = column([]);
 
-const CALENDAR_CARD = card('Google Calendar 04', 'The Calendar Panel', 5, 6, {
-  note: 'Darren sees it on the real screen, after the deploy',
-  goal: "a Panel made for events. It shows each day's events with their time, their title and their place.",
-});
+const calendarCard = () =>
+  card('Google Calendar 04', 'The Calendar Panel', 5, 6, {
+    note: 'Darren sees it on the real screen, after the deploy',
+    goal: "a Panel made for events. It shows each day's events with their time, their title and their place.",
+    checks: [
+      { number: 6, text: 'Darren has seen it on the real screen, with a week of his own events', met: false },
+      { number: 1, text: 'It opens over the camera', met: true },
+      { number: 2, text: 'An event without a title says "Busy"', met: true },
+      { number: 3, text: 'Eight events fit without scrolling, also beside the timers', met: true },
+      { number: 4, text: 'No text of an event is ever markup', met: true },
+      { number: 5, text: 'With reduced motion nothing fades in', met: true },
+    ],
+  });
+
+const DONE_AREAS = ['Timers', 'Fast memory', 'Screen', 'Google Calendar', 'Turn reports'] as const;
+const DONE_TITLES = ['Say when a fact was saved', 'Keep the first words of an answer short', 'Read the ticket files and send the board', 'A week is a ring of days'] as const;
+const doneCards = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    card(`${DONE_AREAS[index % DONE_AREAS.length]} ${String(count - index).padStart(2, '0')}`, DONE_TITLES[index % DONE_TITLES.length] ?? '', 5, 5),
+  );
 
 /** Every text at its limit: of long words, or as one word that never ends. */
 function longestCard(isOneWord: boolean): BoardCard {
   const text = (count: number) => (isOneWord ? 'W'.repeat(count) : words('Questions about its own configuration ', count));
-  return { area: text(40), title: text(90), note: text(160), goal: text(400), checks: checks(6, 6, text(160)), met: 4_294_967_290, total: 4_294_967_295 };
+  return { id: cardId('longest'), area: text(40), title: text(90), note: text(160), goal: text(400), checks: checks(6, 6, text(160)), met: 4_294_967_290, total: 4_294_967_295 };
 }
 
 /** Each board by its `board` URL parameter. */
@@ -255,26 +278,32 @@ export const BOARDS: Readonly<Record<string, BoardPanel>> = {
     todo: column([
       card('Timers 11', 'Rename a running timer', 0, 1),
       card('Planned', 'Touching the Panels', 0, 0, { note: 'Not planned in detail yet' }),
+      card('Memory 09', 'Say when a fact was saved', 0, 2),
+      card('Planned', 'Speaks first', 0, 0, { note: 'Not planned in detail yet' }),
+      card('Offline 01', 'Tell Darren when there is no internet', 0, 4),
     ]),
-    doing: EMPTY_COLUMN,
-    waiting: column([CALENDAR_CARD]),
-    done: 70,
+    doing: column([card('The work board 04', 'Drag, bin, tick, and open Done', 6, 7), card('Self-change 02', 'GEPA picks what to try', 3, 3)]),
+    waiting: column([calendarCard(), card('Screen 18', 'Say the CPU temperature', 4, 5)]),
+    done: column(doneCards(80)),
+    bin: column([card('Planned', 'Two Panels side by side', 0, 0), card('Timers 12', 'A timer that repeats', 0, 3)]),
   },
-  empty: { asOf: 'Files of 29 December', todo: EMPTY_COLUMN, doing: EMPTY_COLUMN, waiting: EMPTY_COLUMN, done: 0 },
+  empty: { asOf: 'Files of 29 December', todo: EMPTY_COLUMN, doing: EMPTY_COLUMN, waiting: EMPTY_COLUMN, done: EMPTY_COLUMN, bin: EMPTY_COLUMN },
   // As many cards as Jarvis sends, and more that it does not.
   full: {
     asOf: 'Files of 29 December',
     todo: column(Array.from({ length: 12 }, (_, index) => card(`Timers ${index + 11}`, 'Rename a running timer', index, 12)), 25),
     doing: column(Array.from({ length: 12 }, () => card('Questions about its own code 01', 'Ask a cloud model about the code', 14, 20))),
-    waiting: column(Array.from({ length: 12 }, () => CALENDAR_CARD), 13),
-    done: 1234,
+    waiting: column(Array.from({ length: 12 }, calendarCard), 13),
+    done: column(doneCards(100), 1234),
+    bin: column(Array.from({ length: 12 }, () => card('Planned', 'Two Panels side by side', 0, 0)), 14),
   },
   longest: {
     asOf: words('Files of Wednesday 30 September 2026 ', 40),
     todo: column(Array.from({ length: 12 }, () => longestCard(false)), 4_294_967_295),
     doing: column(Array.from({ length: 12 }, () => longestCard(true)), 4_294_967_295),
     waiting: column(Array.from({ length: 12 }, () => longestCard(false)), 4_294_967_295),
-    done: 4_294_967_295,
+    done: column(Array.from({ length: 12 }, (_, index) => longestCard(index % 2 === 0)), 4_294_967_295),
+    bin: column(Array.from({ length: 2 }, () => longestCard(false)), 4_294_967_295),
   },
 };
 

@@ -1,6 +1,6 @@
 # 04: Drag, bin, tick, and open Done
 
-Status: in-progress
+Status: ready-for-human (built and joined 2026-12-29; not on the Pi yet; Darren tries it on the real screen)
 Stories: US1, US3
 Blocked by: None (built against the messages in 03, joined after it)
 Assignee: Claude (Opus agent)
@@ -22,12 +22,18 @@ Darren on the real screen, 2026-12-29: "cant drag the cards using the finger so 
 - Reduced motion has no flying. Texts are React text, never markup. Use of the board keeps it open (`panel_touched`), also while a card is held.
 
 ## Acceptance criteria
-- [ ] The messages of 03 parse and are sent exactly, and every limit is tested at its edge.
-- [ ] Drag, tap and scroll are told apart by tests that use mouse events as the Pi sends them.
-- [ ] Refused, no answer, closed or updated while a card is held: the card is never lost or shown twice.
-- [ ] Undo puts a binned card back where it was.
-- [ ] Screenshots at 800 x 480 (and with timers beside it): a held card over a column, over Done and over the bin, Undo, a refusal, Done open, an opened card with ticks.
-- [ ] With 80 done cards the board stays light: nothing animates while nobody touches it.
+- [x] The messages of 03 parse and are sent exactly, and every limit is tested at its edge.
+- [x] Drag, tap and scroll are told apart by tests that use mouse events as the Pi sends them.
+- [x] Refused, no answer, closed or updated while a card is held: the card is never lost or shown twice.
+- [x] Undo puts a binned card back where it was.
+- [x] Screenshots at 800 x 480 (and with timers beside it): a held card over a column, over Done and over the bin, Undo, a refusal, Done open, an opened card with ticks.
+- [x] With 80 done cards the board stays light: nothing animates while nobody touches it.
 - [ ] Darren has dragged, binned, ticked and opened Done on the real screen.
 
 ## Comments
+
+2026-12-29, built by an Opus agent, reviewed and joined by the coordinator. `scripts/verify.sh` passes (1181 `jarvis` unit tests, 921 UI tests). The coordinator also ran the real program with the built UI in Chrome at 800 x 480, mouse events, a temporary database and the real tickets: two quick moves, bin and Undo (also for a done ticket with open checks), a refusal, a tick, and a restart after which the moves and the tick were still there. Not tried on the Pi yet.
+
+- Times: 300 ms rest picks a card up, 3 s without an answer sends it back, 9 s for Undo, 6 s for a refusal's reason.
+- Left out from the prototype: flicking a card, its tilt, and the crumpled paper.
+- Known: a card moved back to its file's column jumps to its place in the file order once Jarvis answers; an answer that crosses a close could open the board again (rare); the refusal covers the lower cards for its 6 seconds.

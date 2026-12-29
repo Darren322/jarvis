@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/panel';
+import { openBoard } from '../../src/link/board';
 import type { BoardPanel, BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
@@ -106,10 +107,10 @@ test.each([
 
 const board = (asOf: string): BoardPanel => {
   const empty = { total: 0, cards: [] };
-  return { asOf, todo: empty, doing: empty, waiting: empty, done: 70 };
+  return { asOf, todo: empty, doing: empty, waiting: empty, done: empty, bin: empty };
 };
 const showBoard = (asOf: string) => ({ type: 'show_board', panel: board(asOf) }) as const;
-const BOARD: PanelView = { kind: 'board', panel: board('Files of today') };
+const BOARD: PanelView = { kind: 'board', view: openBoard(board('Files of today')) };
 
 test.each([
   ['ShowBoard opens the board', NO_PANEL, showBoard('Files of today'), BOARD],
@@ -117,7 +118,7 @@ test.each([
   ['the board replaces the camera', CAMERA, showBoard('Files of today'), BOARD],
   ['the board replaces a built Panel', BUILT_WAITING, showBoard('Files of today'), BOARD],
   ['the board replaces the calendar', TODAY, showBoard('Files of today'), BOARD],
-  ['a new board replaces the old one', BOARD, showBoard('Files of Friday'), { kind: 'board', panel: board('Files of Friday') }],
+  ['a new board updates the one that shows', BOARD, showBoard('Files of Friday'), { kind: 'board', view: openBoard(board('Files of Friday')) }],
   ['a reading while the board shows is dropped', BOARD, reading(FIRST), BOARD],
   ['the Dashboard replaces the board', BOARD, SHOW, WAITING],
   ['the camera replaces the board', BOARD, SHOW_CAMERA, CAMERA],

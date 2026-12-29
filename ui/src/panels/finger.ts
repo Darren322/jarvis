@@ -14,6 +14,14 @@ const MIN_RECORD_MS = 8;
 /** What the finger does. It is decided once, when it leaves the slop. */
 export type FingerAim = 'tap' | 'across' | 'down';
 
+/** What a finger does that has moved this far since it landed, in pixels. */
+export function aimOf(x: number, y: number): FingerAim {
+  if (Math.hypot(x, y) < TAP_SLOP) {
+    return 'tap';
+  }
+  return Math.abs(x) >= Math.abs(y) ? 'across' : 'down';
+}
+
 export class Finger {
   #aim: FingerAim = 'tap';
   #path: (readonly [timeMs: number, x: number, y: number])[];
@@ -31,10 +39,10 @@ export class Finger {
     const [, lastX, lastY] = this.#last;
     const moved = { x: x - lastX, y: y - lastY };
     if (this.#aim === 'tap') {
-      if (Math.hypot(moved.x, moved.y) < TAP_SLOP) {
+      this.#aim = aimOf(moved.x, moved.y);
+      if (this.#aim === 'tap') {
         return { x: 0, y: 0 };
       }
-      this.#aim = Math.abs(moved.x) >= Math.abs(moved.y) ? 'across' : 'down';
     }
     this.#path.push([timeMs, x, y]);
     this.#forget(timeMs);

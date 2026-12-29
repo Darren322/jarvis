@@ -11,9 +11,11 @@
  *    {"kind":"gauge","source":"cpu"}]}
  *   {"type":"show_calendar","view":"list","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM",
  *    "title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}   (or "view":"ring")
- *   {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"area":"Timers 11","title":"Rename a timer",
- *    "note":"after the deploy","goal":"A timer can get another name.","checks":[{"text":"It shows at once","met":false}],"met":0,"total":1}]},
- *    "doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}
+ *   {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"timers/11-rename","area":"Timers 11",
+ *    "title":"Rename a timer","note":"after the deploy","goal":"A timer can get another name.",
+ *    "checks":[{"number":2,"text":"It shows at once","met":false}],"met":0,"total":1}]},
+ *    "doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
+ *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
  *   {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,
@@ -24,6 +26,8 @@
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
+ *   {"type":"move_card","card":"timers/11-rename","to":"doing"}   (also "todo", "waiting", "done" and "bin")
+ *   {"type":"tick_check","card":"timers/11-rename","number":2,"met":true}
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
  * the built Panel's, the calendar's and the board's limits): anything else parses to `null` and is ignored.
@@ -123,6 +127,8 @@ export const MAX_CALENDAR_TEXT_CHARS = 120;
 
 /** One acceptance criterion of a card. Mirrors `orb_protocol::BoardCheck`. */
 export interface BoardCheck {
+  /** Its place in its file, from 1. The checks come sorted, so the place in the list is not it. */
+  readonly number: number;
   readonly text: string;
   readonly met: boolean;
 }
@@ -132,6 +138,8 @@ export interface BoardCheck {
  * `orb_protocol::BoardCard`. Its texts come from files: shown as text, never as markup.
  */
 export interface BoardCard {
+  /** Names its file, e.g. `timers/11-rename`, or its epic for a planned spec. */
+  readonly id: string;
   /** Where it belongs: the epic and the ticket's number, or "Planned". */
   readonly area: string;
   readonly title: string;
@@ -151,21 +159,27 @@ export interface BoardColumn {
   readonly cards: readonly BoardCard[];
 }
 
+/** Every place a card can be, in the order they stand on the screen. */
+export const BOARD_PLACES = ['todo', 'doing', 'waiting', 'done', 'bin'] as const;
+
+/** Where a card is on the board. Mirrors `orb_protocol::BoardColumnName`. */
+export type BoardPlace = (typeof BOARD_PLACES)[number];
+
 /** The work board, within the limits below. Mirrors `orb_protocol::BoardPanel`. */
-export interface BoardPanel {
+export interface BoardPanel extends Readonly<Record<BoardPlace, BoardColumn>> {
   /** Of which day the board is, in Jarvis's words. */
   readonly asOf: string;
-  readonly todo: BoardColumn;
-  readonly doing: BoardColumn;
-  readonly waiting: BoardColumn;
-  /** How many tickets are done. They have no cards. */
-  readonly done: number;
 }
 
-/** The most cards sent of one column. Mirrors `MAX_BOARD_CARDS`. */
+/** The most cards sent of one column, and of those that are done. Mirror `MAX_BOARD_CARDS` and `MAX_BOARD_DONE_CARDS`. */
 export const MAX_BOARD_CARDS = 12;
+export const MAX_DONE_CARDS = 100;
 /** The most checks sent of one card. Mirrors `MAX_BOARD_CHECKS`. */
 export const MAX_BOARD_CHECKS = 12;
+/** The most characters in a card's id. Mirrors `MAX_BOARD_CARD_ID_CHARS`. */
+export const MAX_CARD_ID_CHARS = 120;
+/** The most characters in the reason of a refusal. Mirrors `MAX_BOARD_REASON_CHARS`. */
+export const MAX_REFUSAL_CHARS = 120;
 /** The most characters in each of the board's texts. Mirror the `MAX_BOARD_..._CHARS` of `orb_protocol`. */
 export const MAX_BOARD_AS_OF_CHARS = 40;
 export const MAX_BOARD_AREA_CHARS = 40;
@@ -234,11 +248,14 @@ export type PanelMessage =
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
+/** Jarvis did not do what was asked with a card, and says why in one sentence. The board stays as it was. */
+export type RefusalMessage = { readonly type: 'board_refused'; readonly card: string; readonly reason: string };
+
 /** Every timer to show, as Jarvis sends it on each change; an empty list clears the strip. */
 export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly Timer[] };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | TimerMessage;
+export type ToOrb = OrbMessage | PanelMessage | RefusalMessage | TimerMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -248,7 +265,9 @@ export type FromOrb =
   | { readonly type: 'panel_touched' }
   | { readonly type: 'cancel_timer'; readonly id: number }
   | { readonly type: 'confirm_timer'; readonly id: number }
-  | { readonly type: 'reject_timer'; readonly id: number };
+  | { readonly type: 'reject_timer'; readonly id: number }
+  | { readonly type: 'move_card'; readonly card: string; readonly to: BoardPlace }
+  | { readonly type: 'tick_check'; readonly card: string; readonly number: number; readonly met: boolean };
 
 /** The highest CPU percent `orb_protocol::CpuPercent` accepts. */
 export const MAX_CPU_PERCENT = 100;
@@ -475,13 +494,20 @@ function parseCalendar(record: Record<string, unknown>): PanelMessage | null {
   return { type: 'show_calendar', panel: { view: record.view, title: record.title, days, hasMore: record.has_more } };
 }
 
+/** A card's id: ASCII letters, digits, `-`, `_`, `.` and at most one `/`. */
+function isCardId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_CARD_ID_CHARS && /^(?=.)[\w.-]*\/?[\w.-]*$/.test(value);
+}
+
 /** One check of a card, exactly as `orb_protocol::BoardCheck` decodes it, or `null`. */
 function parseBoardCheck(value: unknown): BoardCheck | null {
   return isRecord(value) &&
-    hasExactKeys(value, ['text', 'met']) &&
+    hasExactKeys(value, ['number', 'text', 'met']) &&
+    isCount(value.number) &&
+    value.number > 0 &&
     isText(value.text, MAX_BOARD_CHECK_CHARS) &&
     typeof value.met === 'boolean'
-    ? { text: value.text, met: value.met }
+    ? { number: value.number, text: value.text, met: value.met }
     : null;
 }
 
@@ -493,7 +519,8 @@ function parseBoardCard(value: unknown): BoardCard | null {
   const hasNote = Object.hasOwn(value, 'note');
   const hasGoal = Object.hasOwn(value, 'goal');
   if (
-    !hasExactKeys(value, ['area', 'title', 'checks', 'met', 'total', ...(hasNote ? ['note'] : []), ...(hasGoal ? ['goal'] : [])]) ||
+    !hasExactKeys(value, ['id', 'area', 'title', 'checks', 'met', 'total', ...(hasNote ? ['note'] : []), ...(hasGoal ? ['goal'] : [])]) ||
+    !isCardId(value.id) ||
     !isText(value.area, MAX_BOARD_AREA_CHARS) ||
     !isText(value.title, MAX_BOARD_TITLE_CHARS) ||
     (hasNote && !isText(value.note, MAX_BOARD_NOTE_CHARS)) ||
@@ -512,6 +539,7 @@ function parseBoardCard(value: unknown): BoardCard | null {
     return null;
   }
   return {
+    id: value.id,
     area: value.area,
     title: value.title,
     note: hasNote ? (value.note as string) : null,
@@ -522,14 +550,14 @@ function parseBoardCard(value: unknown): BoardCard | null {
   };
 }
 
-/** One column, every card valid, or `null`. */
-function parseBoardColumn(value: unknown): BoardColumn | null {
+/** One column of at most `limit` cards, every card valid, or `null`. */
+function parseBoardColumn(value: unknown, limit: number): BoardColumn | null {
   if (
     !isRecord(value) ||
     !hasExactKeys(value, ['total', 'cards']) ||
     !isCount(value.total) ||
     !Array.isArray(value.cards) ||
-    value.cards.length > MAX_BOARD_CARDS ||
+    value.cards.length > limit ||
     value.cards.length > value.total
   ) {
     return null;
@@ -540,20 +568,25 @@ function parseBoardColumn(value: unknown): BoardColumn | null {
 
 /** A ShowBoard within every limit of `orb_protocol::BoardPanel`; otherwise `null`. */
 function parseBoard(record: Record<string, unknown>): PanelMessage | null {
-  if (
-    !hasExactKeys(record, ['type', 'as_of', 'todo', 'doing', 'waiting', 'done']) ||
-    !isText(record.as_of, MAX_BOARD_AS_OF_CHARS) ||
-    !isCount(record.done)
-  ) {
+  if (!hasExactKeys(record, ['type', 'as_of', ...BOARD_PLACES]) || !isText(record.as_of, MAX_BOARD_AS_OF_CHARS)) {
     return null;
   }
-  const todo = parseBoardColumn(record.todo);
-  const doing = parseBoardColumn(record.doing);
-  const waiting = parseBoardColumn(record.waiting);
-  if (todo === null || doing === null || waiting === null) {
+  const todo = parseBoardColumn(record.todo, MAX_BOARD_CARDS);
+  const doing = parseBoardColumn(record.doing, MAX_BOARD_CARDS);
+  const waiting = parseBoardColumn(record.waiting, MAX_BOARD_CARDS);
+  const done = parseBoardColumn(record.done, MAX_DONE_CARDS);
+  const bin = parseBoardColumn(record.bin, MAX_BOARD_CARDS);
+  if (todo === null || doing === null || waiting === null || done === null || bin === null) {
     return null;
   }
-  return { type: 'show_board', panel: { asOf: record.as_of, todo, doing, waiting, done: record.done } };
+  return { type: 'show_board', panel: { asOf: record.as_of, todo, doing, waiting, done, bin } };
+}
+
+/** A BoardRefused: which card, and why; otherwise `null`. */
+function parseRefusal(record: Record<string, unknown>): RefusalMessage | null {
+  return hasExactKeys(record, ['type', 'card', 'reason']) && isCardId(record.card) && isText(record.reason, MAX_REFUSAL_CHARS)
+    ? { type: 'board_refused', card: record.card, reason: record.reason }
+    : null;
 }
 
 /** One timer, exactly as `orb_protocol::Timer` decodes it, or `null`. */
@@ -675,6 +708,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseCalendar(record);
     case 'show_board':
       return parseBoard(record);
+    case 'board_refused':
+      return parseRefusal(record);
     case 'hide_panel':
       return hasExactKeys(record, ['type']) ? { type: 'hide_panel' } : null;
     case 'timers':

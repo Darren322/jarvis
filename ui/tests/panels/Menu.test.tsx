@@ -13,7 +13,7 @@ const SHOW = {
   Calendar:
     '{"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[]}],"has_more":false}',
   Board:
-    '{"type":"show_board","as_of":"Files of today","todo":{"total":0,"cards":[]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}',
+    '{"type":"show_board","as_of":"Files of today","todo":{"total":0,"cards":[]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}',
 };
 const SHOW_BUILT = '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"}]}';
 const HIDE_PANEL = '{"type":"hide_panel"}';

@@ -1,16 +1,21 @@
 /*
- * The board Panel: three columns that scroll by themselves, a line with what is
- * done, and one card opened over them. No text is under 14 px.
+ * The board Panel: three columns that scroll by themselves, a foot with Done and
+ * the bin, and a list or a card opened over them. No text is under 14 px. What a
+ * finger holds or lets go moves by transform and opacity only.
  */
 .panel-board:not(.panel-camera) {
-  padding: 8px 14px 12px;
+  --board-side: 14px;
+  --board-padding: 8px var(--board-side) 12px;
+  padding: var(--board-padding);
   background: var(--panel-solid);
   /* The Panel's own fill over black, but solid: text scrolls away under it. */
   --panel-solid: #02060a;
 }
 
 .panel-board.panel-beside-timers:not(.panel-camera) {
-  padding-inline: 10px;
+  --board-side: 10px;
+  --board-padding: 8px var(--board-side) 12px;
+  padding: var(--board-padding);
 }
 
 .panel-board .panel-heading {
@@ -27,14 +32,17 @@
   font-size: 15px;
 }
 
+.board-root,
 .board {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  outline: none;
 }
 
-.board[inert] {
+.board[inert],
+.board-list[inert] {
   visibility: hidden;
 }
 
@@ -51,6 +59,24 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+/* Where a held card goes if it is let go now. */
+.board-column.board-over {
+  outline-color: var(--panel-reading);
+  background: rgb(64 217 255 / 0.12);
+}
+
+/* It lands on top. */
+.board-column.board-over .scroll-area::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 4px;
+  background: var(--panel-reading);
 }
 
 .board-cards,
@@ -93,7 +119,7 @@
   border-left-width: 2px;
 }
 
-.board-column-yours .board-card {
+.board-card-yours {
   padding-left: 14px;
   background: #0a2034;
   box-shadow: inset 4px 0 0 var(--panel-reading);
@@ -103,8 +129,59 @@
   border-color: var(--panel-reading);
 }
 
+/* Its place while it is held. */
+.board-card-held {
+  border-style: dashed;
+  opacity: 0.35;
+}
+
+.board-card-flying {
+  visibility: hidden;
+}
+
+/* A card in the air. The finger moves the outer element, the inner one shows that it is held. */
+.board-ghost,
+.board-flyer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.board-flyer {
+  transform-origin: 0 0;
+}
+
+.board-ghost > .board-card {
+  height: 100%;
+  border-color: var(--panel-reading);
+  outline: 1px solid var(--panel-reading);
+  transform: rotate(-2deg) scale(1.04);
+  transform-origin: inherit;
+  transition: transform 140ms ease-out, opacity 140ms ease-out;
+  animation: board-lift 140ms ease-out;
+}
+
+/* Over the foot it is small and above the finger, so the button it goes to stays in sight. */
+.board-ghost-small > .board-card {
+  opacity: 0.85;
+  transform: translateY(-52px) scale(0.45);
+}
+
+@keyframes board-lift {
+  from {
+    transform: none;
+  }
+}
+
 .board-card:focus-visible,
 .board-back:focus-visible,
+.board-place:focus-visible,
+.board-undo:focus-visible,
+.board-check:focus-visible,
+.board-list .scroll-content:focus-visible,
 .board-open .scroll-content:focus-visible {
   outline: 2px solid var(--panel-reading);
   outline-offset: -2px;
@@ -158,43 +235,116 @@
   color: var(--panel-ink-dim);
 }
 
+/* The columns of the board. The last holds the date or Undo, so Done and the bin never move under a card. */
 .board-foot {
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   gap: 10px;
   padding-top: 8px;
 }
 
-.board-done,
 .board-as-of {
   margin: 0;
+  max-height: 48px;
+  overflow: hidden;
   font-size: 14px;
-  line-height: 20px;
+  line-height: 16px;
+  text-align: right;
+  overflow-wrap: anywhere;
   color: var(--panel-ink-dim);
 }
 
-.board-done {
-  flex: none;
-  font-size: 15px;
+.board-place strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.board-place > span {
   color: var(--panel-label);
 }
 
-.board-done strong {
-  font-weight: 500;
-  color: var(--panel-ink);
+.board-place.board-over {
+  border-color: var(--panel-reading);
+  outline: 2px solid var(--panel-reading);
+  background: #0e3352;
 }
 
-/* An opened card takes the whole Panel. */
+.board-holding .board-place {
+  border-color: var(--panel-accent);
+}
+
+.board-bin {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: -2px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--panel-label);
+  stroke-width: 1.8;
+}
+
+.board-bin-lid {
+  transform-origin: 4px 6.5px;
+  transition: transform 140ms ease-out;
+}
+
+.board-over .board-bin {
+  stroke: var(--panel-reading);
+}
+
+.board-over .board-bin-lid {
+  transform: rotate(-38deg);
+}
+
+/* Why a card or a tick went back: above the foot, and above the way back of an opened card. */
+.board-refusal {
+  position: absolute;
+  inset: auto var(--board-side) 68px;
+  z-index: 1;
+  margin: 0;
+  padding: 12px 14px 13px 18px;
+  border: 1px solid var(--panel-alert);
+  background: #1c1006;
+  box-shadow: inset 4px 0 0 var(--panel-alert);
+  font-size: 17px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.board-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A list and an opened card take the whole Panel. */
+.board-list,
 .board-open {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: inherit;
+  padding: var(--board-padding);
   outline: none;
   animation: panel-in 160ms ease-out;
+}
+
+.board-list .board-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 
 /* Room for the focus ring beside the text. */
@@ -250,13 +400,29 @@
   margin-top: 12px;
 }
 
+/* The whole row is the target. */
 .board-check {
+  box-sizing: border-box;
   display: flex;
-  gap: 12px;
-  padding: 8px 2px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 6px;
+  border: 0;
   border-top: 1px solid var(--panel-line);
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: 16px;
   line-height: 21px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board-check:active {
+  background: var(--panel-track);
 }
 
 .board-check > span {
@@ -270,9 +436,8 @@
 
 .board-tick {
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
+  width: 22px;
+  height: 22px;
   fill: none;
   stroke: var(--panel-accent);
   stroke-width: 2;
@@ -282,8 +447,11 @@
   stroke: var(--panel-reading);
 }
 
-.board-back {
+.board-back,
+.board-place,
+.board-undo {
   flex: none;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -300,7 +468,17 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.board-back:active {
+.board-place {
+  padding: 0 6px 0 12px;
+  text-align: left;
+}
+
+.board-undo {
+  border-color: var(--panel-reading);
+  color: var(--panel-reading);
+}
+
+:is(.board-back, .board-place, .board-undo):active {
   background: var(--panel-track);
 }
 
@@ -309,7 +487,7 @@
   padding: 6px 6px 8px 8px;
 }
 
-.panel-beside-timers .board-column-yours .board-card {
+.panel-beside-timers .board-card-yours {
   padding-left: 11px;
 }
 
@@ -329,7 +507,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .board-list,
   .board-open {
     animation: none;
+  }
+
+  .board-ghost > .board-card {
+    transition: none;
+    animation: none;
+  }
+
+  .board-bin-lid {
+    transition: none;
   }
 }
