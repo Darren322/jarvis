@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CAMERA_URL, type OrbSource, type PanelSource, type TimerSource } from '../link/link';
 import type { PanelName } from '../link/protocol';
+import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
 import type { CreateOrbRenderer } from '../orb/renderer';
 import { Board } from './board/Board';
@@ -58,9 +59,9 @@ function useSendCount(panel: object | null): number {
 }
 
 /** The board, fed from the source. Another one while it shows is an update: what is open stays open. */
-function LiveBoard({ source }: { readonly source: PanelSource }) {
+function LiveBoard({ source, onMoment }: { readonly source: PanelSource; readonly onMoment: (moment: Moment) => void }) {
   const view = useSyncExternalStore(source.subscribePanel, () => source.boardView ?? null);
-  return view === null ? null : <Board view={view} onMove={source.moveCard} onTick={source.tickCheck} onUse={source.touchPanel} />;
+  return view === null ? null : <Board view={view} onMove={source.moveCard} onTick={source.tickCheck} onUse={source.touchPanel} onMoment={onMoment} />;
 }
 
 /**
@@ -87,10 +88,12 @@ function PanelContent({
   panel,
   source,
   onSpin,
+  onMoment,
 }: {
   readonly panel: PanelName;
   readonly source: PanelSource;
   readonly onSpin: () => void;
+  readonly onMoment: (moment: Moment) => void;
 }) {
   switch (panel) {
     case 'stats':
@@ -102,7 +105,7 @@ function PanelContent({
     case 'calendar':
       return <LiveCalendar source={source} onSpin={onSpin} />;
     case 'board':
-      return <LiveBoard source={source} />;
+      return <LiveBoard source={source} onMoment={onMoment} />;
   }
 }
 
@@ -116,12 +119,15 @@ function PanelFrame({
   source,
   isBesideTimers,
   onSpin,
+  onMoment,
 }: {
   readonly panel: PanelName;
   readonly source: PanelSource;
   readonly isBesideTimers: boolean;
   /** A ring of days was thrown round so often that it makes dizzy. */
   readonly onSpin: () => void;
+  /** Something happened to a card of the board. */
+  readonly onMoment: (moment: Moment) => void;
 }) {
   return (
     <section
@@ -135,7 +141,7 @@ function PanelFrame({
         }
       }}
     >
-      <PanelContent panel={panel} source={source} onSpin={onSpin} />
+      <PanelContent panel={panel} source={source} onSpin={onSpin} onMoment={onMoment} />
     </section>
   );
 }
@@ -199,13 +205,14 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
   );
   const orbRef = useRef<OrbHandle>(null);
   const makeDizzy = useCallback(() => orbRef.current?.makeDizzy(), []);
+  const feel = useCallback((moment: Moment) => orbRef.current?.feel(moment), []);
   const { size, position, round } = orbPlacement(useWindowSize(), panel);
   return (
     <>
       {panel === null ? null : (
         <>
           <div className="panel-outside" aria-hidden="true" onPointerDown={source.closePanel} />
-          <PanelFrame panel={panel} source={source} isBesideTimers={hasTimers} onSpin={makeDizzy} />
+          <PanelFrame panel={panel} source={source} isBesideTimers={hasTimers} onSpin={makeDizzy} onMoment={feel} />
         </>
       )}
       <Orb

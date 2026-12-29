@@ -35,20 +35,23 @@
  * - `answers`: how each of the two does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  * - `busy`: `board`, `calendar`, `stats` or `camera`: the menu waits for that Panel.
  *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
+ * - `feel`: what the board tells the Orb, a second after the start: `near`, `done`,
+ *   `binned`, `unbinned` or `refused` (without `t`, `panel` and `timers`).
  * - `font`: a CSS font-family for the Panel, to try a wider font than this
  *   machine's system font (the Pi's differs), e.g. `font=Verdana`.
  * - `t`: if set, step the animation to `t` seconds at 60 fps, draw that frame
  *   and stop, so a screenshot is the same every time.
  */
 
-import { StrictMode } from 'react';
+import { createRef, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Display } from '../link/display';
 import { JarvisLink, type OrbSource, type PanelSource, type TimerSource } from '../link/link';
 import type { MenuPanel, PanelName } from '../link/protocol';
 import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
-import { type FrameScheduler, Orb } from '../orb/Orb';
+import type { Moment } from '../orb/moment';
+import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
 import { BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
@@ -199,6 +202,17 @@ if (font !== null) {
   document.documentElement.style.setProperty('--panel-font', font);
 }
 
+const MOMENTS: readonly Moment[] = ['near', 'done', 'binned', 'unbinned', 'refused'];
+const moment = MOMENTS.find((name) => name === params.get('feel'));
+/** When the Orb is told, in milliseconds: it has woken up by then. */
+const FEEL_AFTER = 1000;
+const orbRef = createRef<OrbHandle>();
+if (moment !== undefined) {
+  setTimeout(() => orbRef.current?.feel(moment), FEEL_AFTER);
+}
+
+const onTap = () => console.info('{"type":"tap"}');
+
 const panelParam = params.get('panel');
 const panel = isPanelName(panelParam) ? panelParam : null;
 const timersParam = params.get('timers');
@@ -214,12 +228,12 @@ const screen =
             ? monthSource(monthParam, timersParam, params)
             : { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }
       }
-      onTap={() => undefined}
+      onTap={onTap}
       createRenderer={createOrbRenderer}
       frames={frames}
     />
   ) : (
-    <Orb source={source} onTap={() => undefined} size={size} position={position} createRenderer={createOrbRenderer} frames={frames} />
+    <Orb ref={orbRef} source={source} onTap={onTap} size={size} position={position} createRenderer={createOrbRenderer} frames={frames} />
   );
 // No StrictMode double effects for a frozen frame: they would step the clock twice.
 createRoot(root).render(frames === undefined ? <StrictMode>{screen}</StrictMode> : screen);

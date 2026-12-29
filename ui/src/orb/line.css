@@ -1,0 +1,51 @@
+/*
+ * A line of the Orb: the warm light of its eyes on black, so it is not taken for
+ * something of the blue Panels. It fades in once and is then still.
+ */
+.orb-line {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  color: #ffeccb;
+  font-family: var(--panel-font, system-ui, 'Piboto', 'Roboto', 'Noto Sans', 'DejaVu Sans', sans-serif);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 25px;
+  text-align: center;
+  text-wrap: balance;
+  -webkit-font-smoothing: antialiased;
+  pointer-events: none;
+  user-select: none;
+  animation: orb-line-in 160ms ease-out;
+}
+
+.orb-line p {
+  margin: 0;
+  padding: 7px 18px 8px;
+  border: 1px solid rgb(255 184 92 / 0.45);
+  background: rgb(0 0 0 / 0.86);
+}
+
+.orb-line-small {
+  align-items: center;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.orb-line-small p {
+  padding: 2px 4px 3px;
+  border: 0;
+}
+
+@keyframes orb-line-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-line {
+    animation: none;
+  }
+}

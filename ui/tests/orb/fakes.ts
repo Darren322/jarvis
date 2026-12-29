@@ -13,6 +13,10 @@ export interface SeenFrame {
   readonly eyeX: number;
   /** Spirals in place of eyes, 0 to 1. */
   readonly dizzy: number;
+  /** How far the mouth is open. */
+  readonly mouthOpen: number;
+  /** How many sparks, ripples and Zs there were. */
+  readonly marks: number;
 }
 
 /** A renderer that draws nothing and records every frame. jsdom has no WebGL. */
@@ -32,6 +36,8 @@ export class FakeRenderer implements OrbRenderer {
       clock: frame.clock,
       eyeX: frame.face.eyes[0] ?? 0,
       dizzy: frame.face.dizzy,
+      mouthOpen: frame.face.mouthOpen,
+      marks: frame.effects.markCount,
     });
   }
 

@@ -3,7 +3,8 @@
  * approved macroquad orb (`crates/jarvis-orb/src/orb.rs`). Back to front:
  * drifting blobs of light, long light rays, the cool JARVIS HUD rings, the
  * band of invented glyphs, the warm Great Sage core with its glowing ring,
- * and the starburst rays. No text.
+ * and the starburst rays. No text. On top of them, only while there are any, the
+ * effects (`effects.ts`).
  *
  * Six instanced draw calls a frame from static buffers; a frame sets uniforms
  * only and allocates nothing.
@@ -11,6 +12,7 @@
 
 import type { Look } from '../look';
 import type { OrbFrame } from '../renderer';
+import { EffectsLayer } from './effects';
 import { createProgram, createVertexArray, uniformLocations } from './program';
 import {
   ARC_SEGMENTS,
@@ -117,6 +119,8 @@ export class Backdrop {
   readonly #arcs: Layer;
   readonly #strokes: Layer;
   readonly #core: Layer;
+  /** Null when its shader failed: the rest still draws. */
+  readonly #effects: EffectsLayer | null;
   readonly #ringPhases: readonly [number, number];
   readonly #programs: WebGLProgram[];
   readonly #buffers: WebGLBuffer[] = [];
@@ -172,6 +176,7 @@ export class Backdrop {
     ], scene.strokes.length / STROKE_STRIDE);
     this.#core = this.#layer(programs.core, [quad], 1);
     this.#shimmerDepth[GLYPH_GROUP] = GLYPH_SHIMMER_DEPTH;
+    this.#effects = EffectsLayer.create(gl);
   }
 
   /** The backdrop for `gl`, or null if a shader fails (logged). */
@@ -278,12 +283,14 @@ export class Backdrop {
       this.#rayUniforms(u, ray);
       this.#drawQuads(this.#starRays);
     }
+    this.#effects?.draw(frame.effects, width, height, size * CORE_RING_RADIUS);
     gl.bindVertexArray(null);
   }
 
   /** Frees every GPU object this backdrop made. */
   dispose(): void {
     const gl = this.#gl;
+    this.#effects?.dispose();
     for (const vao of this.#vaos) {
       gl.deleteVertexArray(vao);
     }

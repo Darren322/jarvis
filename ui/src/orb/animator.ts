@@ -6,9 +6,11 @@
  */
 
 import type { OrbSource } from '../link/link';
+import { Effects } from './effects';
 import { Face } from './face/face';
 import { Mood } from './face/mood';
 import { easeFactor, emptyLook, type Look, lerpLookInto, lookInto, type View } from './look';
+import type { Moment } from './moment';
 import type { OrbFrame, OrbRenderer } from './renderer';
 
 /** The longest step the animation takes in one frame, in seconds, so a stall never makes the Orb jump. */
@@ -26,6 +28,9 @@ const FRAME_SLACK = 0.004;
 
 /** How fast the light rays drift, radians per second. */
 const RAY_TURN_RATE = 0.012;
+
+/** How far from its middle a finger still strokes it, in ring radii: to the edge of the band of glyphs. */
+const STROKE_REACH = 1.7;
 
 const TAU = Math.PI * 2;
 
@@ -49,14 +54,34 @@ export class OrbAnimator {
   readonly #frame: MutableFrame;
   readonly #face: Face;
   readonly #mood: Mood;
+  readonly #effects: Effects;
+  readonly #onLine: (line: string | null) => void;
+  #line: string | null = null;
+  readonly #mouth = { x: 0, y: 0 };
+  /** Where a finger was last, as `notice` was told. */
+  #touchX = 0;
+  #touchY = 0;
   #lastDrawn: number | null = null;
   /** Whether a timer ended and nobody has tapped it away. */
   isAlarmed = false;
+  /** Whether a finger that landed on it moves over the screen. */
+  isStroked = false;
 
-  /** `random` drives blinks, glances and surprises; `isStill` is reduced motion. */
-  constructor(source: OrbSource, renderer: OrbRenderer, random: () => number = Math.random, isStill = false) {
+  /**
+   * `random` drives blinks, glances, surprises, lines and sparks; `isStill` is
+   * reduced motion. `onLine` is told what it says, and `null` when that is over.
+   */
+  constructor(
+    source: OrbSource,
+    renderer: OrbRenderer,
+    random: () => number = Math.random,
+    isStill = false,
+    onLine: (line: string | null) => void = () => undefined,
+  ) {
     this.#face = new Face(random, isStill);
-    this.#mood = new Mood(random);
+    this.#mood = new Mood(random, isStill);
+    this.#effects = new Effects(random, isStill);
+    this.#onLine = onLine;
     this.#source = source;
     this.#renderer = renderer;
     this.#frame = {
@@ -71,15 +96,24 @@ export class OrbAnimator {
       breathPhase: 0,
       rayAngle: 0,
       face: this.#face.frame,
+      effects: this.#effects.frame,
       width: 0,
       height: 0,
       pixelRatio: 1,
     };
   }
 
-  /** A quick tap, in play. */
-  poke(): void {
-    this.#mood.poke(this.#frame.clock);
+  /** A finger tapped it, where it was last noticed. A quick tap is play. */
+  tap(isPlay: boolean): void {
+    this.#effects.tap(this.#touchX, this.#touchY);
+    if (isPlay) {
+      this.#mood.poke(this.#frame.clock);
+    }
+  }
+
+  /** The work board did something with a card. */
+  feel(moment: Moment): void {
+    this.#mood.feel(moment, this.#frame.clock);
   }
 
   /** Something went round too often while it watched. */
@@ -92,6 +126,8 @@ export class OrbAnimator {
    * radii: it looks there, until `lift` and a moment longer.
    */
   notice(x: number, y: number): void {
+    this.#touchX = x;
+    this.#touchY = y;
     this.#mood.notice(this.#frame.clock);
     this.#face.watch(x, y);
     this.#face.isTouched = true;
@@ -129,8 +165,16 @@ export class OrbAnimator {
     this.#advance(dt);
 
     const frame = this.#frame;
+    this.#mood.stroke(this.isStroked && Math.hypot(this.#touchX, this.#touchY) < STROKE_REACH, frame.clock);
     const pose = this.#mood.pose({ view, now: frame.clock, hour: new Date().getHours(), isAlarmed: this.isAlarmed });
-    this.#face.step(dt, pose, level);
+    const { mouth } = this.#face.step(dt, pose, level);
+    this.#mouth.x = mouth[0] ?? 0;
+    this.#mouth.y = mouth[1] ?? 0;
+    this.#effects.step(dt, pose, this.#face.poseSeconds, this.#mouth);
+    if (this.#mood.line !== this.#line) {
+      this.#line = this.#mood.line;
+      this.#onLine(this.#line);
+    }
     frame.view = view;
     frame.level = level;
     frame.dt = dt;

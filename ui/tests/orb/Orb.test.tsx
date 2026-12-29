@@ -1,9 +1,11 @@
-import { act, Profiler } from 'react';
+import { act, createRef, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { JarvisLink } from '../../src/link/link';
+import { LINE_SECONDS } from '../../src/orb/face/mood';
+import { LINES } from '../../src/orb/lines';
 import { look } from '../../src/orb/look';
-import { Orb, type OrbSize } from '../../src/orb/Orb';
+import { Orb, type OrbHandle, type OrbSize } from '../../src/orb/Orb';
 import type { CreateOrbRenderer } from '../../src/orb/renderer';
 import { latest, socketFactory } from '../link/fakeSocket';
 import { fakeRenderers, ManualFrames } from './fakes';
@@ -70,8 +72,16 @@ function host(): HTMLElement {
   return element;
 }
 
-function tapOrb(): void {
-  host().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+/** One event of a finger on the Orb, at a chosen moment: jsdom gives every event its own time stamp. */
+function finger(type: string, x: number, timeMs: number, target: EventTarget = host()): void {
+  const event = new PointerEvent(type, { bubbles: true, clientX: x, clientY: 0, pointerId: 1, buttons: type === 'pointerup' ? 0 : 1 });
+  Object.defineProperty(event, 'timeStamp', { value: timeMs });
+  target.dispatchEvent(event);
+}
+
+function tapOrb(timeMs = 1_000): void {
+  finger('pointerdown', 0, timeMs);
+  finger('pointerup', 0, timeMs);
 }
 
 describe('re-renders', () => {
@@ -285,21 +295,114 @@ describe('size and position', () => {
   });
 });
 
-/** A press at a chosen moment: jsdom gives every event its own time stamp. */
-function pressAt(milliseconds: number): void {
-  const event = new Event('pointerdown', { bubbles: true });
-  Object.defineProperty(event, 'timeStamp', { value: milliseconds });
-  host().dispatchEvent(event);
-}
-
 test('quick taps after the first are play and never reach Jarvis', async () => {
   const { sockets } = await mountOrb();
   const socket = latest(sockets);
   await act(async () => socket.open());
   for (const milliseconds of [1_000, 1_599, 2_100]) {
-    pressAt(milliseconds);
+    tapOrb(milliseconds);
   }
-  expect(socket.sent.filter((line) => line === TAP)).toHaveLength(1);
-  pressAt(2_700);
-  expect(socket.sent.filter((line) => line === TAP)).toHaveLength(2);
+  expect(socket.sent).toEqual([TAP]);
+  tapOrb(2_700);
+  expect(socket.sent).toEqual([TAP, TAP]);
+});
+
+describe('stroking', () => {
+  /** Mounts a connected Orb and lets `seconds` pass at 30 frames a second. */
+  async function mountIdle() {
+    const mounted = await mountOrb();
+    const socket = latest(mounted.sockets);
+    await act(async () => socket.open());
+    let now = 0;
+    const pass = (seconds: number) =>
+      act(async () => {
+        for (let time = 0; time < seconds; time += 1 / 30) {
+          now += 1000 / 30;
+          mounted.frames.tick(now);
+        }
+      });
+    await pass(1.5);
+    return { ...mounted, socket, pass };
+  }
+  const line = () => container.querySelector('[role=status]')?.textContent ?? null;
+
+  test('never reaches Jarvis, and makes it say something for a while', async () => {
+    const { socket, pass } = await mountIdle();
+    finger('pointerdown', 0, 1_000);
+    finger('pointermove', 60, 1_050);
+    finger('pointermove', 0, 1_100);
+    await pass(0.5);
+    expect(LINES.stroked).toContain(line());
+    finger('pointerup', 0, 1_600);
+    expect(socket.sent).toEqual([]);
+    await pass(LINE_SECONDS);
+    expect(line()).toBeNull();
+    tapOrb(9_000);
+    expect(socket.sent).toEqual([TAP]);
+  });
+
+  // The Orb has no size in jsdom, so its ring counts as one pixel.
+  test.each([
+    ['up to the edge of its band', 1.69, true],
+    ['until it is beside it', 1.7, false],
+  ])('a finger that moves back and forth %s (%s ring radii) strokes it: %s', async (_, x, isStroked) => {
+    const { socket, pass } = await mountIdle();
+    finger('pointerdown', 0, 1_000);
+    finger('pointermove', 60, 1_050);
+    finger('pointermove', x, 1_100);
+    await pass(0.5);
+    expect(line() !== null).toBe(isStroked);
+    finger('pointerup', x, 1_600);
+    expect(socket.sent).toEqual([]);
+  });
+
+  test('its line ends at once when Jarvis starts to do something', async () => {
+    const { socket, pass } = await mountIdle();
+    finger('pointerdown', 0, 1_000);
+    finger('pointermove', 60, 1_050);
+    finger('pointermove', 0, 1_100);
+    await pass(0.5);
+    expect(line()).not.toBeNull();
+    socket.receive('{"type":"state","state":"speaking"}');
+    await pass(1 / 30);
+    expect(line()).toBeNull();
+  });
+
+  test('a finger that trembles still taps', async () => {
+    const { socket } = await mountIdle();
+    finger('pointerdown', 100, 1_000);
+    for (const x of [106, 95, 104]) {
+      finger('pointermove', x, 1_050);
+    }
+    expect(socket.sent).toEqual([]);
+    finger('pointerup', 104, 1_100);
+    expect(socket.sent).toEqual([TAP]);
+  });
+
+  test('a finger that landed somewhere else and lifts on the Orb is no tap', async () => {
+    const { socket } = await mountIdle();
+    finger('pointerdown', 100, 1_000, document.body);
+    finger('pointerup', 100, 1_100);
+    expect(socket.sent).toEqual([]);
+  });
+
+  test('a lift that the browser did not see is no tap, and the next one is', async () => {
+    const { socket } = await mountIdle();
+    finger('pointerdown', 100, 1_000);
+    host().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 100, pointerId: 1, buttons: 0 }));
+    finger('pointerup', 100, 1_300);
+    expect(socket.sent).toEqual([]);
+    tapOrb(3_000);
+    expect(socket.sent).toEqual([TAP]);
+  });
+
+  test('with no renderer it can be told of a card, and nothing breaks', async () => {
+    const ref = createRef<OrbHandle>();
+    await act(async () => {
+      root.render(<Orb ref={ref} source={{ display: { kind: 'offline' } }} onTap={() => undefined} size={FULL} position={ORIGIN} createRenderer={() => null} />);
+    });
+    for (const moment of ['held', 'near', 'done', 'binned', 'unbinned', 'refused', 'let-go'] as const) {
+      expect(() => ref.current?.feel(moment)).not.toThrow();
+    }
+  });
 });

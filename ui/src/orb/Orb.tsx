@@ -1,9 +1,11 @@
-import { type KeyboardEvent, type PointerEvent, type Ref, useEffect, useImperativeHandle, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react';
 import type { OrbSource } from '../link/link';
 import { prefersReducedMotion } from '../motion';
 import { OrbAnimator } from './animator';
-import { QUICK_TAP } from './face/mood';
+import { OrbFinger } from './finger';
 import { CORE_RING_RADIUS } from './gl/backdrop';
+import { Line } from './Line';
+import type { Moment } from './moment';
 import type { CreateOrbRenderer } from './renderer';
 
 /** The most device pixels per CSS pixel the Orb draws at; more costs fill rate for no visible gain. */
@@ -36,6 +38,8 @@ export interface OrbPosition {
 export interface OrbHandle {
   /** Something went round too often while it watched. */
   makeDizzy(): void;
+  /** The work board did something with a card. */
+  feel(moment: Moment): void;
 }
 
 export interface OrbProps {
@@ -66,9 +70,41 @@ export function Orb({ ref, source, onTap, size, position, round = false, isAlarm
   const sizeRef = useRef(size);
   const animatorRef = useRef<OrbAnimator | null>(null);
   const alarmRef = useRef(isAlarmed);
-  const tappedAt = useRef(Number.NEGATIVE_INFINITY);
+  const fingerRef = useRef<OrbFinger | null>(null);
+  const [line, setLine] = useState<string | null>(null);
 
-  useImperativeHandle(ref, () => ({ makeDizzy: () => animatorRef.current?.makeDizzy() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      makeDizzy: () => animatorRef.current?.makeDizzy(),
+      feel: (moment) => animatorRef.current?.feel(moment),
+    }),
+    [],
+  );
+
+  // A tap talks to Jarvis. Quick ones after it are play and stay here: a second
+  // Tap would send what was heard so far.
+  const tapped = useEffectEvent((isPlay: boolean) => {
+    animatorRef.current?.tap(isPlay);
+    if (!isPlay) {
+      onTap();
+    }
+  });
+  useEffect(() => {
+    const finger = new OrbFinger({
+      onTap: (isPlay) => tapped(isPlay),
+      onStroke: (isStroking) => {
+        if (animatorRef.current !== null) {
+          animatorRef.current.isStroked = isStroking;
+        }
+      },
+    });
+    fingerRef.current = finger;
+    return () => {
+      finger.dispose();
+      fingerRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     sizeRef.current = size;
@@ -91,7 +127,7 @@ export function Orb({ ref, source, onTap, size, position, round = false, isAlarm
       return;
     }
     const isStill = prefersReducedMotion();
-    const animator = new OrbAnimator(source, renderer, Math.random, isStill);
+    const animator = new OrbAnimator(source, renderer, Math.random, isStill, setLine);
     animator.isAlarmed = alarmRef.current;
     animatorRef.current = animator;
     // It looks at any finger, also one beside it, for as long as it is down.
@@ -128,21 +164,27 @@ export function Orb({ ref, source, onTap, size, position, round = false, isAlarm
       window.removeEventListener('pointerup', onLift);
       window.removeEventListener('pointercancel', onLift);
       animatorRef.current = null;
+      setLine(null);
       renderer.dispose();
     };
   }, [source, createRenderer, frames]);
 
-  // The first tap talks to Jarvis. Quick ones after it are play and stay here: a
-  // second Tap would send what was heard so far.
   const onPointerDown = (event: PointerEvent) => {
-    const isPlay = event.timeStamp - tappedAt.current < QUICK_TAP * 1000;
-    tappedAt.current = event.timeStamp;
-    if (isPlay) {
-      animatorRef.current?.poke();
+    // Its lift comes here too, wherever the finger is by then.
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    fingerRef.current?.press(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    // It lifted where the browser did not see it.
+    if (event.buttons === 0) {
+      fingerRef.current?.lose(event.pointerId);
     } else {
-      onTap();
+      fingerRef.current?.move(event.pointerId, event.clientX, event.clientY);
     }
   };
+
+  const onLose = (event: PointerEvent) => fingerRef.current?.lose(event.pointerId);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -152,24 +194,31 @@ export function Orb({ ref, source, onTap, size, position, round = false, isAlarm
   };
 
   return (
-    <div
-      ref={hostRef}
-      role="button"
-      tabIndex={0}
-      aria-label="Jarvis orb: tap to talk"
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-      style={{
-        position: 'absolute',
-        left: position.left,
-        top: position.top,
-        width: size.width,
-        height: size.height,
-        overflow: 'hidden',
-        borderRadius: round ? '50%' : undefined,
-        touchAction: 'none',
-        outline: 'none',
-      }}
-    />
+    <>
+      <div
+        ref={hostRef}
+        role="button"
+        tabIndex={0}
+        aria-label="Jarvis orb: tap to talk"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(event) => fingerRef.current?.lift(event.pointerId, event.timeStamp)}
+        onPointerCancel={onLose}
+        onLostPointerCapture={onLose}
+        onKeyDown={onKeyDown}
+        style={{
+          position: 'absolute',
+          left: position.left,
+          top: position.top,
+          width: size.width,
+          height: size.height,
+          overflow: 'hidden',
+          borderRadius: round ? '50%' : undefined,
+          touchAction: 'none',
+          outline: 'none',
+        }}
+      />
+      {line === null ? null : <Line key={line} text={line} size={size} position={position} isSmall={round} />}
+    </>
   );
 }

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { applyBoard, type BoardEvent, type BoardView, openBoard } from '../../../src/link/board';
 import type { BoardCard, BoardColumn, BoardPanel } from '../../../src/link/protocol';
+import type { Moment } from '../../../src/orb/moment';
 import { Board } from '../../../src/panels/board/Board';
 import { ManualFrames } from '../../orb/fakes';
 import { cssSource } from '../cssSource';
@@ -17,6 +18,9 @@ let view: BoardView;
 /** What the board asked of Jarvis: "a to doing", "a 2 met". */
 let asked: string[];
 let used: number;
+/** What the board said about its cards. */
+let moments: Moment[];
+const onMoment = (moment: Moment) => void moments.push(moment);
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +32,7 @@ beforeEach(() => {
   now = 0;
   asked = [];
   used = 0;
+  moments = [];
 });
 
 afterEach(async () => {
@@ -85,6 +90,7 @@ function render() {
       onUse={() => {
         used += 1;
       }}
+      onMoment={onMoment}
       frames={frames}
     />,
   );
@@ -455,6 +461,54 @@ describe('a card under a finger, which arrives as a mouse', () => {
     await carryTo('doing');
     await mouse.up();
     expect(asked).toEqual([`${RENAME} to doing`]);
+  });
+
+  test.each<[string, string, readonly Moment[]]>([
+    ['Done', 'done', ['held', 'near', 'done', 'let-go']],
+    ['the bin', 'bin', ['held', 'binned', 'let-go']],
+    ['a column', 'doing', ['held', 'let-go']],
+    ['its own column', 'todo', ['held', 'let-go']],
+  ])('says so, and that it went to %s', async (_, place, expected) => {
+    await show();
+    await pickUp();
+    expect(moments).toEqual(['held']);
+    await mouse.move(middleOf(place));
+    await mouse.up();
+    expect(moments).toEqual(expected);
+  });
+
+  test('says that it is near only over Done, and once', async () => {
+    await show();
+    await carryTo('done');
+    await mouse.move([middleOf('done')[0] + 5, middleOf('done')[1]]);
+    await mouse.move(middleOf('bin'));
+    await mouse.cancel();
+    expect(moments).toEqual(['held', 'near', 'held', 'let-go']);
+  });
+
+  test('says that it is let go when it is gone, or the board is', async () => {
+    await show();
+    await carryTo('done');
+    await receive({ type: 'sent', panel: { ...BOARD, todo: column([]) } });
+    expect(moments.splice(0)).toEqual(['held', 'near', 'let-go']);
+    await mouse.cancel();
+    await show();
+    await carryTo('done');
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(moments).toEqual(['held', 'near', 'let-go']);
+  });
+
+  test('says that one came out of the bin, by a finger or Undo, and that a change was taken back', async () => {
+    await show();
+    await carryTo('bin');
+    await mouse.up();
+    moments = [];
+    await act(async () => button('Undo').click());
+    expect(moments.splice(0)).toEqual(['unbinned']);
+    await receive({ type: 'refused', id: RENAME, reason: 'No.', nowMs: 0 });
+    await receive({ type: 'time', nowMs: 1 });
+    expect(moments).toEqual(['refused']);
   });
 
   test('a board that closes while a card is held leaves no timer, no frame and no listener', async () => {

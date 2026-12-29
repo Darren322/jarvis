@@ -7,6 +7,7 @@
  * frames, because jsdom has no WebGL.
  */
 
+import type { EffectsFrame } from './effects';
 import type { FaceFrame } from './face/face';
 import type { Look, View } from './look';
 
@@ -34,6 +35,8 @@ export interface OrbFrame {
   readonly rayAngle: number;
   /** The face, already moved to where it is in this frame. */
   readonly face: Readonly<FaceFrame>;
+  /** The light round it that comes and goes; often none. */
+  readonly effects: Readonly<EffectsFrame>;
   /** Drawing area in CSS pixels. */
   readonly width: number;
   readonly height: number;

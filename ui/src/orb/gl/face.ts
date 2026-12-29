@@ -17,14 +17,15 @@ const SPIRAL_PERIOD = (Math.PI * 2 * 64) / 9;
 
 const VERTEX = `#version 300 es
 precision highp float;
-uniform vec4 u_place; // y offset, roll, scale x, scale y
+uniform vec2 u_at;     // the head's place, in radii of the ring
+uniform vec3 u_shape;  // roll, scale x, scale y
 in vec2 a_corner;
 out vec2 v_p;
 void main() {
   vec2 q = a_corner * 1.02;
   v_p = q;
-  float c = cos(u_place.y), s = sin(u_place.y);
-  vec2 p = mat2(c, s, -s, c) * q * u_place.zw + vec2(0.0, u_place.x);
+  float c = cos(u_shape.x), s = sin(u_shape.x);
+  vec2 p = mat2(c, s, -s, c) * q * u_shape.yz + u_at;
   vec2 clip = p / ${(FACE_SIDE_IN_RINGS / 2).toFixed(4)};
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
 }`;
@@ -38,7 +39,7 @@ uniform vec4 u_eye[2];   // x, y, half width, half height
 uniform vec4 u_lid[2];   // top lid 0..1, its slant, cheek 0..1, bend
 uniform vec4 u_mouth;    // x, y, half width, curve
 uniform vec2 u_mouth2;   // open, alpha
-uniform vec3 u_hot; uniform vec3 u_warm; uniform float u_light; uniform float u_dizzy;
+uniform vec3 u_hot; uniform vec3 u_warm; uniform float u_light; uniform float u_dizzy; uniform float u_presence;
 in vec2 v_p;
 float box(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
 float smax(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return max(a, b) + h * h * k * 0.25; }
@@ -94,7 +95,7 @@ void main() {
   float m = a * min(1.0, 0.25 + u_light);
   vec3 col = mix(u_warm, u_hot, 0.55 + 0.45 * (1.0 - core)) ;
   acc = vec4(mix(u_hot, col, 0.35) * m, m) + acc * (1.0 - m);
-  o = acc * (1.0 - smoothstep(0.93, 1.0, length(v_p)));
+  o = acc * (1.0 - smoothstep(0.93, 1.0, length(v_p))) * u_presence;
 }`;
 
 export class FaceLayer {
@@ -153,7 +154,8 @@ export class FaceLayer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.#program);
     gl.bindVertexArray(this.#vao);
-    gl.uniform4f(u.get('u_place') ?? null, face.y, face.roll, face.scaleX, face.scaleY);
+    gl.uniform2f(u.get('u_at') ?? null, face.x, face.y);
+    gl.uniform3f(u.get('u_shape') ?? null, face.roll, face.scaleX, face.scaleY);
     gl.uniform1f(u.get('u_ring') ?? null, side / FACE_SIDE_IN_RINGS);
     gl.uniform1f(u.get('u_time') ?? null, clock % SPIRAL_PERIOD);
     gl.uniform4fv(u.get('u_eye') ?? null, face.eyes);
@@ -164,6 +166,7 @@ export class FaceLayer {
     gl.uniform3f(u.get('u_warm') ?? null, WARM[0], WARM[1], WARM[2]);
     gl.uniform1f(u.get('u_light') ?? null, face.light);
     gl.uniform1f(u.get('u_dizzy') ?? null, face.dizzy);
+    gl.uniform1f(u.get('u_presence') ?? null, face.presence);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
   }

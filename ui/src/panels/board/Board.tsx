@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { type BoardView, findCard, shownBoard, undoable } from '../../link/board';
 import type { BoardCard, BoardCheck, BoardColumn, BoardPanel, BoardPlace } from '../../link/protocol';
+import type { Moment } from '../../orb/moment';
 import { animationFrames, type FrameScheduler } from '../../orb/Orb';
 import { Chevron } from '../Chevron';
 import { Heading } from '../Dashboard';
@@ -36,6 +37,8 @@ export interface BoardProps {
   readonly onTick: (card: string, check: BoardCheck, met: boolean) => void;
   /** Called now and then while a finger holds a card still. */
   readonly onUse: () => void;
+  /** Told what happens to a card, for whoever watches. */
+  readonly onMoment: (moment: Moment) => void;
   /** What moves by itself runs on these; default: the browser's display frames. */
   readonly frames?: FrameScheduler;
 }
@@ -134,6 +137,21 @@ function neighbour(button: HTMLElement, key: string): HTMLElement | null {
 /** The way an arrow key goes along the places a card can be. */
 const STEPS: Readonly<Record<string, -1 | 1>> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 
+/** What a card's way from one place to another is, or `null` when there is nothing to it. */
+function momentOf(from: BoardPlace, to: BoardPlace): Moment | null {
+  if (from === to) {
+    return null;
+  }
+  switch (to) {
+    case 'done':
+      return 'done';
+    case 'bin':
+      return 'binned';
+    default:
+      return from === 'bin' ? 'unbinned' : null;
+  }
+}
+
 /** What a screen reader hears of the card that is held or was just let go. */
 function said(held: Held | null, card: BoardCard | undefined, trip: { readonly title: string; readonly to: BoardPlace } | null): string {
   if (held !== null && card !== undefined) {
@@ -142,7 +160,7 @@ function said(held: Held | null, card: BoardCard | undefined, trip: { readonly t
   return trip === null ? '' : `${trip.title} is in ${NAMES[trip.to]}.`;
 }
 
-export function Board({ view, onMove, onTick, onUse, frames = animationFrames }: BoardProps) {
+export function Board({ view, onMove, onTick, onUse, onMoment, frames = animationFrames }: BoardProps) {
   const shown = useMemo(() => shownBoard(view), [view]);
   const [listed, setListed] = useState<ListedPlace | null>(null);
   const [openedId, setOpenedId] = useState<string | null>(null);
@@ -177,6 +195,15 @@ export function Board({ view, onMove, onTick, onUse, frames = animationFrames }:
   const over = held !== null && held.over !== heldAt?.place ? held.over : null;
   const isListShown = listed !== null && held === null;
 
+  /** Darren moves a card that is shown: with a finger, the keys or Undo. */
+  const move = (id: string, from: BoardPlace, to: BoardPlace) => {
+    const moment = momentOf(from, to);
+    if (moment !== null) {
+      onMoment(moment);
+    }
+    onMove(id, to);
+  };
+
   const drop = useEffectEvent((id: string, to: BoardPlace | null, from: HeldBox | null) => {
     setHeld(null);
     const found = findCard(shown, id);
@@ -188,7 +215,7 @@ export function Board({ view, onMove, onTick, onUse, frames = animationFrames }:
     setLanded({ title: found.card.title, to: goal });
     if (goal !== found.place) {
       setListed(null);
-      onMove(id, goal);
+      move(id, found.place, goal);
     }
   });
   const stayInUse = useEffectEvent(onUse);
@@ -217,6 +244,24 @@ export function Board({ view, onMove, onTick, onUse, frames = animationFrames }:
       carrierRef.current?.cancel();
     }
   }, [isHeldGone]);
+
+  // Before the paint, so it is always told before the card is dropped.
+  const isHeld = held !== null;
+  const isNear = over === 'done';
+  useLayoutEffect(() => {
+    if (isHeld) {
+      onMoment(isNear ? 'near' : 'held');
+    }
+  }, [isHeld, isNear, onMoment]);
+  // Also when the board goes away with the card.
+  useLayoutEffect(() => (isHeld ? () => onMoment('let-go') : undefined), [isHeld, onMoment]);
+
+  const { refusal } = view;
+  useEffect(() => {
+    if (refusal !== null) {
+      onMoment('refused');
+    }
+  }, [refusal, onMoment]);
 
   // Before the paint: what had the focus moved, or is shown again. A card that flies cannot have it yet.
   useLayoutEffect(() => {
@@ -362,7 +407,7 @@ export function Board({ view, onMove, onTick, onUse, frames = animationFrames }:
             over={over}
             asOf={shown.asOf}
             onOpen={openList}
-            onUndo={undo === null ? null : () => onMove(undo.id, undo.to)}
+            onUndo={undo === null ? null : () => move(undo.id, 'bin', undo.to)}
           />
         </div>
         {listed === null ? null : (
@@ -391,9 +436,9 @@ export function Board({ view, onMove, onTick, onUse, frames = animationFrames }:
           frames={frames}
         />
       )}
-      {view.refusal === null ? null : (
+      {refusal === null ? null : (
         <p className="board-refusal" role="alert">
-          {view.refusal.reason ?? NO_ANSWER}
+          {refusal.reason ?? NO_ANSWER}
         </p>
       )}
       {held === null || held.isByKeys || heldAt === null ? null : (

@@ -68,4 +68,31 @@ describe('Face', () => {
     run(face, 'pleased', 10);
     expect(JSON.stringify([...face.frame.eyes, ...face.frame.mouth])).toBe(first);
   });
+
+  test('it hides: the face is gone, and comes back', () => {
+    const face = new Face(() => 0.5);
+    expect(run(face, 'hidden', 0.6).presence).toBeLessThan(0.02);
+    expect(run(face, 'woken', 0.6).presence).toBeGreaterThan(0.98);
+  });
+
+  test('a dance moves the head to both sides, and it is back in the middle after it', () => {
+    const face = new Face(() => 0.5);
+    const places = Array.from({ length: 60 }, () => face.step(FRAME, 'dance', 0).x);
+    expect([Math.min(...places) < -0.15, Math.max(...places) > 0.15]).toEqual([true, true]);
+    expect(run(face, 'idle', 2).x).toBeCloseTo(0, 2);
+    const still = new Face(() => 0.5, true);
+    expect(run(still, 'dance', 1).x).toBe(0);
+  });
+
+  test('its eyes go round with the light it chases, and it looks ahead again after', () => {
+    const face = new Face(() => 0.5);
+    const eyes = Array.from({ length: 90 }, () => face.step(FRAME, 'chase', 0).eyes[0] ?? 0);
+    expect(Math.max(...eyes) - Math.min(...eyes)).toBeGreaterThan(0.4);
+  });
+
+  test('it swallows with its mouth wide open first', () => {
+    const face = new Face(() => 0.5);
+    expect(run(face, 'hungry', 0.5).mouthOpen).toBeGreaterThan(0.2);
+    expect(run(face, 'gulp', 0.4).mouthOpen).toBeLessThan(0.05);
+  });
 });

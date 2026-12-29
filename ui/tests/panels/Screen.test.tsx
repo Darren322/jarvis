@@ -7,6 +7,7 @@ import { latest, socketFactory } from '../link/fakeSocket';
 import { DECEMBER, JANUARY, monthLine } from '../link/months';
 import { fakeRenderers, ManualFrames } from '../orb/fakes';
 import { allValues } from './dashboardQueries';
+import { middleOf, Mouse, stubLayout } from './board/mouse';
 import { FakeResizeObserver, pointer, swipe } from './ring/fakes';
 
 const TAP = '{"type":"tap"}';
@@ -121,6 +122,12 @@ function picture(): HTMLImageElement {
 async function pointerDown(target: Element) {
   await act(async () => {
     target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  });
+}
+
+async function pointerUp(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
   });
 }
 
@@ -287,6 +294,19 @@ describe('taps', () => {
     expect(orbBox()).toEqual(FULL());
   });
 
+  test('the tap that closes the Panel is none on the Orb, which grows under the finger', async () => {
+    const { socket, receive } = await mountScreen();
+    await receive(SHOW_STATS);
+    const outside = container.querySelector('.panel-outside');
+    if (outside === null) {
+      throw new Error('nothing catches taps outside the Panel');
+    }
+    await pointerDown(outside);
+    expect(orbBox()).toEqual(FULL());
+    await pointerUp(orb());
+    expect(socket.sent).toEqual([PANEL_CLOSED]);
+  });
+
   test('a tap inside the Panel only says that it was touched, and the Panel stays', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_STATS, STATS);
@@ -331,6 +351,7 @@ describe('taps', () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_STATS);
     await pointerDown(orb());
+    await pointerUp(orb());
     expect(socket.sent).toEqual([TAP]);
     expect(panel()).not.toBeNull();
     expect(orbBox()).toEqual(CORNER);
@@ -593,6 +614,63 @@ describe('the board Panel', () => {
     await receive(HIDE_PANEL);
     await receive(SHOW_BOARD);
     expect(isOpened()).toBe(false);
+  });
+
+  describe('and the Orb', () => {
+    const hungry = 0.2;
+    let mouse: Mouse;
+
+    beforeEach(() => {
+      mouse = new Mouse();
+      stubLayout();
+      // jsdom animates nothing.
+      Element.prototype.animate = () => ({ onfinish: null, cancel: () => undefined }) as unknown as Animation;
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'animate');
+      mouse.restore();
+      vi.restoreAllMocks();
+    });
+
+    /** Holds the board's card over Done; `mouth` is how far the Orb's is open after a while. */
+    async function holdOverDone() {
+      const mounted = await mountScreen();
+      let now = 0;
+      const mouth = async (seconds = 0.6) => {
+        await act(async () => {
+          for (let time = 0; time < seconds; time += 1 / 30) {
+            now += 1000 / 30;
+            mounted.frames.tick(now);
+          }
+        });
+        return mounted.renderers[0]?.last.mouthOpen ?? 0;
+      };
+      await mounted.receive('{"type":"state","state":"idle"}', SHOW_BOARD);
+      await mouth(2);
+      await mouse.down(card(), [290, 105]);
+      await mouse.move([300, 105]);
+      await mouse.move(middleOf('done'));
+      return { ...mounted, mouth };
+    }
+
+    test('it opens its mouth for a card over Done, and swallows it', async () => {
+      const { mouth, socket } = await holdOverDone();
+      expect(await mouth()).toBeGreaterThan(hungry);
+      await mouse.up();
+      expect(await mouth(0.4)).toBeLessThan(hungry / 2);
+      expect(socket.sent).toContain('{"type":"move_card","card":"panel-touch","to":"done"}');
+    });
+
+    test.each([
+      ['another Panel', SHOW_STATS],
+      ['nothing', HIDE_PANEL],
+    ])('it closes its mouth when %s takes the place of the board while the card is held', async (_, message) => {
+      const { receive, mouth } = await holdOverDone();
+      expect(await mouth()).toBeGreaterThan(hungry);
+      await receive(message);
+      expect(await mouth()).toBeLessThan(hungry / 2);
+    });
   });
 
   test('HidePanel closes it', async () => {
