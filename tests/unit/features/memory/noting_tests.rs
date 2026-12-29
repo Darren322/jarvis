@@ -210,6 +210,53 @@ fn only_lines_that_start_with_the_marker_are_facts() {
 }
 
 #[tokio::test]
+async fn a_name_is_noted_only_when_darren_gives_it_as_his_own() {
+    let cases = [
+        // From the Pi, 2026-11-22 and 2026-12-29: greetings, the second misheard.
+        ("Hi Jarvis", "The user's name is Jarvis.", false),
+        ("Hi, Derbis.", "The user's name is Derbis.", false),
+        ("Hello, Mia!", "The user is called Mia.", false),
+        ("Thanks, Sam.", "the user is named Sam.", false),
+        (
+            "Hi Jarvis, I'm hungry.",
+            "The user's name is Jarvis.",
+            false,
+        ),
+        ("My name is Sam.", "The user's name is Sam.", true),
+        ("my name's Sam", "The user's name is Sam.", true),
+        ("Hey, I\u{2019}m Sam.", "The user's name is Sam.", true),
+        ("I am Sam", "The user is called Sam.", true),
+        ("Just call me Sam", "The user's name is Sam.", true),
+        (
+            "My sister is called Mia.",
+            "The user's sister is called Mia.",
+            true,
+        ),
+        (
+            "My name day is in May.",
+            "The user's name day is in May.",
+            true,
+        ),
+    ];
+    for (said, fact, is_kept) in cases {
+        let fixture = Fixture::open("own-name").await;
+        fixture.say(said, "Hello, master.").await;
+        let output = format!("FACT: {fact}\nFACT: The user likes tea.");
+        let noter = fixture.noter(MockCompletionModel::from_stream_turns([answer(&output)]));
+
+        examine(&noter).await.expect("the turn");
+
+        let tea = "The user likes tea.".to_owned();
+        let expected = if is_kept {
+            vec![fact.to_owned(), tea]
+        } else {
+            vec![tea]
+        };
+        assert_eq!(fixture.fact_texts().await, expected, "{said}");
+    }
+}
+
+#[tokio::test]
 async fn a_turn_stating_a_fact_yields_a_noted_fact() {
     let fixture = Fixture::open("fact").await;
     fixture

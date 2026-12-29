@@ -30,6 +30,18 @@ const FACT_SUBJECT: &str = "the user";
 /// fact: on the Pi on 2026-11-21 "I say facts, the t at the end" came back as
 /// "The user says facts, the t at the end." (fast-memory 14).
 const REPORTED_SPEECH: [&str; 2] = ["says", "said"];
+/// How a fact that gives Darren's own name begins, compared without case.
+const OWN_NAME: [&str; 3] = [
+    "the user's name is ",
+    "the user is called ",
+    "the user is named ",
+];
+/// The words with which he gives his own name. Without one of them the name was in
+/// a greeting: "Hi Jarvis", and "Hi, Derbis" when that was misheard, were noted as
+/// his name (memory-quality 09).
+const GIVES_A_NAME: [&str; 5] = ["my name", "call me", "i'm ", "i am ", "i go by "];
+/// Jarvis's own name is never his.
+const ASSISTANT_NAME: &str = "jarvis";
 /// The most facts one turn may yield; a run that lists more is rambling.
 const MAX_FACTS_PER_TURN: usize = 5;
 /// How many times the model run may fail on one turn before the pass stops trying
@@ -98,7 +110,10 @@ impl FactNoter {
         match self.extractor.extract(&turn.user_text).await {
             Ok(answer) => Ok(Some(ExtractedTurn {
                 turn: turn.id,
-                candidates: parse_candidates(&answer),
+                candidates: parse_candidates(&answer)
+                    .into_iter()
+                    .filter(|fact| !is_name_from_a_greeting(fact, &turn.user_text))
+                    .collect(),
             })),
             Err(error) => {
                 self.count_failure(turn.id);
@@ -181,6 +196,18 @@ fn is_about_the_user(fact: &str) -> bool {
     !REPORTED_SPEECH
         .iter()
         .any(|verb| next_word.eq_ignore_ascii_case(verb))
+}
+
+/// Whether `fact` gives Darren a name that he did not give himself in `said`.
+fn is_name_from_a_greeting(fact: &str, said: &str) -> bool {
+    let plain = |text: &str| text.to_lowercase().replace('\u{2019}', "'");
+    let fact = plain(fact);
+    let Some(name) = OWN_NAME.iter().find_map(|start| fact.strip_prefix(start)) else {
+        return false;
+    };
+    let said = plain(said);
+    name.trim_end_matches('.') == ASSISTANT_NAME
+        || !GIVES_A_NAME.iter().any(|words| said.contains(words))
 }
 
 #[cfg(test)]
