@@ -69,6 +69,7 @@ Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked 
 | 04 | [The Calendar Panel](issues/04-calendar-panel.md) (Opus agent) | Nothing for the Panel; 03 to use it |
 | 05 | [A follow-up does not remember the calendar](issues/05-follow-ups.md) | 03 |
 | 06 | Adding events with approval (Q7); written after 03 is in daily use | 03 |
+| 08 | [A month on the screen](issues/08-a-month-on-the-screen.md) | work-board 03 |
 
 ## Needs from Darren
 
@@ -79,7 +80,7 @@ Proposed by Claude, accepted by Darren on 2026-12-29. Every decision is checked 
 
 "why is the calendar only showing the next 7 days, cant i see whole month then see next month etc like normal calendar?" Seven days was Claude's choice for the menu button (panel-touch 01), not a limit of Google.
 
-Next ticket, 08, not written yet:
+Ticket [08](issues/08-a-month-on-the-screen.md):
 
 - The Calendar button opens the month as a grid, with today marked and dots on days that have events. The ring of the coming week stays, one tap away.
 - A swipe or an arrow goes to the next or the previous month, and a tap on a day lists its events.

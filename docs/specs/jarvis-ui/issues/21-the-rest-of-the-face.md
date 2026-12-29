@@ -1,0 +1,39 @@
+# 21: The rest of the face: missing moods, tricks and its lines
+
+Status: ready-for-agent
+Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
+Blocked by: work-board 04 (it says when a card is held, binned or refused)
+Assignee: unassigned
+Owns: `ui/src/orb/`, `ui/src/panels/Screen.tsx`, `ui/tests/orb/`
+Traces to: 20, D5 (widened below), D11 (resources)
+
+Darren asked whether every mood of the prototype is in, and wants the rest, and its lines as text ("sure"). The prototype is `notes/orb-face-prototype/` on the Mac (`src/mind.js`, `src/poses.js`, `src/fx.js`, `src/orb.js`).
+
+**What to build:** what 20 left out.
+
+- **Four moods:** `sulk`, `peek`, `hungry` and `gulp`. They belong to the board: hungry while a held card is near, gulp when a card is dropped on Done, sulk with a peek or two when a card goes into the bin.
+- **Tricks:** a dance, chasing its own ring, and hiding after too many pokes. The dance and the ring chase join the small surprises. By voice, a dance stays out.
+- **Stroking:** a finger that moves over the Orb makes it purr, and is not a tap.
+- **Effects:** sparks, ripples and the Zs of its sleep.
+- **Lines:** a few words beside or under the Orb, gone after some seconds.
+
+## Decisions
+
+- **The handle the screen already has grows by one call:** `OrbHandle.feel(moment)`, with a closed list of moments: a card is held, is near, was put back, is done, is in the bin, came out of the bin, was refused. The Orb decides what it shows. The board knows nothing of moods.
+- **A tap is sent when the finger lifts,** or after it rested a moment, so that stroking is never a question to Jarvis. Today it is sent when the finger comes down.
+- **Lines are fixed in the UI and made up,** with none from the model. They widen D5 (no text) for this only. They never cover a Panel, a timer or an Undo, never come at night by themselves, and never while Jarvis listens, thinks or speaks. A refusal's reason belongs to the board, not to the Orb.
+- **What Jarvis does comes first,** as in 20: listening, thinking or speaking ends any trick or line at once.
+- Rare: a line comes with at most one surprise in three.
+- At night it does nothing by itself, as in 20. The Zs may show; they must not wake the screen's frame budget.
+- Reduced motion: still face, no effects. Lines may show.
+- Effects are drawn in the Orb's own canvas, at most 220 sparks as in the prototype, with nothing left running once they are gone.
+
+## Acceptance criteria
+- [ ] Every rule of the moods and lines is tested without a browser, with time and chance handed in.
+- [ ] A stroke never reaches Jarvis; one tap still does, also with a finger that trembles a little.
+- [ ] Each moment of the board gives its mood, and a missing Orb or a replaced Panel breaks nothing.
+- [ ] Screenshots at 800 x 480: each new mood, large and in the corner beside a Panel, a line in both places, with and without timers, the longest line.
+- [ ] Measured before and after on the Mac, and on the Pi against D11: the idle Orb costs no more than before.
+- [ ] Darren has seen it on the real screen.
+
+## Comments
