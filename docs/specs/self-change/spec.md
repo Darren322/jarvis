@@ -36,7 +36,7 @@ It exists, and it fits Jarvis better than writing new code by itself, because th
 | L2 | **Where the questions come from:** Darren says "that was wrong" after a bad answer, and that question joins the list with the answer he expected. |
 | L3 | **What it may change:** wordings only. Never code, permissions, stored facts or the list of questions itself. |
 | L4 | **Darren approves the winner,** as a normal commit with the scores beside it. A wording that wins on the list can still be worse in a way the list does not test. |
-| L5 | **Who writes the wordings:** Claude Code on the Mac (Q1). Only wordings and made-up questions leave the house; a question Darren really asked is his speech, so sending it needs its own yes. |
+| L5 | **Who writes the wordings:** Claude Code on the Mac (Q1). Only wordings and made-up questions leave the house; a question Darren really asked is his speech, so sending it needs its own yes. **Changed on 2026-12-29 (Darren: "it shld all be done on pi then, make sure the opus 5.6 is medium effort"):** GEPA and its writer move to the 8 GB Pi (03), and the writer is Claude Opus 5.6 at medium effort. |
 
 Ready-made parts: pstack's `reflect` (reads a finished session and proposes edits to skills, for approval) and its Hillclimb playbook (one change, one measurement, keep or revert) are installed on the Mac. [Skill Evolution](https://hermesatlas.com/projects/Carlo1911/skill-evolution) does the same for Claude Code from past sessions; not tried, and it needs a look at its code first. [Warp](https://claude.com/blog/how-warp-builds-self-improving-agents-on-claude) runs one skill and a second one that improves it, with changes arriving as pull requests.
 
@@ -54,6 +54,7 @@ Ready-made parts: pstack's `reflect` (reads a finished session and proposes edit
 
 - 01: [The wording loop](issues/01-the-wording-loop.md)
 - 02: [GEPA picks what to try](issues/02-gepa-picks-what-to-try.md)
+- 03: [GEPA runs on the Pi, and shows on the screen](issues/03-gepa-on-the-pi.md)
 
 ## Proposed tickets for code changes by voice
 
