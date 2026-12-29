@@ -137,6 +137,53 @@ async fn the_transcript_is_trimmed_and_blank_text_means_nothing_was_heard() {
 }
 
 #[tokio::test]
+async fn a_phrase_made_up_from_silence_means_nothing_was_heard() {
+    let replies = [
+        "Thanks for watching!",
+        " thanks for watching ",
+        "THANKS FOR WATCHING...",
+        "Thanks  for\nwatching !",
+        "Thanks for watching\u{2026}",
+        "you",
+        " You. ",
+        "you?!",
+    ];
+
+    for reply in replies {
+        let server = server_answering(text_reply(reply)).await;
+
+        let outcome = transcribe(&server).await.expect("transcription succeeds");
+
+        assert_eq!(outcome, Transcript::Nothing, "reply {reply:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_sentence_darren_may_have_said_is_kept_as_it_was_heard() {
+    let replies = [
+        "Thanks for watching the kids",
+        "I said thanks for watching!",
+        "you there?",
+        "Are you",
+        "Your",
+        "Thank you.",
+        "Bye.",
+    ];
+
+    for reply in replies {
+        let server = server_answering(text_reply(reply)).await;
+
+        let outcome = transcribe(&server).await.expect("transcription succeeds");
+
+        assert_eq!(
+            outcome,
+            Transcript::Text(reply.to_owned()),
+            "reply {reply:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_transcript_may_be_at_most_2048_bytes() {
     let cases = [
         (MAX_TRANSCRIPT_BYTES, true),

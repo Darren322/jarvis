@@ -34,6 +34,9 @@ const SAMPLE_RATE_HZ: u32 = 16_000;
 const WAV_FILENAME: &str = "audio.wav";
 /// Sent so the server does not guess the language (D14: no prompt is sent).
 const LANGUAGE: &str = "en";
+/// What Whisper was seen on the Pi to write when nothing was said, as words.
+/// "Thank you" and "bye" are not here: Darren says those.
+const MADE_UP_FROM_SILENCE: [&str; 2] = ["thanks for watching", "you"];
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SpeechToTextError {
@@ -69,7 +72,8 @@ pub(crate) enum SpeechToTextError {
 pub(crate) enum Transcript {
     /// Trimmed, non-empty, at most `MAX_TRANSCRIPT_BYTES`.
     Text(String),
-    /// Blank or whitespace-only: the "didn't catch that" case.
+    /// Blank, or only a phrase from `MADE_UP_FROM_SILENCE`: the "didn't catch
+    /// that" case.
     Nothing,
 }
 
@@ -167,8 +171,26 @@ impl SpeechToText {
         if text.len() > MAX_TRANSCRIPT_BYTES {
             return Err(SpeechToTextError::TranscriptTooLong { bytes: text.len() });
         }
+        if is_made_up_from_silence(text) {
+            return Ok(Transcript::Nothing);
+        }
         Ok(Transcript::Text(text.to_owned()))
     }
+}
+
+/// Whether the whole transcript is one of `MADE_UP_FROM_SILENCE`, ignoring
+/// case, spacing and closing punctuation.
+fn is_made_up_from_silence(text: &str) -> bool {
+    let said =
+        text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | '?' | '…'));
+    MADE_UP_FROM_SILENCE.iter().any(|phrase| {
+        let mut words = said.split_whitespace();
+        phrase.split(' ').all(|expected| {
+            words
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(expected))
+        }) && words.next().is_none()
+    })
 }
 
 fn wav_from_pcm(pcm: &[u8]) -> Result<Vec<u8>, hound::Error> {
