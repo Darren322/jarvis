@@ -314,7 +314,7 @@ fn day(date: Date) -> String {
 }
 
 /// `hour` on `date` in `zone`. A time the clocks skip moves forward.
-fn at(date: Date, hour: i8, zone: &TimeZone) -> Timestamp {
+pub(super) fn at(date: Date, hour: i8, zone: &TimeZone) -> Timestamp {
     // Only a date at the end of jiff's range has no instant.
     date.at(hour, 0, 0, 0)
         .to_zoned(zone.clone())

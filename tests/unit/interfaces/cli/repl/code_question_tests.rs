@@ -4,6 +4,8 @@
 use serde_json::Value;
 
 use super::*;
+use crate::clients::internet::Reach;
+use crate::features::internet::InternetHandle;
 use crate::interfaces::cli::repl::code_question::{CODE_FILLER, STOPPED_ASKING};
 
 const QUESTION: &str = "How does your code handle timers?";
@@ -19,6 +21,18 @@ async fn run_code<S: SpeechControl>(
     speech: &mut Option<S>,
     taps: Taps,
     code: &CodeQuestions,
+    script: impl AsyncFnOnce(&mut Driver),
+) -> Vec<Shown> {
+    run_checking(harness, speech, taps, code, None, script).await
+}
+
+/// `run_code`, with something that checks for internet (offline 01).
+async fn run_checking<S: SpeechControl>(
+    harness: &mut Harness,
+    speech: &mut Option<S>,
+    taps: Taps,
+    code: &CodeQuestions,
+    internet: Option<&InternetHandle>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
     let (writer, reader) = tokio::io::duplex(8192);
@@ -46,6 +60,7 @@ async fn run_code<S: SpeechControl>(
         None,
         None,
         code,
+        internet,
     ));
     let user = async {
         script(&mut driver).await;
@@ -383,6 +398,7 @@ async fn exit_ends_the_wait_and_the_loop() {
             None,
             None,
             &code,
+            None,
         ),
         user
     );
@@ -492,6 +508,7 @@ async fn piped_input_that_ends_while_waiting_still_gets_the_answer() {
         None,
         None,
         &code,
+        None,
     )
     .await
     .expect("the loop ends with the input");
@@ -683,6 +700,36 @@ async fn with_no_internet_the_next_question_to_the_model_at_home_still_runs() {
     );
 }
 
+#[tokio::test]
+async fn are_you_online_is_shown_and_said_with_no_model_request() {
+    let checkout = CodeQuestions::test_checkout();
+    let code = CodeQuestions::offline(&checkout);
+    let (internet, _) = InternetHandle::scripted(&[Reach::Answered, Reach::Unanswered]).await;
+    let mut harness = harness().await;
+    let mut speech = Some(SaidSpeech::default());
+    let said = Arc::clone(&speech.as_ref().expect("speech is on").said);
+    let line = "No, sir. The network is there, but the internet is not. \
+                Code questions must wait.";
+
+    let shown = run_checking(
+        &mut harness,
+        &mut speech,
+        Taps::none(),
+        &code,
+        Some(&internet),
+        async |user| {
+            user.type_(b"Hey Jarvis, are you online?\n").await;
+            user.wait_for_notice_containing("No, sir.").await;
+        },
+    )
+    .await;
+
+    assert_eq!(notices(&shown), [line]);
+    assert_eq!(*said.lock().expect("the lock is free"), [line]);
+    assert!(harness.model.requests().is_empty());
+    assert!(archived(&harness).is_empty());
+}
+
 /// What the terminal shows, readable while the loop writes it.
 #[derive(Clone, Default)]
 struct Terminal(Rc<RefCell<Vec<u8>>>);
@@ -751,6 +798,7 @@ async fn the_prompt_comes_back_after_typing_over_the_spoken_answer() {
             None,
             None,
             &code,
+            None,
         ));
         let user = async {
             terminal

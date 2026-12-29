@@ -11,8 +11,12 @@ use tokio::{
 };
 
 use crate::clients::{
-    google_calendar::GoogleCalendar, health::HealthCheck, local_llm::LocalLlm,
-    remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText,
+    google_calendar::GoogleCalendar,
+    health::HealthCheck,
+    internet::{INTERNET_ADDRESSES, InternetCheck},
+    local_llm::LocalLlm,
+    remote_embeddings::RemoteEmbeddings,
+    speech_to_text::SpeechToText,
 };
 use crate::config::{
     AppConfig, BoardConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig,
@@ -26,7 +30,8 @@ use crate::features::{
     code_questions::CodeQuestions,
     control::{answer_tap, serve_board, serve_menu},
     conversation::ConversationSession,
-    event_warnings::warn_of_events,
+    event_warnings::{LastRead, warn_of_events},
+    internet::{self, InternetHandle, InternetMonitor},
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
     morning_summary::Unprompted,
@@ -90,6 +95,13 @@ pub struct App {
     code_questions: CodeQuestions,
     /// The login the menu opens the calendar with, shared with the tool.
     calendar: Option<CalendarAccess>,
+    /// The last list of events read: the event warnings write it, the morning
+    /// summary and the calendar tool read it.
+    calendar_read: watch::Sender<Option<LastRead>>,
+    /// What "are you online?" asks; code questions hold a clone.
+    internet: InternetHandle,
+    /// Taken once by `run`.
+    internet_monitor: Mutex<Option<InternetMonitor<InternetCheck>>>,
 }
 
 impl App {
@@ -116,9 +128,15 @@ impl App {
         );
         // One login, for the tool and for the menu on the screen.
         let calendar = config.calendar.as_ref().map(open_calendar);
+        let (calendar_read, _) = watch::channel(None);
         let assistant = match &calendar {
             Some(access) => {
-                let builder = tools::register_calendar(builder, access.clone(), panels.clone());
+                let builder = tools::register_calendar(
+                    builder,
+                    access.clone(),
+                    panels.clone(),
+                    calendar_read.subscribe(),
+                );
                 Assistant::new(builder.build()).with_calendar()
             }
             None => Assistant::new(builder.build()),
@@ -131,10 +149,19 @@ impl App {
             None => None,
         };
 
-        let code_questions = CodeQuestions::open(config.code_questions.as_ref());
+        let (internet, monitor) = internet::channel(InternetCheck::new(INTERNET_ADDRESSES));
+        let code_questions =
+            CodeQuestions::open(config.code_questions.as_ref()).with_internet(internet.clone());
         if let Some(error) = code_questions.setup_error() {
             eprintln!("Warning: code questions are off: {}", error_chain(error));
         }
+        // With nothing that needs the cloud, nothing is sent out of the house
+        // unless Darren asks whether he is online.
+        let monitor = if calendar.is_some() || code_questions.is_ready() {
+            monitor
+        } else {
+            monitor.only_when_asked()
+        };
 
         // LEARNING: `Self` means `App` here. Field shorthand moves each local
         // into its same-named field; it does not make an extra copy.
@@ -158,6 +185,9 @@ impl App {
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
             code_questions,
             calendar,
+            calendar_read,
+            internet,
+            internet_monitor: Mutex::new(Some(monitor)),
         })
     }
 
@@ -402,10 +432,9 @@ impl App {
             );
         }
         // The morning summary reads the events the warnings read (speaks-first 03).
-        let (calendar_read, last_read) = watch::channel(None);
         let unprompted = Unprompted {
             unasked,
-            calendar: last_read,
+            calendar: self.calendar_read.subscribe(),
         };
         // Without a calendar that can be read there is nothing to warn of.
         let warn_of_events = async {
@@ -416,12 +445,26 @@ impl App {
                         TimeZone::system(),
                         SystemClock,
                         sayings,
-                        calendar_read,
+                        self.calendar_read.clone(),
                         |line| eprintln!("{line}"),
                     )
                     .await
                 }
                 Some(CalendarAccess::Unusable(_)) | None => std::future::pending().await,
+            }
+        };
+
+        // Checks for internet beside everything else (offline 01). Nothing waits
+        // for it, at start or later (O4).
+        let internet_monitor = self
+            .internet_monitor
+            .lock()
+            .ok()
+            .and_then(|mut monitor| monitor.take());
+        let check_internet = async {
+            match internet_monitor {
+                Some(monitor) => monitor.run().await,
+                None => std::future::pending().await,
             }
         };
 
@@ -450,6 +493,7 @@ impl App {
                 timer_link,
                 Some(unprompted),
                 &self.code_questions,
+                Some(&self.internet),
             ) => result,
             never = serve_orb => match never {},
             never = play_cues => match never {},
@@ -462,6 +506,7 @@ impl App {
             never = serve_timers_screen => match never {},
             never = ring_timers => match never {},
             never = warn_of_events => match never {},
+            never = check_internet => match never {},
         }
     }
 

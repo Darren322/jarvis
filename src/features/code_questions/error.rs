@@ -15,6 +15,10 @@ pub(crate) enum CodeQuestionError {
     PublishedCode(#[source] RepoError),
     #[error("openrouter could not be reached")]
     Unreachable,
+    #[error("there is no internet, so openrouter cannot be reached")]
+    NoInternet,
+    #[error("openrouter is not answering, though the internet is")]
+    NotAnswering,
     #[error("the openrouter key has reached its limit or has no credit left")]
     LimitReached,
     #[error("openrouter does not accept the key")]
@@ -49,6 +53,8 @@ impl CodeQuestionError {
                 "I cannot reach OpenRouter, so I cannot look into my code right now. \
                  What runs at home still works."
             }
+            Self::NoInternet => "There is no internet, so I cannot reach OpenRouter.",
+            Self::NotAnswering => "OpenRouter is not answering. The internet itself works.",
             Self::LimitReached => "The cloud key has reached its limit.",
             Self::KeyRejected => "The cloud does not accept the key.",
             Self::NoHost { .. } => {

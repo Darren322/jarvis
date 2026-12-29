@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{fs, path::Path, process::Command, sync::atomic::Ordering, time::Duration};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -9,8 +9,9 @@ use wiremock::{
 
 use super::{CodeQuestionError, CodeQuestions, OFF, State, UNUSABLE, run::INSTRUCTIONS};
 use crate::{
-    clients::openrouter::OpenRouter,
+    clients::{internet::Reach, openrouter::OpenRouter},
     config::{ApiKey, CodeQuestionsConfig},
+    features::internet::InternetHandle,
 };
 
 /// The models of a test, so no test depends on what `code-models.json` holds.
@@ -494,6 +495,112 @@ async fn a_refused_connection_cannot_be_reached() {
         "I cannot reach OpenRouter, so I cannot look into my code right now. \
          What runs at home still works."
     );
+}
+
+const NO_INTERNET: &str = "There is no internet, so I cannot reach OpenRouter.";
+const NOT_ANSWERING: &str = "OpenRouter is not answering. The internet itself works.";
+
+#[tokio::test]
+async fn with_no_internet_nothing_is_sent_to_openrouter() {
+    let checkout = CodeQuestions::test_checkout();
+    for reached in [Reach::Unanswered, Reach::Unreachable] {
+        let cloud = CodeQuestions::fake_cloud().await;
+        cloud.says("unused").await;
+        let (internet, checks) = InternetHandle::scripted(&[reached]).await;
+        let code = cloud.code_questions(&checkout).with_internet(internet);
+
+        let (record, answer) = code.ask(QUESTION).expect("it is on");
+        let answer = answer.await;
+
+        let error = answer.expect_err("there is no internet");
+        assert_eq!(error.line(), NO_INTERNET, "{reached:?}: {error:?}");
+        assert!(cloud.bodies().await.is_empty(), "{reached:?}");
+        assert!(!record.sent_anything(), "{reached:?}");
+        assert_eq!(
+            checks.load(Ordering::SeqCst),
+            2,
+            "the question asked for one"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_internet_that_is_back_is_found_by_the_question_itself() {
+    let checkout = CodeQuestions::test_checkout();
+    let cloud = CodeQuestions::fake_cloud().await;
+    cloud.says("It is back.").await;
+    let (internet, _) = InternetHandle::scripted(&[Reach::Unanswered, Reach::Answered]).await;
+    let code = cloud.code_questions(&checkout).with_internet(internet);
+
+    let (answer, _) = ask(&code, QUESTION).await;
+
+    assert_eq!(answer.expect("it is answered"), "It is back.");
+}
+
+#[tokio::test]
+async fn online_a_question_waits_for_no_check() {
+    let checkout = CodeQuestions::test_checkout();
+    let cloud = CodeQuestions::fake_cloud().await;
+    cloud.says("Yes.").await;
+    let (internet, checks) = InternetHandle::scripted(&[Reach::Answered]).await;
+    let code = cloud.code_questions(&checkout).with_internet(internet);
+
+    let (answer, _) = ask(&code, QUESTION).await;
+
+    assert_eq!(answer.expect("it is answered"), "Yes.");
+    assert_eq!(checks.load(Ordering::SeqCst), 1, "only the first one");
+}
+
+/// A check that is not running never stops a question, whatever it last found,
+/// and neither does a state that is not known yet.
+#[tokio::test]
+async fn a_check_that_is_not_running_never_stops_a_question() {
+    let checkout = CodeQuestions::test_checkout();
+    let stopped = InternetHandle::without_a_monitor(Reach::Unreachable).await;
+    let unknown = InternetHandle::not_yet_checked();
+    for internet in [stopped, unknown] {
+        let cloud = CodeQuestions::fake_cloud().await;
+        cloud.says("Answered.").await;
+        let code = cloud.code_questions(&checkout).with_internet(internet);
+
+        let (answer, _) = ask(&code, QUESTION).await;
+
+        assert_eq!(answer.expect("it is answered"), "Answered.");
+    }
+}
+
+/// A question that could not reach OpenRouter tells a service that is down from
+/// no internet by a check made then.
+#[tokio::test]
+async fn a_question_that_cannot_reach_openrouter_says_which_is_missing() {
+    let cases: [(&[Reach], &str); 3] = [
+        (&[Reach::Answered], NOT_ANSWERING),
+        (&[Reach::Answered, Reach::Unanswered], NO_INTERNET),
+        (&[Reach::Answered, Reach::Unreachable], NO_INTERNET),
+    ];
+    let checkout = CodeQuestions::test_checkout();
+    for (answers, line) in cases {
+        let (internet, checks) = InternetHandle::scripted(answers).await;
+        let code = CodeQuestions::offline(&checkout).with_internet(internet);
+
+        let (answer, _) = ask(&code, QUESTION).await;
+
+        let error = answer.expect_err("nothing listens there");
+        assert_eq!(error.line(), line, "{answers:?}: {error:?}");
+        assert_eq!(checks.load(Ordering::SeqCst), 2, "{answers:?}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_running_check_an_unreachable_openrouter_is_said_as_before() {
+    let checkout = CodeQuestions::test_checkout();
+    let internet = InternetHandle::without_a_monitor(Reach::Answered).await;
+    let code = CodeQuestions::offline(&checkout).with_internet(internet);
+
+    let (answer, _) = ask(&code, QUESTION).await;
+
+    let error = answer.expect_err("nothing listens there");
+    assert!(matches!(error, CodeQuestionError::Unreachable), "{error:?}");
 }
 
 /// No runtime here: anything that tried to reach the network while opening would

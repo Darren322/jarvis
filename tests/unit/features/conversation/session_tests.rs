@@ -1145,8 +1145,12 @@ async fn an_answer_from_the_calendar_is_archived_but_makes_no_memory_and_no_fact
             crate::features::timers::channel().0,
             Default::default(),
         );
-        let builder =
-            crate::tools::register_calendar(builder, access, crate::features::panel::channel().0);
+        let builder = crate::tools::register_calendar(
+            builder,
+            access,
+            crate::features::panel::channel().0,
+            tokio::sync::watch::channel(None).1,
+        );
         let assistant = Assistant::new(builder.build()).with_calendar();
         let path = archive_path();
         let mut session = ConversationSession::new(path.clone());
@@ -1205,6 +1209,7 @@ async fn a_follow_up_to_a_calendar_answer_saves_only_darrens_words() {
         builder,
         CalendarAccess::Unusable(CalendarFailure::SignIn),
         crate::features::panel::channel().0,
+        tokio::sync::watch::channel(None).1,
     );
     let assistant = Assistant::new(builder.build()).with_calendar();
     let (mut session, path) = open_session().await;

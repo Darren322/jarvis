@@ -316,3 +316,41 @@ fn every_way_of_asking_for_the_board_shows_it() {
         }
     }
 }
+
+#[test]
+fn only_the_whole_question_asks_whether_jarvis_is_online() {
+    for line in [
+        "are you online",
+        "Are you online?",
+        "Hey Jarvis, are you online?",
+        "okay so are you online right now",
+        "Are you online now, Jarvis?",
+        "Are you connected to the internet?",
+        "Are you connected to internet?",
+        "Are you on the internet?",
+        "Do you have internet?",
+        "Do you have internet access?",
+        "Do you have an internet connection?",
+        "Is there internet?",
+        "Is the internet working?",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::Online, "{line}");
+    }
+    // Another subject, or a question that "yes, it works" would answer wrongly.
+    for line in [
+        "Is Darren online?",
+        "Is the printer online?",
+        "Are you online shopping?",
+        "Are you offline?",
+        "Is the internet down?",
+        "Is the printer connected to the internet?",
+        "Do you have internet banking?",
+        "Why are you online?",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}

@@ -30,7 +30,13 @@ async fn registered_tools_match_the_allowed_list() {
         Default::default(),
     );
     let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
-    let agent = register_calendar(builder, access, panel::channel().0).build();
+    let agent = register_calendar(
+        builder,
+        access,
+        panel::channel().0,
+        tokio::sync::watch::channel(None).1,
+    )
+    .build();
 
     let mut stream = agent.runner("hello").stream().await;
     while let Some(item) = stream.next().await {

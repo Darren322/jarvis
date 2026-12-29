@@ -18,8 +18,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use crate::clients::internet::Reach;
 use crate::clients::openrouter::{OpenRouter, OpenRouterError};
 use crate::config::CodeQuestionsConfig;
+use crate::features::internet::{Connectivity, InternetHandle};
 
 pub(crate) use error::CodeQuestionError;
 pub(crate) use models::{ModelChoice, ModelFileError, ModelList};
@@ -60,6 +62,8 @@ struct Ready {
     /// Which of `models` is asked. It lasts until the next start.
     selected: AtomicUsize,
     repo: PublishedRepo,
+    /// `None` when nothing checks for internet: a question is then just sent.
+    internet: Option<InternetHandle>,
 }
 
 impl Ready {
@@ -97,7 +101,17 @@ impl CodeQuestions {
             models,
             selected: AtomicUsize::new(0),
             repo: PublishedRepo::new(config.checkout.clone()),
+            internet: None,
         })
+    }
+
+    /// Lets a question that cannot be answered for want of internet say so
+    /// (offline 01). It changes nothing when code questions are off.
+    pub(crate) fn with_internet(mut self, internet: InternetHandle) -> Self {
+        if let State::Ready(ready) = &mut self.0 {
+            ready.internet = Some(internet);
+        }
+        self
     }
 
     pub(crate) fn setup_error(&self) -> Option<&SetupError> {
@@ -135,7 +149,31 @@ impl CodeQuestions {
         let record = RunRecord::new(&model.name);
         let noted = record.clone();
         let answer = async move {
-            run::answer(ready.cloud.model(&model.id), &ready.repo, question, &noted).await
+            let internet = ready.internet.as_ref();
+            // What the checks last proved may be old, so one is made now before
+            // the question is given up.
+            let looks_offline = internet.is_some_and(|internet| {
+                matches!(
+                    internet.state(),
+                    Connectivity::NoInternet | Connectivity::NoNetwork
+                )
+            });
+            if looks_offline
+                && matches!(
+                    check_now(internet).await,
+                    Some(Reach::Unanswered | Reach::Unreachable)
+                )
+            {
+                return Err(CodeQuestionError::NoInternet);
+            }
+            match run::answer(ready.cloud.model(&model.id), &ready.repo, question, &noted).await {
+                Err(CodeQuestionError::Unreachable) => Err(match check_now(internet).await {
+                    Some(Reach::Answered) => CodeQuestionError::NotAnswering,
+                    Some(Reach::Unanswered | Reach::Unreachable) => CodeQuestionError::NoInternet,
+                    None => CodeQuestionError::Unreachable,
+                }),
+                result => result,
+            }
         };
         Ok((record, answer))
     }
@@ -166,6 +204,11 @@ impl CodeQuestions {
         }
         position.is_some()
     }
+}
+
+/// What a check made now finds; `None` when nothing checks.
+async fn check_now(internet: Option<&InternetHandle>) -> Option<Reach> {
+    internet?.check_now().await.ok()
 }
 
 #[cfg(test)]

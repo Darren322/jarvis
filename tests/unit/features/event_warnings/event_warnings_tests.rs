@@ -298,3 +298,29 @@ async fn a_read_that_never_ends_does_not_stop_the_next_one() {
     assert_eq!(run.warnings.len(), 1);
     assert!(run.warnings[0].1.ends_with("no answer within 30 s"));
 }
+
+#[test]
+fn a_read_covers_its_own_day_and_the_next_to_the_second() {
+    let read = LastRead {
+        at: at("09:00:00"),
+        calendar: CalendarEvents {
+            events: Vec::new(),
+            has_more: false,
+        },
+    };
+    let from = instant("2026-12-30T00:00:00+08:00");
+    let to = instant("2027-01-01T00:00:00+08:00");
+    let second = SignedDuration::from_secs(1);
+    let cases = [
+        (from, to, true),
+        (from - second, to, false),
+        (from, to + second, false),
+    ];
+    for (asked_from, asked_to, covered) in cases {
+        assert_eq!(
+            read.covers(asked_from, asked_to, &zone()),
+            covered,
+            "{asked_from} to {asked_to}"
+        );
+    }
+}

@@ -10,10 +10,11 @@ use crate::features::{
     board::Board,
     code_questions::CodeQuestions,
     control::{
-        self, AnswerOutcome, Command, MemoryControl, Notice, SwitchedOn, TapAction, TimerReaction,
-        tap_action,
+        self, AnswerOutcome, CloudFeatures, Command, MemoryControl, Notice, SwitchedOn, TapAction,
+        TimerReaction, tap_action,
     },
     conversation::ConversationSession,
+    internet::InternetHandle,
     listening::Listener,
     memory::{MemoryService, RecallMode},
     morning_summary::Unprompted,
@@ -62,6 +63,8 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// and after everything else (speaks-first S7), and the summary of the day at the
 /// first tap of the morning, before it listens (speaks-first 03).
 /// `code` answers questions about Jarvis's code, when a key switches that on.
+/// `internet` is what "are you online?" asks; `None` for a session that checks
+/// nothing.
 #[expect(
     clippy::too_many_arguments,
     reason = "the composition root hands over each service once"
@@ -82,6 +85,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     timers: Option<TimerLink>,
     unprompted: Option<Unprompted>,
     code: &CodeQuestions,
+    internet: Option<&InternetHandle>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -104,6 +108,7 @@ where
         timers,
         unprompted,
         code,
+        internet,
     )
     .await;
     if let Some(speech) = speech.as_mut()
@@ -137,6 +142,7 @@ async fn run_input_loop_inner<R, S, P>(
     mut timers: Option<TimerLink>,
     mut unprompted: Option<Unprompted>,
     code: &CodeQuestions,
+    internet: Option<&InternetHandle>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -501,6 +507,21 @@ where
                         }
                         idle_work_due = true;
                     }
+                    Command::Online => {
+                        let configured = CloudFeatures {
+                            calendar: assistant.has_calendar(),
+                            code_questions: code.is_ready(),
+                        };
+                        let answer = control::online(internet, configured).await;
+                        presenter.notice(answer.text())?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[answer.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
                     // Answered before this match; one with no timer became a prompt.
                     Command::TimerAnswer { .. } => {}
                     Command::Help => println!("{}", control::help_text()),
@@ -779,6 +800,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::ShowBoard
         | Command::Abilities
         | Command::WhatIsShown
+        | Command::Online
         | Command::Help
         | Command::Report
         | Command::Code(_)

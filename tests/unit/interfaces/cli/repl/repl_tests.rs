@@ -126,6 +126,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         None,
         None,
         &NO_CODE,
+        None,
     )
     .await
     .expect("piped input should complete after both serial model runs");
@@ -271,6 +272,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         None,
         None,
         &NO_CODE,
+        None,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait for speech release: {result:?}"),
@@ -397,6 +399,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         None,
         None,
         &NO_CODE,
+        None,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait while queued speech is active: {result:?}"),
@@ -507,6 +510,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         None,
         None,
         &NO_CODE,
+        None,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait while speech is preparing: {result:?}"),
@@ -915,6 +919,7 @@ async fn run_with_unprompted<S: SpeechControl>(
         timers,
         unprompted,
         &NO_CODE,
+        None,
     ));
     let user = async {
         script(&mut driver).await;
@@ -1142,6 +1147,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             None,
             None,
             &NO_CODE,
+            None,
         ),
         user
     );
@@ -1900,6 +1906,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         None,
         None,
         &NO_CODE,
+        None,
     )
     .await
     .expect("piped input should complete");
@@ -1979,6 +1986,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         None,
         None,
         &NO_CODE,
+        None,
     )
     .await
     .expect("piped input should complete");
@@ -2125,6 +2133,7 @@ async fn run_with_cue_speech(
         None,
         None,
         &NO_CODE,
+        None,
     ));
     let user = async {
         script(&mut driver).await;
@@ -3146,6 +3155,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         Some(link),
         None,
         &NO_CODE,
+        None,
     )
     .await
     .expect("piped input should complete");

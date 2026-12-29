@@ -57,6 +57,15 @@ pub(crate) struct LastRead {
     pub(crate) calendar: CalendarEvents,
 }
 
+impl LastRead {
+    /// Whether the list holds every event from `from` to `to`: both are within
+    /// the two days that were read, and Google held no more of them.
+    pub(crate) fn covers(&self, from: Timestamp, to: Timestamp, zone: &TimeZone) -> bool {
+        let (first, end) = days_read(self.at, zone);
+        !self.calendar.has_more && from >= first && to <= end
+    }
+}
+
 /// Why a read gave no list.
 #[derive(Debug, Error)]
 enum ReadError {
@@ -109,19 +118,26 @@ pub(crate) async fn warn_of_events(
     }
 }
 
-/// The events from the start of today to the end of tomorrow.
-async fn read(
-    calendar: &impl EventSource,
-    zone: &TimeZone,
-    now: Timestamp,
-) -> Result<CalendarEvents, ReadError> {
+/// What a read made at `now` asks for: from the start of that day to the end of
+/// the next.
+fn days_read(now: Timestamp, zone: &TimeZone) -> (Timestamp, Timestamp) {
     let today = now.to_zoned(zone.clone()).date();
     let start_of = |date: jiff::civil::Date| {
         date.to_zoned(zone.clone())
             .expect("a day next to today is within jiff's range")
             .timestamp()
     };
-    let events = calendar.events_between(start_of(today), start_of(today.saturating_add(2.days())));
+    (start_of(today), start_of(today.saturating_add(2.days())))
+}
+
+/// The events from the start of today to the end of tomorrow.
+async fn read(
+    calendar: &impl EventSource,
+    zone: &TimeZone,
+    now: Timestamp,
+) -> Result<CalendarEvents, ReadError> {
+    let (from, to) = days_read(now, zone);
+    let events = calendar.events_between(from, to);
     Ok(timeout(READ_DEADLINE, events)
         .await
         .map_err(|_| ReadError::TimedOut)??)

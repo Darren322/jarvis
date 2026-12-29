@@ -354,8 +354,12 @@ async fn tool_run_bodies(with_calendar: bool) -> Vec<Value> {
             Default::default(),
         );
         let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
-        let builder =
-            crate::tools::register_calendar(builder, access, crate::features::panel::channel().0);
+        let builder = crate::tools::register_calendar(
+            builder,
+            access,
+            crate::features::panel::channel().0,
+            tokio::sync::watch::channel(None).1,
+        );
         Assistant::new(builder.build()).with_calendar()
     } else {
         assistant

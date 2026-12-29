@@ -3,6 +3,7 @@
 
 mod answer;
 mod dates;
+mod last_read;
 mod screen;
 
 use std::{future::Future, sync::Arc, time::Duration};
@@ -11,9 +12,11 @@ use jiff::Zoned;
 use orb_protocol::{CalendarMonth, CalendarPanel, MonthPanel};
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalendar};
 use crate::error_chain::error_chain;
+use crate::features::event_warnings::LastRead;
 use crate::features::panel::{PanelHandle, Showing};
 pub(crate) use answer::one_line;
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
@@ -136,11 +139,11 @@ fn warning(error: &CalendarToolError) -> Option<String> {
     Some(format!("Warning: the calendar could not be read: {cause}"))
 }
 
-impl From<CalendarToolError> for CalendarFailure {
-    fn from(error: CalendarToolError) -> Self {
+impl From<&CalendarToolError> for CalendarFailure {
+    fn from(error: &CalendarToolError) -> Self {
         match error {
-            CalendarToolError::Client(source) => Self::from(&source),
-            CalendarToolError::Unusable(failure) => failure,
+            CalendarToolError::Client(source) => Self::from(source),
+            CalendarToolError::Unusable(failure) => *failure,
             CalendarToolError::TimedOut => Self::Unreachable,
         }
     }
@@ -245,7 +248,7 @@ fn reported(error: CalendarToolError) -> CalendarFailure {
     if let Some(warning) = warning(&error) {
         eprintln!("{warning}");
     }
-    error.into()
+    (&error).into()
 }
 
 /// `None` when Google said there is more but gave no event.
@@ -268,11 +271,21 @@ async fn read_week(
 pub(crate) struct CalendarTool {
     access: CalendarAccess,
     panels: PanelHandle,
+    /// Answered from when Google cannot be reached.
+    last_read: watch::Receiver<Option<LastRead>>,
 }
 
 impl CalendarTool {
-    pub(crate) fn new(access: CalendarAccess, panels: PanelHandle) -> Self {
-        Self { access, panels }
+    pub(crate) fn new(
+        access: CalendarAccess,
+        panels: PanelHandle,
+        last_read: watch::Receiver<Option<LastRead>>,
+    ) -> Self {
+        Self {
+            access,
+            panels,
+            last_read,
+        }
     }
 
     /// The answer at `now`, with the list shown when there is one.
@@ -285,16 +298,40 @@ impl CalendarTool {
         let Some(when) = args.when else {
             return Ok(UNLISTED_WHEN.to_owned());
         };
+        let asked = dates::asked(when, args.part, now);
         let answer = within_call_deadline(async {
-            let asked = dates::asked(when, args.part, now);
             let answer = read_answer(client, &args, &asked, now).await?;
             Ok(self.with_screen(answer).await)
         })
         .await;
-        if let Some(warning) = answer.as_ref().err().and_then(warning) {
+        let error = match answer {
+            Ok(text) => return Ok(text),
+            Err(error) => error,
+        };
+        if let Some(warning) = warning(&error) {
             eprintln!("{warning}");
         }
-        answer
+        self.answer_from_last_read(&error, args.about.as_deref(), &asked, now)
+            .ok_or(error)
+    }
+
+    /// The answer from the last list read, for a calendar that cannot be
+    /// reached. `None` for any other failure, so a login that needs signing in
+    /// is never hidden behind old events, and for a time the list does not
+    /// cover. It opens no Panel, which could not be told from a new one.
+    fn answer_from_last_read(
+        &self,
+        error: &CalendarToolError,
+        about: Option<&str>,
+        asked: &Asked,
+        now: &Zoned,
+    ) -> Option<String> {
+        match CalendarFailure::from(error) {
+            CalendarFailure::Unreachable => {
+                last_read::answer(self.last_read.borrow().as_ref()?, about, asked, now)
+            }
+            CalendarFailure::SignIn => None,
+        }
     }
 
     /// Opens the calendar, and says so only when a list of events is on a

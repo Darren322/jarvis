@@ -13,8 +13,12 @@ use rig_agent::{
 };
 use rig_core::serde_json::{self, Value};
 use serde::de::DeserializeOwned;
+use tokio::sync::watch;
 
-use crate::features::{panel::PanelHandle, stats::machine::SystemMachine, timers::TimersHandle};
+use crate::features::{
+    event_warnings::LastRead, panel::PanelHandle, stats::machine::SystemMachine,
+    timers::TimersHandle,
+};
 use build_panel::BuildPanelTool;
 use calendar::{CalendarAccess, CalendarTool};
 use close_panel::ClosePanelTool;
@@ -111,12 +115,14 @@ pub(crate) fn register(
 
 /// Adds the `calendar` tool, only when a Calendar login is configured. It goes
 /// last, so the tools before it start the prompt as they do without it.
+/// `last_read` is what it answers from when Google cannot be reached.
 pub(crate) fn register_calendar(
     builder: AgentBuilder<WithBuilderTools>,
     access: CalendarAccess,
     panels: PanelHandle,
+    last_read: watch::Receiver<Option<LastRead>>,
 ) -> AgentBuilder<WithBuilderTools> {
-    builder.tool(CalendarTool::new(access, panels))
+    builder.tool(CalendarTool::new(access, panels, last_read))
 }
 
 /// Every tool the policy offers to the model and accepts calls for. `calendar`

@@ -5,6 +5,7 @@ pub(crate) mod code_questions;
 pub(crate) mod control;
 pub(crate) mod conversation;
 pub(crate) mod event_warnings;
+pub(crate) mod internet;
 pub(crate) mod listening;
 pub(crate) mod memory;
 pub(crate) mod morning_summary;
