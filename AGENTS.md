@@ -5,11 +5,14 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 ## Current work
 
 - As of 2026-12-29 every ticket of `memory-quality` (roadmap step 4) and `turn-reports` (step 8) is built, 07 and 08 included. The 8 GB Pi runs `eb741d7` since 2026-12-29. Left: Darren's voice check, which also starts the embedding (memory-quality 05), and hearing the CPU temperature (jarvis-ui 18).
-- `calendar` (step 5): 01 to 05 are built and live on the 8 GB Pi since 2026-12-29 (`eb741d7`, read only). Left: Darren's own questions (03) and seeing the Panel (04). 06 (adding events) is not written.
+- `calendar` (step 5): 01 to 05 are built and live on the 8 GB Pi since 2026-12-29 (`eb741d7`, read only), and Darren's own questions work (03). 07 (a week is a ring of days) is built. Left: he sees the Panels (04, 07). 06 (adding events) is not written.
+- Built on 2026-12-29 after `eb741d7`: the Orb's face (jarvis-ui 20), the ring (calendar 07), `work-board` 01 and 02, the menu on the screen (`panel-touch` 01), questions about its own code through OpenRouter (`code-questions` 01) and the wording loop (`self-change` 01). Each ticket's `Status:` line says what is left.
+- Code questions send what `refs/remotes/origin/dev` holds, so only a fetch from the public repository may move that ref. Darren set "ZDR only" in the OpenRouter account on 2026-12-29; keep it so.
+- Planned with Darren, with no code yet: `observability`, `speaks-first`, `offline`, and GEPA (`self-change` 02).
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
 - Every other ticket is done or wontfix; each spec's `Resume here:` lists its leftovers. Darren confirmed timers 10 and the unplugged speaker on 2026-12-28 ("the checks work").
-- The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). `panel-touch`, `code-questions`, `self-change` and `work-board` have draft specs (`parked`), and each starts with a grilling before any ticket file. For `self-change` Darren has agreed to plan it around Claude Code on the Mac. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
+- The whole order is the "Delivery plan" in [docs/ROADMAP.md](docs/ROADMAP.md). What is left of `panel-touch`, `self-change` and `work-board` starts with a grilling before any more ticket files. The Calendar research is in `notes/CALENDAR_RESEARCH_2026-12-28.md`.
 - The invented time: with any saved fact, Gemma answered clock and Pi status questions without calling a tool. `control::must_call_tool` now forces a call for them (current-time 02). Facts make skipped calls much more common for every tool but are not the only cause ("What's the date?" was skipped once with none), and no wording or place tried for them fixed the clock questions. The wider cause is out of scope for memory-quality.
 - UI tickets go to Opus agents, with the UI skills named in the brief.
 - Latest handoff: the newest `notes/HANDOFF_*.md`.
@@ -73,6 +76,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/tools/` | Rig tools and `ALLOWED_TOOLS`. |
 | `src/features/assistant/` | One bounded Rig run: `Assistant`, policy, policy hook, run observer and report. |
 | `src/features/control/` | Interface-neutral commands: `parse`, the `COMMANDS` help table, and `MemoryControl` (memory commands and the "forget that" focus) returning `Notice`s. |
+| `src/features/board/` | The work board: ticket files read and sorted into the board's columns. |
 | `src/features/camera/` | The camera Panel's picture. |
 | `src/features/conversation/` | Session history and archive coordination. |
 | `src/features/listening/` | Push-to-talk: microphone capture through `arecord`, input level and end-of-speech detection. |

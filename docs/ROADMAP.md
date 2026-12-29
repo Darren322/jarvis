@@ -12,6 +12,7 @@ This file is the short, current plan. The full design history (revision 22 and e
 ## Principles that stay fixed
 
 - **Local by default.** Nothing leaves the LAN without an explicit opt-in that covers the whole context sent, including history and tool results.
+- **Works without internet.** Jarvis is a portable, local assistant. Whatever needs the internet is an extra: without it he says what is missing, and everything else goes on ([offline](specs/offline/spec.md)).
 - **Model output is untrusted.** Model text, tool arguments, recalled memory and speech recognition never grant permission. Authorization comes from trusted caller context.
 - **Rig owns the model loop.** Jarvis owns policy (allowed tools, turn limits, budgets), privacy and presentation; it does not reimplement tool dispatch.
 - **One durable store.** SQLite is the single source of truth for the archive and memory. Derived indexes live inside it so writes and deletes are transactional.

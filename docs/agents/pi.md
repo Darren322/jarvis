@@ -9,6 +9,8 @@ Read this before any SSH, measurement or deployment step. Any change on a Pi nee
 | 8 GB Pi | `darrenrasp@jarvis` | Runs Jarvis (`~/jarvis`, branch `dev`), the microphone, the speaker, the 5 inch screen and the screen UI (Chromium kiosk). |
 | 16 GB Pi | `raspdarren-ai@jarvis-ai` | Runs the models. Reachable only through the 8 GB Pi: `ssh -J darrenrasp@jarvis raspdarren-ai@jarvis-ai`. |
 
+A cable joins the two (`eth0`, profile `pi-cable`, `scripts/pi/cable.sh`): 10.55.0.1 is the 8 GB Pi, 10.55.0.2 the 16 GB one. It needs no router. The 8 GB Pi also has an account `claude` for Claude Code (`scripts/pi/claude-account.sh`), which cannot reach Jarvis, the model servers or the home network.
+
 Both use password login; the password is `JARVIS_PASS` in the repo's `.env` on the Mac. Use the wrapper so it never appears on a command line:
 
 ```sh

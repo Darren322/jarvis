@@ -15,7 +15,7 @@ Owns: this file
 - [ ] Every example sentence gives the expected answer because the search found it: check what was recalled, since the facts list can hold the same thing and hide a failed search.
 - [x] The regular 22-question model check passes.
 - [x] `data/jarvis.sqlite3` is backed up on the Pi before the new binary opens it: an older binary refuses schema v8, so going back needs the backup.
-- [ ] The idle passes finish embedding the rebuilt memories (`/memory status`).
+- [x] The idle passes finish embedding the rebuilt memories (`/memory status`).
 - [ ] Darren checks one of his sentences by voice.
 
 ## Comments
@@ -37,3 +37,4 @@ Owns: this file
   - The deploy steps are in `notes/deploy_2026-12-28.sh`. The service has no keyboard, so embedding starts only after the first spoken sentence.
 - 2026-12-28: Darren said "yes redeploy", knowing M1 fails. `e4d8e1d` is deployed on the 8 GB Pi with `notes/deploy_2026-12-28.sh`: the service is active with no restarts, port 8765 listens, the database is at v9 with 456 turns, 5 facts and 3 timers as before. Backups: `~/jarvis-ab264ef.bak` and `data/jarvis.sqlite3.bak-2026-12-28`, to be restored together. Left: his first sentence starts the embedding of 429 memories, his voice check, and first audio in `/report` against the journal.
 - 2026-12-29 (Claude): Darren has not spoken to Jarvis since the deploy: still 456 turns, no turn reports, and 429 memories without a vector. So the embedding and his voice check are still open. First audio in `/report` is checked (turn-reports 03).
+- 2026-12-29 (Claude): Darren has talked to Jarvis since the deploy (473 turns). All 878 memories have a vector, none is waiting. Left: his voice check of a memory sentence.
