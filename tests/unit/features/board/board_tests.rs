@@ -4,10 +4,18 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use orb_protocol::{BoardColumn, ToOrb};
+use std::num::NonZeroU32;
+
+use orb_protocol::{BoardCardId, BoardColumn, BoardColumnName, ToOrb};
 use tempfile::TempDir;
 
 use super::*;
+use crate::storage::ConversationArchive;
+
+/// The board of the files alone.
+async fn read(dir: PathBuf) -> Result<BoardRead, JoinError> {
+    Board::new(dir, None).read().await
+}
 
 /// Writes `text` at `path` under `dir`, making the directories.
 fn write(dir: &Path, path: &str, text: &str) -> PathBuf {
@@ -117,7 +125,7 @@ async fn the_files_of_every_epic_become_the_board() {
     assert_eq!(titles(board.todo()), ["B", "Touching"]);
     assert_eq!(titles(board.doing()), ["C"]);
     assert_eq!(titles(board.waiting()), ["D"]);
-    assert_eq!(board.done(), 1);
+    assert_eq!(titles(board.done()), ["A"]);
     assert_eq!(board.waiting().cards[0].area, "loose 01");
     assert_eq!(board.as_of(), "Files of 29 December");
 }
@@ -228,11 +236,76 @@ async fn a_board_whose_tickets_are_all_done_still_opens() {
     let read = read(dir.path().to_owned()).await.expect("reading finishes");
 
     let board = read.panel.expect("there are tickets");
-    assert_eq!(board.done(), 1);
+    assert_eq!(board.done().total, 1);
     assert_eq!(
         board.todo().total + board.doing().total + board.waiting().total,
         0
     );
+}
+
+/// Ids as the screen gets them, and what a name that is none leaves out.
+#[tokio::test]
+async fn a_file_whose_name_is_no_card_id_is_left_out_and_named() {
+    let dir = TempDir::new().expect("a directory");
+    let root = dir.path();
+    // "e/" and 118 more make 120 characters, the most an id has.
+    let longest = format!("01-{}", "a".repeat(115));
+    let too_long = format!("02-{}", "a".repeat(116));
+    for name in [&longest, &too_long, &"03 with a space".to_owned()] {
+        write(
+            root,
+            &format!("e/issues/{name}.md"),
+            &ticket_file("01", "T", "in-progress"),
+        );
+    }
+
+    let read = read(root.to_owned()).await.expect("reading finishes");
+
+    assert_eq!(
+        unread_names(&read),
+        [format!("{too_long}.md"), "03 with a space.md".to_owned()]
+    );
+    assert_eq!(
+        read.unread[0].reason.to_string(),
+        "its name does not make a card's id"
+    );
+    let board = read.panel.expect("one ticket has an id");
+    let ids: Vec<&str> = board
+        .doing()
+        .cards
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect();
+    assert_eq!(ids, [format!("e/{longest}")]);
+}
+
+#[tokio::test]
+async fn a_planned_spec_in_a_directory_that_is_no_card_id_is_left_out_and_named() {
+    let dir = TempDir::new().expect("a directory");
+    let root = dir.path();
+    write(root, "my epic/spec.md", &spec_file("Mine", "parked"));
+    write(
+        root,
+        "e/issues/01-a.md",
+        &ticket_file("01", "A", "ready-for-agent"),
+    );
+    write(
+        root,
+        "panel-touch/spec.md",
+        &spec_file("Touching", "parked"),
+    );
+
+    let read = read(root.to_owned()).await.expect("reading finishes");
+
+    assert_eq!(unread_names(&read), ["spec.md"]);
+    let board = read.panel.expect("there is a ticket");
+    let ids: Vec<&str> = board
+        .todo()
+        .cards
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect();
+    assert_eq!(ids, ["e/01-a", "panel-touch"]);
 }
 
 /// Work-board 01: every ticket file of this repo has to be readable. The files
@@ -266,4 +339,91 @@ async fn every_ticket_of_this_repo_can_be_read() {
     let board = read.panel.expect("there are tickets");
     let line = ToOrb::ShowBoard(board).encode().expect("fits in a line");
     assert!(line.starts_with(r#"{"type":"show_board""#), "{line}");
+}
+
+/// A board over `files` whose changes are kept in a database of its own.
+async fn kept_board(files: &Path) -> (Board, BoardRepository, TempDir) {
+    let dir = TempDir::new().expect("a directory");
+    let archive = ConversationArchive::open(dir.path().join("jarvis.sqlite3"))
+        .await
+        .expect("the archive opens");
+    let repository = archive.board_repository();
+    let board = Board::new(files.to_owned(), Some(repository.clone()));
+    (board, repository, dir)
+}
+
+const WITH_A_CHECK: &str =
+    "# 01: A\n\nStatus: ready-for-agent\n\n## Acceptance criteria\n- [ ] It opens\n";
+
+/// Moves "e/01-a" to "In progress" and ticks its check.
+async fn move_and_tick(board: &Board) {
+    let card = BoardCardId::try_from("e/01-a".to_owned()).expect("a card's id");
+    for change in [
+        BoardChange::Move {
+            card: card.clone(),
+            to: BoardColumnName::Doing,
+        },
+        BoardChange::Tick {
+            card,
+            number: NonZeroU32::MIN,
+            met: true,
+        },
+    ] {
+        board.apply(&change).await.expect("the change is taken");
+    }
+}
+
+#[tokio::test]
+async fn a_changed_ticket_file_wins_over_an_older_move_and_tick_and_their_rows_go() {
+    let dir = TempDir::new().expect("a directory");
+    write(dir.path(), "e/issues/01-a.md", WITH_A_CHECK);
+    let (board, repository, _data) = kept_board(dir.path()).await;
+    move_and_tick(&board).await;
+    let kept = repository.kept().await.expect("reads");
+    assert_eq!((kept.moves.len(), kept.ticks.len()), (1, 1));
+
+    // A deploy brings the file with a new status and the box ticked.
+    write(
+        dir.path(),
+        "e/issues/01-a.md",
+        &WITH_A_CHECK
+            .replace("ready-for-agent", "ready-for-human")
+            .replace("[ ]", "[x]"),
+    );
+    let read = board.read().await.expect("reading finishes");
+
+    let shown = read.panel.expect("there is a ticket");
+    assert_eq!(titles(shown.waiting()), ["A"]);
+    assert_eq!(shown.waiting().cards[0].met, 1);
+    assert!(read.unkept.is_none());
+    assert_eq!(
+        repository.kept().await.expect("reads"),
+        KeptChanges::default()
+    );
+}
+
+#[tokio::test]
+async fn a_file_or_directory_that_cannot_be_read_never_takes_a_row_away() {
+    let dir = TempDir::new().expect("a directory");
+    write(dir.path(), "e/issues/01-a.md", WITH_A_CHECK);
+    let (board, repository, _data) = kept_board(dir.path()).await;
+    move_and_tick(&board).await;
+    let kept = repository.kept().await.expect("reads");
+
+    // Not a ticket for now, then not there, then no directory at all.
+    write(dir.path(), "e/issues/01-a.md", "# 01: A\n");
+    board.read().await.expect("reading finishes");
+    fs::remove_file(dir.path().join("e/issues/01-a.md")).expect("removes");
+    board.read().await.expect("reading finishes");
+    let nowhere = Board::new(dir.path().join("nowhere"), Some(repository.clone()));
+    nowhere.read().await.expect("reading finishes");
+
+    assert_eq!(repository.kept().await.expect("reads"), kept);
+
+    // And it all holds again once the file is back.
+    write(dir.path(), "e/issues/01-a.md", WITH_A_CHECK);
+    let shown = board.read().await.expect("reading finishes").panel;
+    let shown = shown.expect("there is a ticket");
+    assert_eq!(titles(shown.doing()), ["A"]);
+    assert_eq!(shown.doing().cards[0].met, 1);
 }

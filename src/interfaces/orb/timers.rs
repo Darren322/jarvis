@@ -89,7 +89,9 @@ fn timer_tap(message: FromOrb) -> Option<TimerTap> {
         FromOrb::Tap {}
         | FromOrb::PanelClosed {}
         | FromOrb::PanelTouched {}
-        | FromOrb::OpenPanel { .. } => None,
+        | FromOrb::OpenPanel { .. }
+        | FromOrb::MoveCard { .. }
+        | FromOrb::TickCheck { .. } => None,
     }
 }
 

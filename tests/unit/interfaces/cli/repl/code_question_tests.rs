@@ -42,7 +42,7 @@ async fn run_code<S: SpeechControl>(
         &mut presenter,
         harness.listener.as_ref(),
         &harness.panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         code,
     ));
@@ -378,7 +378,7 @@ async fn exit_ends_the_wait_and_the_loop() {
             &mut presenter,
             None,
             &harness.panels,
-            Path::new(NO_BOARD),
+            &NO_BOARD,
             None,
             &code,
         ),
@@ -486,7 +486,7 @@ async fn piped_input_that_ends_while_waiting_still_gets_the_answer() {
         &mut presenter,
         None,
         &harness.panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &code,
     )
@@ -744,7 +744,7 @@ async fn the_prompt_comes_back_after_typing_over_the_spoken_answer() {
             &mut presenter,
             None,
             &harness.panels,
-            Path::new(NO_BOARD),
+            &NO_BOARD,
             None,
             &code,
         ));

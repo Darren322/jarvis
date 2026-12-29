@@ -1,7 +1,6 @@
 //! One ticket file and one spec file, read from their text
 //! (the shapes in `docs/agents/issue-tracker.md`).
 
-use orb_protocol::BoardCheck;
 use thiserror::Error;
 
 use super::text::{closing, plain};
@@ -34,6 +33,20 @@ impl TicketStatus {
             _ => return None,
         })
     }
+
+    /// Its word, the tracker's other words apart.
+    pub(super) const fn word(self) -> &'static str {
+        match self {
+            Self::NeedsTriage => "needs-triage",
+            Self::NeedsInfo => "needs-info",
+            Self::ReadyForAgent => "ready-for-agent",
+            Self::ReadyForHuman => "ready-for-human",
+            Self::InProgress => "in-progress",
+            Self::InReview => "in-review",
+            Self::Done => "done",
+            Self::Wontfix => "wontfix",
+        }
+    }
 }
 
 /// What a ticket file says, as plain lines that are not yet cut to any limit.
@@ -47,7 +60,14 @@ pub(super) struct Ticket {
     /// The first paragraph of "What to build".
     pub(super) goal: Option<String>,
     /// The acceptance criteria, in the order of the file.
-    pub(super) checks: Vec<BoardCheck>,
+    pub(super) checks: Vec<Check>,
+}
+
+/// One acceptance criterion as its file has it, not cut.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Check {
+    pub(super) text: String,
+    pub(super) met: bool,
 }
 
 /// Why a ticket file cannot be placed on the board.
@@ -189,7 +209,7 @@ fn checkbox(line: &str) -> Option<(bool, &str)> {
 
 /// The criteria of the "Acceptance criteria" section, each with the lines that
 /// carry it on.
-fn checks(text: &str) -> Vec<BoardCheck> {
+fn checks(text: &str) -> Vec<Check> {
     let section = text
         .lines()
         .skip_while(|line| line.trim_end() != CRITERIA_HEADING)
@@ -216,7 +236,7 @@ fn checks(text: &str) -> Vec<BoardCheck> {
     }
     found
         .into_iter()
-        .map(|(met, words)| BoardCheck {
+        .map(|(met, words)| Check {
             text: plain(&words),
             met,
         })

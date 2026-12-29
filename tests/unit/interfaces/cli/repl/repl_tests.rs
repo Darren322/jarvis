@@ -33,6 +33,7 @@ use wiremock::{
     matchers::{method, path},
 };
 
+use crate::features::board::Board;
 use crate::{
     clients::{remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText},
     config::{EmbeddingConfig, SpeechToTextConfig},
@@ -120,7 +121,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         &mut presenter,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     )
@@ -264,7 +265,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         &mut present_answer,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     ));
@@ -389,7 +390,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         &mut present_answer,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     ));
@@ -498,7 +499,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         &mut present_answer,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     ));
@@ -674,12 +675,13 @@ struct Harness {
     script_dir: TempDir,
     listener: Option<Listener>,
     panels: crate::features::panel::PanelHandle,
-    /// Where "show the board" reads; [`NO_BOARD`] unless a test writes files.
-    board_dir: PathBuf,
+    /// What "show the board" reads; [`NO_BOARD_DIR`] unless a test writes files.
+    board: Board,
 }
 
 /// A board directory that does not exist.
-const NO_BOARD: &str = "no/board/here";
+const NO_BOARD_DIR: &str = "no/board/here";
+static NO_BOARD: LazyLock<Board> = LazyLock::new(|| Board::new(PathBuf::from(NO_BOARD_DIR), None));
 
 const REPLY: &str = "It is noon.";
 
@@ -720,7 +722,7 @@ async fn harness_answering(turns: Vec<Vec<MockStreamEvent>>) -> Harness {
         script_dir: tempfile::tempdir().expect("temporary script directory should open"),
         listener: None,
         panels: crate::features::panel::channel().0,
-        board_dir: PathBuf::from(NO_BOARD),
+        board: Board::new(PathBuf::from(NO_BOARD_DIR), None),
     }
 }
 
@@ -849,7 +851,7 @@ async fn run_with_timers<S: SpeechControl>(
         &mut presenter,
         harness.listener.as_ref(),
         &harness.panels,
-        &harness.board_dir,
+        &harness.board,
         timers,
         &NO_CODE
     ));
@@ -1075,7 +1077,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             &mut presenter,
             harness.listener.as_ref(),
             &harness.panels,
-            &harness.board_dir,
+            &harness.board,
             None,
             &NO_CODE
         ),
@@ -1832,7 +1834,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         &mut presenter,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     )
@@ -1910,7 +1912,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         &mut presenter,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         None,
         &NO_CODE,
     )
@@ -2055,7 +2057,7 @@ async fn run_with_cue_speech(
         &mut presenter,
         harness.listener.as_ref(),
         &harness.panels,
-        &harness.board_dir,
+        &harness.board,
         None,
         &NO_CODE
     ));
@@ -2343,7 +2345,7 @@ async fn show_the_board_puts_the_ticket_files_on_the_screen_with_no_model_reques
     let issues = specs.path().join("e/issues");
     fs::create_dir_all(&issues).expect("directories");
     fs::write(issues.join("01-a.md"), "# 01: A\n\nStatus: in-progress\n").expect("writes");
-    harness.board_dir = specs.path().to_owned();
+    harness.board = Board::new(specs.path().to_owned(), harness.session.board_repository());
     let (panels, inbox) = crate::features::panel::channel();
     let (to_orb, mut shown_to_orb) = mpsc::channel(16);
     let (_events, from_orb) = mpsc::channel(16);
@@ -3075,7 +3077,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         &mut presenter,
         None,
         &panels,
-        Path::new(NO_BOARD),
+        &NO_BOARD,
         Some(link),
         &NO_CODE,
     )

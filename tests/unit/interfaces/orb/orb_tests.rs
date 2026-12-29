@@ -1,7 +1,7 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, num::NonZeroU32, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use orb_protocol::MenuPanel;
+use orb_protocol::{BoardCardId, BoardColumnName, MenuPanel};
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async, connect_async,
@@ -60,6 +60,7 @@ pub(super) async fn serving_with<T>(
         mut handle,
         timers: mut timer_taps,
         menu: mut menu_taps,
+        board: _board_changes,
     } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
         states: &states,
@@ -572,28 +573,36 @@ async fn a_tap_on_the_menu_reaches_the_menu_and_nothing_else() {
     .await;
 }
 
-fn inbox() -> (
-    Inbox,
-    mpsc::Receiver<Tap>,
-    mpsc::Receiver<FromOrb>,
-    mpsc::Receiver<MenuTap>,
-    mpsc::Receiver<FromOrb>,
-) {
+/// Where an [`Inbox`] puts what it is given.
+struct Queues {
+    taps: mpsc::Receiver<Tap>,
+    timers: mpsc::Receiver<FromOrb>,
+    menu: mpsc::Receiver<MenuTap>,
+    board: mpsc::Receiver<BoardChange>,
+    events: mpsc::Receiver<FromOrb>,
+}
+
+fn inbox() -> (Inbox, Queues) {
     let (taps, tap_queue) = mpsc::channel(TAP_QUEUE);
     let (timers, timer_queue) = mpsc::channel(TIMER_QUEUE);
     let (menu, menu_queue) = mpsc::channel(MENU_QUEUE);
+    let (board, board_queue) = mpsc::channel(BOARD_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
         Inbox {
             taps,
             timers,
             menu,
+            board,
             events,
         },
-        tap_queue,
-        timer_queue,
-        menu_queue,
-        event_queue,
+        Queues {
+            taps: tap_queue,
+            timers: timer_queue,
+            menu: menu_queue,
+            board: board_queue,
+            events: event_queue,
+        },
     )
 }
 
@@ -618,22 +627,83 @@ fn each_message_from_an_orb_goes_where_it_is_read() {
         (FromOrb::CancelTimer { id: 1 }, 0, 1, None, 0),
     ];
     for (message, in_taps, in_timers, in_menu, in_events) in cases {
-        let (inbox, mut taps, mut timers, mut menu, mut events) = inbox();
-        inbox.deliver(message);
+        let (inbox, mut queues) = inbox();
+        inbox.deliver(message.clone());
         let mut counts = (0, 0, 0);
-        while taps.try_recv().is_ok() {
+        while queues.taps.try_recv().is_ok() {
             counts.0 += 1;
         }
-        while timers.try_recv().is_ok() {
+        while queues.timers.try_recv().is_ok() {
             counts.1 += 1;
         }
-        while events.try_recv().is_ok() {
+        while queues.events.try_recv().is_ok() {
             counts.2 += 1;
         }
         assert_eq!(counts, (in_taps, in_timers, in_events), "{message:?}");
-        assert_eq!(menu.try_recv().ok(), in_menu, "{message:?}");
-        assert!(menu.try_recv().is_err(), "{message:?}");
+        assert_eq!(queues.menu.try_recv().ok(), in_menu, "{message:?}");
+        assert!(queues.menu.try_recv().is_err(), "{message:?}");
+        assert!(queues.board.try_recv().is_err(), "{message:?}");
     }
+}
+
+#[test]
+fn a_move_and_a_tick_go_to_the_board_and_nowhere_else() {
+    let card = BoardCardId::try_from("e/01-a".to_owned()).expect("a card's id");
+    let number = NonZeroU32::MIN;
+    let cases = [
+        (
+            FromOrb::MoveCard {
+                card: card.clone(),
+                to: BoardColumnName::Bin,
+            },
+            BoardChange::Move {
+                card: card.clone(),
+                to: BoardColumnName::Bin,
+            },
+        ),
+        (
+            FromOrb::TickCheck {
+                card: card.clone(),
+                number,
+                met: true,
+            },
+            BoardChange::Tick {
+                card,
+                number,
+                met: true,
+            },
+        ),
+    ];
+    for (message, expected) in cases {
+        let (inbox, mut queues) = inbox();
+
+        inbox.deliver(message);
+
+        assert_eq!(queues.board.try_recv().ok(), Some(expected));
+        assert!(queues.board.try_recv().is_err());
+        assert!(queues.taps.try_recv().is_err() && queues.timers.try_recv().is_err());
+        assert!(queues.menu.try_recv().is_err() && queues.events.try_recv().is_err());
+    }
+}
+
+#[test]
+fn the_board_queue_holds_this_many_changes_and_drops_the_newest() {
+    let (inbox, mut queues) = inbox();
+
+    // One more than fits; delivering never waits.
+    for number in 1..=9 {
+        inbox.deliver(FromOrb::TickCheck {
+            card: BoardCardId::try_from("e".to_owned()).expect("a card's id"),
+            number: NonZeroU32::new(number).expect("counted from 1"),
+            met: true,
+        });
+    }
+
+    let mut kept = Vec::new();
+    while let Ok(BoardChange::Tick { number, .. }) = queues.board.try_recv() {
+        kept.push(number.get());
+    }
+    assert_eq!(kept, [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 #[tokio::test(start_paused = true)]

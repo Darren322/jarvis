@@ -20,12 +20,13 @@
 //! Timers have their own routes ([`timers`]): the list goes out through the same
 //! `to_orb` queue, and a tap on a timer's Set, Don't or Cancel comes back as a
 //! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu has its
-//! own queue too (`features::control::serve_menu` reads it).
+//! own queue too (`features::control::serve_menu` reads it), and so has a move or
+//! a tick on the work board (`features::control::serve_board`).
 //!
 //! The orb is optional. No orb connected, an orb that disconnects, and an orb
 //! that sends rubbish are all normal and silent: orb input is untrusted, and the
 //! only thing it can cause is one `Tap` in a bounded queue or one event in a
-//! bounded handle, timer or menu queue.
+//! bounded handle, timer, menu or board queue.
 
 mod camera;
 mod hub;
@@ -46,6 +47,7 @@ use self::{hub::Hub, websocket::WebSocketEndpoint};
 use crate::{
     config::OrbConfig,
     features::{
+        board::BoardChange,
         camera::CameraFeed,
         control::{MenuTap, Tap},
         listening::LEVEL_INTERVAL,
@@ -80,6 +82,10 @@ const TIMER_QUEUE: usize = 8;
 /// Taps on the menu waiting to be handled. Each one replaces the one before, so
 /// they are taken at once; when full, the newest are dropped.
 const MENU_QUEUE: usize = 8;
+/// Moves and ticks of the work board waiting to be handled. None replaces another,
+/// and a person makes them one at a time. When full, the newest are dropped: no
+/// answer comes, and the screen puts that card back.
+const BOARD_QUEUE: usize = 8;
 
 #[derive(Debug, Error)]
 pub(crate) enum OrbError {
@@ -115,13 +121,14 @@ pub(crate) struct OrbHandle {
     pub(crate) screens: watch::Receiver<usize>,
 }
 
-/// Where what an orb sends goes: taps, timer messages, menu taps, and everything
-/// else.
+/// Where what an orb sends goes: taps, timer messages, menu taps, the board's
+/// changes, and everything else.
 #[derive(Clone)]
 struct Inbox {
     taps: mpsc::Sender<Tap>,
     timers: mpsc::Sender<FromOrb>,
     menu: mpsc::Sender<MenuTap>,
+    board: mpsc::Sender<BoardChange>,
     events: mpsc::Sender<FromOrb>,
 }
 
@@ -130,26 +137,34 @@ impl Inbox {
     /// thing is already waiting; a closed one means nobody acts on it. Neither is
     /// the orb's problem.
     ///
-    /// Taps, menu taps and the three timer messages are told apart from the rest,
-    /// so a new kind of message from the orb reaches the handle
+    /// Taps, menu taps, board changes and the three timer messages are told apart
+    /// from the rest, so a new kind of message from the orb reaches the handle
     /// without this module changing.
     fn deliver(&self, message: FromOrb) {
-        if matches!(message, FromOrb::Tap {}) {
-            let _ = self.taps.try_send(Tap);
-        } else if matches!(
-            message,
-            FromOrb::ConfirmTimer { .. }
-                | FromOrb::RejectTimer { .. }
-                | FromOrb::CancelTimer { .. }
-        ) {
-            let _ = self.timers.try_send(message);
-        } else if let FromOrb::OpenPanel { panel } = message {
-            let _ = self.menu.try_send(MenuTap::Open(panel));
-        } else {
-            if matches!(message, FromOrb::PanelClosed {}) {
-                let _ = self.menu.try_send(MenuTap::Left);
+        match message {
+            FromOrb::Tap {} => {
+                let _ = self.taps.try_send(Tap);
             }
-            let _ = self.events.try_send(message);
+            FromOrb::ConfirmTimer { .. }
+            | FromOrb::RejectTimer { .. }
+            | FromOrb::CancelTimer { .. } => {
+                let _ = self.timers.try_send(message);
+            }
+            FromOrb::OpenPanel { panel } => {
+                let _ = self.menu.try_send(MenuTap::Open(panel));
+            }
+            FromOrb::MoveCard { card, to } => {
+                let _ = self.board.try_send(BoardChange::Move { card, to });
+            }
+            FromOrb::TickCheck { card, number, met } => {
+                let _ = self.board.try_send(BoardChange::Tick { card, number, met });
+            }
+            message => {
+                if matches!(message, FromOrb::PanelClosed {}) {
+                    let _ = self.menu.try_send(MenuTap::Left);
+                }
+                let _ = self.events.try_send(message);
+            }
         }
     }
 }
@@ -161,6 +176,8 @@ pub(crate) struct OrbDoor {
     pub(crate) timers: TimerTaps,
     /// Taps on the menu, and the Panel being left.
     pub(crate) menu: mpsc::Receiver<MenuTap>,
+    /// Moves and ticks of the work board.
+    pub(crate) board: mpsc::Receiver<BoardChange>,
 }
 
 /// The WebSocket door, bound. Dropping it (or the `serve` future) closes every
@@ -180,6 +197,8 @@ pub(crate) struct OrbServer {
     timers: mpsc::Sender<FromOrb>,
     /// The other end of [`OrbDoor::menu`].
     menu: mpsc::Sender<MenuTap>,
+    /// The other end of [`OrbDoor::board`].
+    board: mpsc::Sender<BoardChange>,
 }
 
 impl OrbServer {
@@ -195,6 +214,7 @@ impl OrbServer {
         let (events, from_orb) = mpsc::channel(FROM_ORB_QUEUE);
         let (timers, timer_taps) = mpsc::channel(TIMER_QUEUE);
         let (menu, menu_taps) = mpsc::channel(MENU_QUEUE);
+        let (board, board_changes) = mpsc::channel(BOARD_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
         let server = Self {
@@ -205,6 +225,7 @@ impl OrbServer {
             events,
             timers,
             menu,
+            board,
         };
         OrbDoor {
             server,
@@ -215,6 +236,7 @@ impl OrbServer {
             },
             timers: TimerTaps::new(timer_taps),
             menu: menu_taps,
+            board: board_changes,
         }
     }
 
@@ -232,6 +254,7 @@ impl OrbServer {
             events,
             timers,
             menu,
+            board,
         } = self;
         let states = feeds.states.observe();
         hub.publish(ToOrb::State {
@@ -241,6 +264,7 @@ impl OrbServer {
             taps: feeds.taps.clone(),
             timers,
             menu,
+            board,
             events,
         };
         // Both never complete. `biased` makes the hub hear of a state change

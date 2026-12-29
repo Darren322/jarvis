@@ -20,9 +20,10 @@ use crate::config::{
 use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE},
+    board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
-    control::{answer_tap, serve_menu},
+    control::{answer_tap, serve_board, serve_menu},
     conversation::ConversationSession,
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
@@ -208,15 +209,18 @@ impl App {
         let states = StateFeed::new();
         let (mic_levels, mic_level) = watch::channel(0.0);
         let (tap_sender, tap_receiver) = mpsc::channel(TAP_QUEUE);
-        let (orb, orb_handle, timer_taps, menu_taps) = match self.open_orb() {
+        let (orb, orb_handle, timer_taps, menu_taps, board_changes) = match self.open_orb() {
             Some(door) => (
                 Some(door.server),
                 Some(door.handle),
                 Some(door.timers),
                 Some(door.menu),
+                Some(door.board),
             ),
-            None => (None, None, None, None),
+            None => (None, None, None, None, None),
         };
+        // The terminal, the menu and the screen's changes work on one board.
+        let board = Board::new(self.board_config.dir.clone(), session.board_repository());
         let taps = match orb {
             Some(_) => Taps::new(tap_receiver),
             None => Taps::none(),
@@ -316,10 +320,17 @@ impl App {
                     taps,
                     &self.panels,
                     self.calendar.as_ref(),
-                    &self.board_config.dir,
+                    &board,
                     menu_announcements,
                 )
                 .await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+        // Moves and ticks of the board's cards, one after the other (work-board 03).
+        let serve_board = async {
+            if let Some(changes) = board_changes {
+                serve_board(changes, &self.panels, &board).await;
             }
             std::future::pending::<std::convert::Infallible>().await
         };
@@ -391,7 +402,7 @@ impl App {
                 &mut presenter,
                 self.listener.as_ref(),
                 &self.panels,
-                &self.board_config.dir,
+                &board,
                 timer_link,
                 &self.code_questions,
             ) => result,
@@ -400,6 +411,7 @@ impl App {
             never = serve_panels => match never {},
             never = serve_stats => match never {},
             never = serve_menu => match never {},
+            never = serve_board => match never {},
             never = serve_camera => match never {},
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},

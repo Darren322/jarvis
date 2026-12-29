@@ -1,9 +1,7 @@
-use orb_protocol::BoardCheck;
-
 use super::*;
 
-fn check(text: &str, met: bool) -> BoardCheck {
-    BoardCheck {
+fn check(text: &str, met: bool) -> Check {
+    Check {
         text: text.to_owned(),
         met,
     }

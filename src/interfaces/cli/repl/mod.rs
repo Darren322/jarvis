@@ -1,10 +1,11 @@
-use std::{future::Future, io, mem, path::Path, pin::Pin, time::Duration};
+use std::{future::Future, io, mem, pin::Pin, time::Duration};
 
 use tokio::io::AsyncBufRead;
 
 use crate::error_chain::error_chain;
 use crate::features::{
     assistant::{Assistant, CacheWarmup, ToolUse},
+    board::Board,
     code_questions::CodeQuestions,
     control::{
         self, AnswerOutcome, Command, MemoryControl, Notice, SwitchedOn, TapAction, TimerReaction,
@@ -52,7 +53,7 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// events while idle (timers 06); pass `None` for a session without timers.
 /// `startup_warmup`, when given, is sent ahead before the first read so the first
 /// question does not wait for a cold read of the prompt (fast-memory 13).
-/// `board_dir` holds the ticket files "show the board" reads.
+/// `board` is what "show the board" reads.
 /// `code` answers questions about Jarvis's code, when a key switches that on.
 #[expect(
     clippy::too_many_arguments,
@@ -70,7 +71,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     presenter: &mut P,
     listener: Option<&Listener>,
     panels: &PanelHandle,
-    board_dir: &Path,
+    board: &Board,
     timers: Option<TimerLink>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
@@ -91,7 +92,7 @@ where
         presenter,
         listener,
         panels,
-        board_dir,
+        board,
         timers,
         code,
     )
@@ -123,7 +124,7 @@ async fn run_input_loop_inner<R, S, P>(
     presenter: &mut P,
     listener: Option<&Listener>,
     panels: &PanelHandle,
-    board_dir: &Path,
+    board: &Board,
     mut timers: Option<TimerLink>,
     code: &CodeQuestions,
 ) -> Result<(), Box<dyn std::error::Error>>
@@ -393,7 +394,7 @@ where
                         print_notices(&[control::show_panel(panels, panel).await]);
                     }
                     Command::ShowBoard => {
-                        let reply = control::show_board(panels, board_dir).await;
+                        let reply = control::show_board(panels, board).await;
                         print_notices(&reply.printed);
                         if let Some(said) = reply.said {
                             presenter.notice(said.text())?;

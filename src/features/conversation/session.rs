@@ -12,9 +12,9 @@ use crate::features::assistant::{
 use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_message};
 use crate::features::panel::PanelHandle;
 use crate::storage::{
-    ArchiveOutcome, ConversationArchive, FactsRepository, MemoryEligibility, MemoryRepository,
-    MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository, ToolOutcome,
-    ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
+    ArchiveOutcome, BoardRepository, ConversationArchive, FactsRepository, MemoryEligibility,
+    MemoryRepository, MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository,
+    ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
 };
 use crate::tools::calendar::CalendarTool;
 
@@ -117,6 +117,13 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::timers_repository)
+    }
+
+    /// What Darren did to the work board is kept here (work-board 03).
+    pub(crate) fn board_repository(&self) -> Option<BoardRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::board_repository)
     }
 
     /// How each turn went, for `/report` (turn-reports 03).

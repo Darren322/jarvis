@@ -1,8 +1,22 @@
 use jiff::{Timestamp, tz::TimeZone};
-use orb_protocol::{BoardCard, BoardCheck, BoardColumn};
+use std::num::NonZeroU32;
+
+use orb_protocol::{BoardCard, BoardCardId, BoardCheck, BoardColumn};
 
 use super::*;
-use crate::features::board::parse::TicketStatus;
+use crate::features::board::{
+    merge::{Epic, TicketFile, merge},
+    parse::{Check, Spec, Ticket, TicketStatus},
+};
+use crate::storage::{KeptChanges, KeptMove, KeptPlace, MoveId};
+
+fn id(text: &str) -> BoardCardId {
+    BoardCardId::try_from(text.to_owned()).expect("a card's id")
+}
+
+fn number(number: u32) -> NonZeroU32 {
+    NonZeroU32::new(number).expect("counted from 1")
+}
 
 fn ticket(status: TicketStatus, title: &str) -> Ticket {
     Ticket {
@@ -16,6 +30,7 @@ fn ticket(status: TicketStatus, title: &str) -> Ticket {
 
 fn file(name: &str, ticket: Ticket) -> TicketFile {
     TicketFile {
+        id: id(&format!("e/{name}")),
         name: name.to_owned(),
         ticket,
     }
@@ -24,11 +39,12 @@ fn file(name: &str, ticket: Ticket) -> TicketFile {
 fn epic(slug: &str, title: &str, tickets: Vec<TicketFile>) -> Epic {
     Epic {
         slug: slug.to_owned(),
-        spec: Spec {
+        id: Some(id(slug)),
+        spec: Some(Spec {
             title: Some(title.to_owned()),
             is_parked: false,
             problem: None,
-        },
+        }),
         has_ticket_files: !tickets.is_empty(),
         tickets,
     }
@@ -36,13 +52,17 @@ fn epic(slug: &str, title: &str, tickets: Vec<TicketFile>) -> Epic {
 
 fn parked(slug: &str, title: &str) -> Epic {
     let mut epic = epic(slug, title, vec![]);
-    epic.spec.is_parked = true;
-    epic.spec.problem = Some("It is not there yet.".to_owned());
+    let spec = epic.spec.as_mut().expect("has a spec");
+    spec.is_parked = true;
+    spec.problem = Some("It is not there yet.".to_owned());
     epic
 }
 
 fn board(epics: Vec<Epic>) -> BoardPanel {
-    sort(epics, "Files of today".to_owned())
+    panel(
+        &merge(&epics, &KeptChanges::default()).cards,
+        "Files of today".to_owned(),
+    )
 }
 
 fn titles(column: &BoardColumn) -> Vec<&str> {
@@ -56,32 +76,35 @@ fn titles(column: &BoardColumn) -> Vec<&str> {
 #[test]
 fn every_status_lands_in_its_column() {
     use TicketStatus as S;
-    // (status, column of its card, whether it counts as done)
+    // (status, column of its card)
     let cases = [
-        (S::NeedsTriage, Some(0), 0),
-        (S::ReadyForAgent, Some(0), 0),
-        (S::InProgress, Some(1), 0),
-        (S::ReadyForHuman, Some(2), 0),
-        (S::NeedsInfo, Some(2), 0),
-        (S::InReview, Some(2), 0),
-        (S::Done, None, 1),
-        (S::Wontfix, None, 0),
+        (S::NeedsTriage, Some(0)),
+        (S::ReadyForAgent, Some(0)),
+        (S::InProgress, Some(1)),
+        (S::ReadyForHuman, Some(2)),
+        (S::NeedsInfo, Some(2)),
+        (S::InReview, Some(2)),
+        (S::Done, Some(3)),
+        (S::Wontfix, None),
     ];
-    for (status, column, done) in cases {
+    for (status, column) in cases {
         let board = board(vec![epic(
             "e",
             "E",
             vec![file("01-a", ticket(status, "A"))],
         )]);
-        for (index, shown) in [board.todo(), board.doing(), board.waiting()]
-            .into_iter()
-            .enumerate()
-        {
+        let columns = [
+            board.todo(),
+            board.doing(),
+            board.waiting(),
+            board.done(),
+            board.bin(),
+        ];
+        for (index, shown) in columns.into_iter().enumerate() {
             let expected = u32::from(column == Some(index));
             assert_eq!(shown.total, expected, "{status:?} column {index}");
             assert_eq!(shown.cards.len(), expected as usize, "{status:?}");
         }
-        assert_eq!(board.done(), done, "{status:?}");
     }
 }
 
@@ -116,7 +139,7 @@ fn a_parked_spec_without_ticket_files_is_one_planned_card() {
     let mut with_a_broken_file = parked("broken", "Broken");
     with_a_broken_file.has_ticket_files = true;
     let mut active = parked("active", "Active");
-    active.spec.is_parked = false;
+    active.spec.as_mut().expect("has a spec").is_parked = false;
     let started = {
         let mut epic = parked("started", "Started");
         epic.tickets = vec![file("01-a", ticket(TicketStatus::Done, "A"))];
@@ -134,6 +157,7 @@ fn a_parked_spec_without_ticket_files_is_one_planned_card() {
     assert_eq!(
         board.todo().cards,
         [BoardCard {
+            id: id("panel-touch"),
             area: "Planned".to_owned(),
             title: "Touching the Panels".to_owned(),
             note: Some("Not planned in detail yet".to_owned()),
@@ -143,12 +167,17 @@ fn a_parked_spec_without_ticket_files_is_one_planned_card() {
             total: 0,
         }]
     );
-    assert_eq!(board.done(), 1);
+    assert_eq!(titles(board.done()), ["A"]);
 }
 
 #[test]
 fn a_card_holds_its_ticket_with_the_open_checks_first() {
-    let check = |text: &str, met| BoardCheck {
+    let check = |text: &str, met| Check {
+        text: text.to_owned(),
+        met,
+    };
+    let sent = |place: u32, text: &str, met| BoardCheck {
+        number: number(place),
         text: text.to_owned(),
         met,
     };
@@ -173,20 +202,78 @@ fn a_card_holds_its_ticket_with_the_open_checks_first() {
     assert_eq!(
         board.waiting().cards,
         [BoardCard {
+            id: id("e/04-calendar-panel"),
             area: "Google Calendar 04".to_owned(),
             title: "The Calendar Panel".to_owned(),
             note: Some("after the deploy".to_owned()),
             goal: Some("a Panel.".to_owned()),
+            // Each keeps its number in the file.
             checks: vec![
-                check("open 1", false),
-                check("open 2", false),
-                check("met 1", true),
-                check("met 2", true),
+                sent(2, "open 1", false),
+                sent(4, "open 2", false),
+                sent(1, "met 1", true),
+                sent(3, "met 2", true),
             ],
             met: 2,
             total: 4,
         }]
     );
+}
+
+#[test]
+fn the_done_column_sends_its_first_100_cards_and_counts_them_all() {
+    for (count, sent) in [(100, 100), (101, 100)] {
+        let tickets = (1..=count)
+            .map(|number| {
+                let title = format!("t{number}");
+                file(
+                    &format!("{number:03}-x"),
+                    ticket(TicketStatus::Done, &title),
+                )
+            })
+            .collect();
+
+        let board = board(vec![epic("e", "E", tickets)]);
+
+        assert_eq!(board.done().total, count);
+        assert_eq!(board.done().cards.len(), sent);
+        assert_eq!(board.done().cards[99].title, "t100");
+    }
+}
+
+/// So that a column's limit never hides what was just moved there.
+#[test]
+fn a_moved_card_comes_first_in_its_column_the_newest_move_first() {
+    let tickets = (1..=14)
+        .map(|number| {
+            let status = if number > 12 {
+                TicketStatus::ReadyForAgent
+            } else {
+                TicketStatus::InProgress
+            };
+            file(
+                &format!("{number:02}-x"),
+                ticket(status, &format!("t{number}")),
+            )
+        })
+        .collect();
+    let moved = |row, name: &str| KeptMove {
+        id: MoveId(row),
+        card: format!("e/{name}"),
+        to: KeptPlace::Doing,
+        file_said: "ready-for-agent".to_owned(),
+    };
+    let kept = KeptChanges {
+        moves: vec![moved(1, "13-x"), moved(2, "14-x")],
+        ticks: vec![],
+    };
+    let epics = [epic("e", "E", tickets)];
+
+    let board = panel(&merge(&epics, &kept).cards, "Files of today".to_owned());
+
+    assert_eq!(board.doing().total, 14);
+    assert_eq!(titles(board.doing())[..4], ["t14", "t13", "t1", "t2"]);
+    assert_eq!(titles(board.doing())[11], "t10");
 }
 
 #[test]
@@ -215,7 +302,7 @@ fn a_card_sends_its_first_12_checks_open_ones_first_and_counts_them_all() {
     for (count, sent) in [(12, 12), (13, 12)] {
         // Every second check is met, the last one among them when `count` is 13.
         let checks = (0..count)
-            .map(|index| BoardCheck {
+            .map(|index| Check {
                 text: format!("c{index}"),
                 met: index % 2 == 0,
             })
@@ -249,7 +336,7 @@ fn every_text_is_cut_to_its_limit() {
             note: Some(text.clone()),
             title: Some(text.clone()),
             goal: Some(text.clone()),
-            checks: vec![BoardCheck {
+            checks: vec![Check {
                 text: text.clone(),
                 met: false,
             }],
@@ -300,9 +387,9 @@ fn a_missing_title_is_the_name_of_the_file_or_the_directory() {
     let mut untitled = ticket(TicketStatus::InProgress, "");
     untitled.title = None;
     let mut nameless = epic("work-board", "", vec![file("01-read-it", untitled)]);
-    nameless.spec.title = None;
+    nameless.spec.as_mut().expect("has a spec").title = None;
     let mut planned = parked("self-change", "");
-    planned.spec.title = None;
+    planned.spec.as_mut().expect("has a spec").title = None;
 
     let board = board(vec![nameless, planned]);
 

@@ -1,13 +1,11 @@
 //! The menu on the screen (panel-touch 01): a tap opens a Panel at once, without
 //! the model and without a word said.
 
-use std::path::Path;
-
 use orb_protocol::{MenuPanel, PanelName};
 use tokio::sync::mpsc;
 
 use super::{Notice, show_board, show_panel};
-use crate::features::panel::PanelHandle;
+use crate::features::{board::Board, panel::PanelHandle};
 use crate::tools::calendar::{CalendarAccess, open_calendar_week};
 
 const NO_CALENDAR: &str = "The calendar is not set up.";
@@ -24,12 +22,13 @@ pub(crate) enum MenuTap {
 /// opening that is still reading, so the last one wins. Why a Panel did not open
 /// goes to `said`, for the loop to say once it is idle; a full queue drops it.
 ///
-/// Safe to drop at any `.await`: opening a Panel stores nothing.
+/// Safe to drop at any `.await`: opening a Panel stores nothing but the removal
+/// of the board's finished rows, one transaction.
 pub(crate) async fn serve_menu(
     mut taps: mpsc::Receiver<MenuTap>,
     panels: &PanelHandle,
     calendar: Option<&CalendarAccess>,
-    board_dir: &Path,
+    board: &Board,
     said: mpsc::Sender<Notice>,
 ) {
     let mut next = taps.recv().await;
@@ -37,7 +36,7 @@ pub(crate) async fn serve_menu(
         next = tokio::select! {
             biased;
             newer = taps.recv() => newer,
-            () = open(tap, panels, calendar, board_dir, &said) => taps.recv().await,
+            () = open(tap, panels, calendar, board, &said) => taps.recv().await,
         };
     }
 }
@@ -46,7 +45,7 @@ async fn open(
     tap: MenuTap,
     panels: &PanelHandle,
     calendar: Option<&CalendarAccess>,
-    board_dir: &Path,
+    board: &Board,
     said: &mpsc::Sender<Notice>,
 ) {
     let MenuTap::Open(panel) = tap else {
@@ -56,7 +55,7 @@ async fn open(
         MenuPanel::Stats => refused(show_panel(panels, PanelName::Stats).await),
         MenuPanel::Camera => refused(show_panel(panels, PanelName::Camera).await),
         MenuPanel::Board => {
-            let reply = show_board(panels, board_dir).await;
+            let reply = show_board(panels, board).await;
             for notice in reply.printed {
                 if let Notice::Warning(warning) = notice {
                     eprintln!("Warning: {warning}");

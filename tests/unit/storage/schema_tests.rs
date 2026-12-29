@@ -2,8 +2,8 @@ use rusqlite::Connection;
 
 use super::{
     CREATE_SCHEMA_V1, MIGRATE_V1_TO_V2, MIGRATE_V2_TO_V3, MIGRATE_V4_TO_V5, MIGRATE_V5_TO_V6,
-    MIGRATE_V6_TO_V7, OpenResult, SCHEMA_VERSION, initialize, is_reminder_before_v8,
-    migrate_v7_to_v8,
+    MIGRATE_V6_TO_V7, MIGRATE_V8_TO_V9, OpenResult, SCHEMA_VERSION, initialize,
+    is_reminder_before_v8, migrate_v7_to_v8,
 };
 use crate::storage::sqlite_vec::vector_blob;
 
@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 10);
+    assert_eq!(SCHEMA_VERSION + 1, 11);
 }
 
 #[test]
@@ -698,8 +698,7 @@ fn migrates_v8_to_v9_keeping_every_row_and_adding_empty_report_tables() {
         OpenResult::Ready(_)
     ));
 
-    assert_eq!(SCHEMA_VERSION, 9);
-    assert_eq!(count(&connection, "PRAGMA user_version"), 9);
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
     // The migration's own session is the only new row, and no old turn gets a report.
     let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
@@ -710,6 +709,60 @@ fn migrates_v8_to_v9_keeping_every_row_and_adding_empty_report_tables() {
         count(&connection, "SELECT COUNT(*) FROM turn_report_stages"),
         0
     );
+}
+
+/// A v9 database as Jarvis has run it: the v8 fixture after turn-reports'
+/// migration, with a report of one answer and its two model calls.
+fn v9_database() -> Connection {
+    let connection = v8_database();
+    connection
+        .execute_batch(MIGRATE_V8_TO_V9)
+        .expect("v9 schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO turn_reports (
+                 turn_id, kind, total_ms, searched_memory, tool_name, tool_outcome, tool_ms,
+                 first_audio_ms
+             ) VALUES (7, 'prompt', 1800, 0, 'current_time', 'success', 12, 900);
+             INSERT INTO turn_report_stages (
+                 turn_id, stage, elapsed_ms, first_text_ms, input_tokens, cached_input_tokens,
+                 output_tokens
+             ) VALUES (7, 1, 700, NULL, 1500, 1400, 20), (7, 2, 1000, 300, 1600, 1500, 30);",
+        )
+        .expect("v9 fixture rows insert");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 9);
+    connection
+}
+
+#[test]
+fn migrates_v9_to_v10_keeping_every_row_and_adding_empty_board_tables() {
+    let mut connection = v9_database();
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM sources ORDER BY id",
+        "SELECT * FROM source_links ORDER BY source_id, depends_on_source_id",
+        "SELECT * FROM memories ORDER BY id",
+        "SELECT rowid, embedding FROM memory_vectors ORDER BY rowid",
+        "SELECT * FROM facts ORDER BY id",
+        "SELECT * FROM timers ORDER BY id",
+        "SELECT * FROM turn_reports ORDER BY turn_id",
+        "SELECT * FROM turn_report_stages ORDER BY turn_id, stage",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    let sessions = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+
+    assert!(matches!(
+        initialize(&mut connection, 1_000).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(SCHEMA_VERSION, 10);
+    assert_eq!(count(&connection, "PRAGMA user_version"), 10);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    assert_eq!(after[..sessions.len()], sessions[..]);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM board_moves"), 0);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM board_ticks"), 0);
 }
 
 #[test]

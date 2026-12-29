@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 9;
+pub(super) const SCHEMA_VERSION: i64 = 10;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -55,6 +55,12 @@ const REBUILD_V8_VECTORS: &str = include_str!("migrations/v8_rebuild_vectors.sql
 /// report never fails on its own and costs Darren the turn. Older turns get none.
 const MIGRATE_V8_TO_V9: &str = include_str!("migrations/v9.sql");
 
+/// v10 keeps what Darren does to the work board (work-board 03) until the ticket
+/// files say it too: `board_moves`, one row per moved card, and `board_ticks`, one
+/// per ticked check. `AUTOINCREMENT` gives a card that is moved again a larger id,
+/// so the ids order the moves, and deleting a row by id never takes a newer one.
+const MIGRATE_V9_TO_V10: &str = include_str!("migrations/v10.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -101,6 +107,9 @@ pub(super) fn initialize(
     }
     if version < 9 {
         transaction.execute_batch(MIGRATE_V8_TO_V9)?;
+    }
+    if version < 10 {
+        transaction.execute_batch(MIGRATE_V9_TO_V10)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

@@ -4,6 +4,8 @@
 //! This crate knows nothing about Jarvis or about drawing: each side maps its own
 //! types to these.
 
+use std::num::NonZeroU32;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
@@ -121,8 +123,14 @@ const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","view":"rin
     + (MAX_RING_EVENTS - 1)
     + r#"],"has_more":false}"#.len();
 
-/// The most cards one column of the board is sent (work-board 01).
+/// The most cards one column of the board is sent (work-board 01), "done" apart.
 pub const MAX_BOARD_CARDS: usize = 12;
+/// The most cards the board's "done" column is sent (work-board 03).
+pub const MAX_BOARD_DONE_CARDS: usize = 100;
+/// The most characters in a card's id, which are all ASCII.
+pub const MAX_BOARD_CARD_ID_CHARS: usize = 120;
+/// The most characters in why a change to the board was refused.
+pub const MAX_BOARD_REASON_CHARS: usize = 120;
 /// The most checks a card of the board is sent.
 pub const MAX_BOARD_CHECKS: usize = 12;
 /// The most characters in the board's day, "Files of 29 December".
@@ -142,12 +150,18 @@ pub const MAX_BOARD_CHECK_CHARS: usize = 160;
 const WIDEST_COUNT_BYTES: usize = u32::MAX.ilog10() as usize + 1;
 
 /// The widest check of a card: `false` is one byte longer than `true`.
-const WIDEST_BOARD_CHECK_BYTES: usize =
-    r#"{"text":"#.len() + widest_string(MAX_BOARD_CHECK_CHARS) + r#","met":false}"#.len();
+const WIDEST_BOARD_CHECK_BYTES: usize = r#"{"number":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","text":"#.len()
+    + widest_string(MAX_BOARD_CHECK_CHARS)
+    + r#","met":false}"#.len();
 
 /// The widest card: every text at its limit, both optional ones present, and the
 /// most checks.
-const WIDEST_BOARD_CARD_BYTES: usize = r#"{"area":"#.len()
+/// An id's characters are never escaped, so each is one byte.
+const WIDEST_BOARD_CARD_BYTES: usize = r#"{"id":""#.len()
+    + MAX_BOARD_CARD_ID_CHARS
+    + r#"","area":"#.len()
     + widest_string(MAX_BOARD_AREA_CHARS)
     + r#","title":"#.len()
     + widest_string(MAX_BOARD_TITLE_CHARS)
@@ -164,25 +178,29 @@ const WIDEST_BOARD_CARD_BYTES: usize = r#"{"area":"#.len()
     + WIDEST_COUNT_BYTES
     + "}".len();
 
-const WIDEST_BOARD_COLUMN_BYTES: usize = r#"{"total":"#.len()
-    + WIDEST_COUNT_BYTES
-    + r#","cards":["#.len()
-    + MAX_BOARD_CARDS * WIDEST_BOARD_CARD_BYTES
-    + (MAX_BOARD_CARDS - 1)
-    + "]}".len();
+const fn widest_column(cards: usize) -> usize {
+    r#"{"total":"#.len()
+        + WIDEST_COUNT_BYTES
+        + r#","cards":["#.len()
+        + cards * WIDEST_BOARD_CARD_BYTES
+        + (cards - 1)
+        + "]}".len()
+}
 
-/// The bytes of the widest [`ToOrb::ShowBoard`]: three full columns of the
-/// widest card. About 580 KB; a real board is a small part of that.
+/// The bytes of the widest [`ToOrb::ShowBoard`]: every column full of the widest
+/// card. About 2 MB; a real board is a small part of that.
 const WIDEST_BOARD_LINE_BYTES: usize = r#"{"type":"show_board","as_of":"#.len()
     + widest_string(MAX_BOARD_AS_OF_CHARS)
     + r#","todo":"#.len()
-    + WIDEST_BOARD_COLUMN_BYTES
+    + widest_column(MAX_BOARD_CARDS)
     + r#","doing":"#.len()
-    + WIDEST_BOARD_COLUMN_BYTES
+    + widest_column(MAX_BOARD_CARDS)
     + r#","waiting":"#.len()
-    + WIDEST_BOARD_COLUMN_BYTES
+    + widest_column(MAX_BOARD_CARDS)
     + r#","done":"#.len()
-    + WIDEST_COUNT_BYTES
+    + widest_column(MAX_BOARD_DONE_CARDS)
+    + r#","bin":"#.len()
+    + widest_column(MAX_BOARD_CARDS)
     + "}".len();
 
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
@@ -738,11 +756,48 @@ impl TryFrom<UncheckedCalendarPanel> for CalendarPanel {
     }
 }
 
+/// Which card of the board: `<epic>/<file name without .md>`, or `<epic>` for a
+/// planned spec. At most [`MAX_BOARD_CARD_ID_CHARS`] ASCII letters, digits, `-`,
+/// `_`, `.` and at most one `/`. It is a name, never a path to open.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct BoardCardId(String);
+
+/// Why a text cannot name a card.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("it is not 1 to {MAX_BOARD_CARD_ID_CHARS} letters, digits, - _ . and at most one /")]
+pub struct BoardCardIdError;
+
+impl BoardCardId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BoardCardId {
+    type Error = BoardCardIdError;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let is_allowed =
+            |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/');
+        let is_valid = (1..=MAX_BOARD_CARD_ID_CHARS).contains(&id.len())
+            && id.bytes().all(is_allowed)
+            && id.bytes().filter(|byte| *byte == b'/').count() <= 1;
+        if is_valid {
+            Ok(Self(id))
+        } else {
+            Err(BoardCardIdError)
+        }
+    }
+}
+
 /// One acceptance criterion of a card. On the wire:
-/// `{"text":"It opens over the camera","met":true}`.
+/// `{"number":2,"text":"It opens over the camera","met":true}`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardCheck {
+    /// Its place in its file, from 1.
+    pub number: NonZeroU32,
     pub text: String,
     pub met: bool,
 }
@@ -752,11 +807,12 @@ pub struct BoardCheck {
 /// and `goal` omitted when there is none:
 ///
 /// ```text
-/// {"area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"text":"It opens over the camera","met":true}],"met":5,"total":6}
+/// {"id":"calendar/04-calendar-panel","area":"Google Calendar 04","title":"The Calendar Panel","note":"Darren sees it on the real screen","goal":"a Panel made for events.","checks":[{"number":1,"text":"It opens over the camera","met":true}],"met":5,"total":6}
 /// ```
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardCard {
+    pub id: BoardCardId,
     /// Where it belongs: the epic and the ticket's number, or "Planned".
     pub area: String,
     pub title: String,
@@ -788,12 +844,25 @@ pub struct BoardColumn {
     pub cards: Vec<BoardCard>,
 }
 
-/// Which column of the board an error is about.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// A column of the board: where a card is, or where it is moved to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BoardColumnName {
     Todo,
     Doing,
     Waiting,
+    Done,
+    Bin,
+}
+
+impl BoardColumnName {
+    /// The most cards the column is sent.
+    pub const fn max_cards(self) -> usize {
+        match self {
+            Self::Done => MAX_BOARD_DONE_CARDS,
+            Self::Todo | Self::Doing | Self::Waiting | Self::Bin => MAX_BOARD_CARDS,
+        }
+    }
 }
 
 impl std::fmt::Display for BoardColumnName {
@@ -802,6 +871,8 @@ impl std::fmt::Display for BoardColumnName {
             Self::Todo => "todo",
             Self::Doing => "doing",
             Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Bin => "bin",
         })
     }
 }
@@ -816,8 +887,8 @@ pub struct BoardPanel {
     todo: BoardColumn,
     doing: BoardColumn,
     waiting: BoardColumn,
-    /// How many tickets are done. They have no cards.
-    done: u32,
+    done: BoardColumn,
+    bin: BoardColumn,
 }
 
 /// A board as it arrives, before its limits are checked.
@@ -828,7 +899,8 @@ struct UncheckedBoardPanel {
     todo: BoardColumn,
     doing: BoardColumn,
     waiting: BoardColumn,
-    done: u32,
+    done: BoardColumn,
+    bin: BoardColumn,
 }
 
 /// The first limit a board breaks. Card and check numbers count from 1, cards
@@ -837,7 +909,7 @@ struct UncheckedBoardPanel {
 pub enum BoardPanelError {
     #[error("the day of a board has at most {MAX_BOARD_AS_OF_CHARS} characters, not {chars}")]
     AsOfTooLong { chars: usize },
-    #[error("{column}: a column has at most {MAX_BOARD_CARDS} cards, not {cards}")]
+    #[error("{column}: {cards} cards are more than the column holds")]
     TooManyCards {
         column: BoardColumnName,
         cards: usize,
@@ -919,7 +991,7 @@ fn covers(total: u32, sent: usize) -> bool {
 /// Checks one column, its own limits first and then each card in order.
 fn check_column(column: BoardColumnName, content: &BoardColumn) -> Result<(), BoardPanelError> {
     let cards = content.cards.len();
-    if cards > MAX_BOARD_CARDS {
+    if cards > column.max_cards() {
         return Err(BoardPanelError::TooManyCards { column, cards });
     }
     if !covers(content.total, cards) {
@@ -1022,7 +1094,8 @@ impl BoardPanel {
         todo: BoardColumn,
         doing: BoardColumn,
         waiting: BoardColumn,
-        done: u32,
+        done: BoardColumn,
+        bin: BoardColumn,
     ) -> Result<Self, BoardPanelError> {
         if let Some(chars) = over_limit(&as_of, MAX_BOARD_AS_OF_CHARS) {
             return Err(BoardPanelError::AsOfTooLong { chars });
@@ -1030,12 +1103,15 @@ impl BoardPanel {
         check_column(BoardColumnName::Todo, &todo)?;
         check_column(BoardColumnName::Doing, &doing)?;
         check_column(BoardColumnName::Waiting, &waiting)?;
+        check_column(BoardColumnName::Done, &done)?;
+        check_column(BoardColumnName::Bin, &bin)?;
         Ok(Self {
             as_of,
             todo,
             doing,
             waiting,
             done,
+            bin,
         })
     }
 
@@ -1055,8 +1131,12 @@ impl BoardPanel {
         &self.waiting
     }
 
-    pub fn done(&self) -> u32 {
-        self.done
+    pub fn done(&self) -> &BoardColumn {
+        &self.done
+    }
+
+    pub fn bin(&self) -> &BoardColumn {
+        &self.bin
     }
 }
 
@@ -1070,6 +1150,7 @@ impl TryFrom<UncheckedBoardPanel> for BoardPanel {
             unchecked.doing,
             unchecked.waiting,
             unchecked.done,
+            unchecked.bin,
         )
     }
 }
@@ -1223,7 +1304,8 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},{"kind":"gauge","source":"cpu"}]}
 /// {"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
 /// {"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":false}]},{"label":"Tomorrow","events":[]}],"has_more":false}
-/// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":70}
+/// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
+/// {"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,"storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
@@ -1246,8 +1328,15 @@ pub enum ToOrb {
     /// in the same message. `HidePanel` closes it.
     ShowCalendar(CalendarPanel),
     /// Opens the work board over the orb, replacing any panel, with its cards in
-    /// the same message. `HidePanel` closes it.
+    /// the same message. `HidePanel` closes it. While the board shows, it is an
+    /// update of it.
     ShowBoard(BoardPanel),
+    /// A move or a tick was not taken: why, as a sentence.
+    BoardRefused {
+        card: BoardCardId,
+        #[serde(deserialize_with = "refusal_reason")]
+        reason: String,
+    },
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An
@@ -1279,8 +1368,10 @@ pub enum ToOrb {
 /// {"type":"panel_touched"}
 /// {"type":"open_panel","panel":"calendar"}
 /// {"type":"cancel_timer","id":3}
+/// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
+/// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
 /// ```
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromOrb {
     /// The screen was tapped. It carries nothing: Jarvis decides what a tap
@@ -1301,6 +1392,19 @@ pub enum FromOrb {
     ConfirmTimer { id: u64 },
     /// Darren answered no to a pending timer.
     RejectTimer { id: u64 },
+    /// Darren moved a card of the board. Jarvis answers with the new board or
+    /// with [`ToOrb::BoardRefused`].
+    MoveCard {
+        card: BoardCardId,
+        to: BoardColumnName,
+    },
+    /// Darren ticked or unticked a check. `met` is what he wants it to be, so
+    /// sending it twice does no harm. Answered like a move.
+    TickCheck {
+        card: BoardCardId,
+        number: NonZeroU32,
+        met: bool,
+    },
 }
 
 /// A Panel the menu can open: each one Jarvis can fill without being told more.
@@ -1311,6 +1415,16 @@ pub enum MenuPanel {
     Camera,
     Calendar,
     Board,
+}
+
+fn refusal_reason<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let reason = String::deserialize(deserializer)?;
+    match over_limit(&reason, MAX_BOARD_REASON_CHARS) {
+        Some(chars) => Err(serde::de::Error::custom(format_args!(
+            "a reason has at most {MAX_BOARD_REASON_CHARS} characters, not {chars}"
+        ))),
+        None => Ok(reason),
+    }
 }
 
 #[derive(Debug, Error)]

@@ -1,7 +1,11 @@
-//! The work board (work-board 01): the ticket files as cards in three columns.
-//! Nothing here writes, and nothing asks the model.
+//! The work board (work-board 01, 03): the ticket files as cards in columns, with
+//! what Darren moved, binned and ticked on the screen. No ticket file is ever
+//! written: the changes are kept in the database until the files say them too.
+//! Nothing here asks the model.
 
+mod change;
 mod columns;
+mod merge;
 mod parse;
 mod text;
 
@@ -12,14 +16,57 @@ use std::{
 };
 
 use jiff::{Timestamp, tz::TimeZone};
-use orb_protocol::BoardPanel;
+use orb_protocol::{BoardCardId, BoardCardIdError, BoardPanel};
 use thiserror::Error;
 use tokio::task::{JoinError, spawn_blocking};
 
+pub(crate) use self::change::BoardChange;
 use self::{
-    columns::{Epic, TicketFile, as_of, sort},
+    change::{Refusal, decide},
+    columns::{as_of, panel},
+    merge::{Epic, TicketFile, merge},
     parse::TicketError,
 };
+use crate::storage::{BoardRepository, KeptChanges, StorageError};
+
+/// The work board: where its ticket files are and where Darren's changes are
+/// kept.
+pub(crate) struct Board {
+    dir: PathBuf,
+    /// `None` without the archive: the board shows the files and takes no change.
+    kept: Option<BoardRepository>,
+}
+
+/// Why the kept changes cannot be read or written.
+#[derive(Debug, Error)]
+pub(crate) enum Unkept {
+    #[error("the archive is not open")]
+    NoArchive,
+    #[error("the database failed")]
+    Storage(#[from] StorageError),
+}
+
+/// Why a change from the screen was not taken.
+#[derive(Debug, Error)]
+pub(crate) enum ChangeError {
+    #[error("the card or the check is not on the board")]
+    Gone,
+    #[error("{open} checks are still open")]
+    NotDone { open: usize },
+    #[error("the change could not be kept")]
+    Unkept(#[from] Unkept),
+    #[error("reading the board's files did not finish")]
+    Read(#[from] JoinError),
+}
+
+impl From<Refusal> for ChangeError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Gone => Self::Gone,
+            Refusal::NotDone { open } => Self::NotDone { open },
+        }
+    }
+}
 
 /// What reading the board's directory gave.
 pub(crate) struct BoardRead {
@@ -28,6 +75,8 @@ pub(crate) struct BoardRead {
     pub(crate) panel: Option<BoardPanel>,
     /// The files that were left out, in the order of the board.
     pub(crate) unread: Vec<Unread>,
+    /// Why the board misses kept changes, or keeps rows it is done with.
+    pub(crate) unkept: Option<Unkept>,
 }
 
 /// A file or directory the board had to leave out.
@@ -42,13 +91,98 @@ pub(crate) enum UnreadReason {
     Io(#[source] io::Error),
     #[error(transparent)]
     Ticket(#[from] TicketError),
+    #[error("its name does not make a card's id")]
+    Id(#[from] BoardCardIdError),
 }
 
-/// Reads `<dir>/<epic>/spec.md` and `<dir>/<epic>/issues/*.md` and sorts them
-/// into the board. It reads the files anew each time, off the async threads, and
-/// fails only when that work did not finish.
-pub(crate) async fn read(dir: PathBuf) -> Result<BoardRead, JoinError> {
-    spawn_blocking(move || read_files(&dir)).await
+impl Board {
+    pub(crate) fn new(dir: PathBuf, kept: Option<BoardRepository>) -> Self {
+        Self { dir, kept }
+    }
+
+    /// The directory of the ticket files.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Reads `<dir>/<epic>/spec.md` and `<dir>/<epic>/issues/*.md`, merges them
+    /// with the kept changes into the board, and drops the rows the files have
+    /// overtaken. It reads the files anew each time, off the async threads, and
+    /// fails only when that work did not finish: without the kept changes the
+    /// board is that of the files.
+    pub(crate) async fn read(&self) -> Result<BoardRead, JoinError> {
+        // The rows before the files: a row read here was written before the files
+        // are read, so a file that says something else has changed since.
+        let kept = self.kept_changes().await;
+        let files = self.files().await?;
+        let (kept, mut unkept) = match kept {
+            Ok(kept) => (kept, None),
+            Err(error) => (KeptChanges::default(), Some(error)),
+        };
+        let merged = merge(&files.epics, &kept);
+        let board = files
+            .has_ticket()
+            .then(|| panel(&merged.cards, files.as_of()));
+        if let Some(repository) = &self.kept
+            && !merged.finished.is_empty()
+            && let Err(error) = repository.forget(merged.finished).await
+        {
+            unkept = Some(error.into());
+        }
+        Ok(BoardRead {
+            panel: board,
+            unread: files.unread,
+            unkept,
+        })
+    }
+
+    /// Takes one change from the screen and returns the board after it. The
+    /// write is one transaction, so dropping this loses nothing half done.
+    pub(crate) async fn apply(&self, change: &BoardChange) -> Result<BoardPanel, ChangeError> {
+        let repository = self.kept.as_ref().ok_or(Unkept::NoArchive)?;
+        let mut kept = self.kept_changes().await?;
+        let files = self.files().await?;
+        let merged = merge(&files.epics, &kept);
+        if let Some(edit) = decide(&merged.cards, change)? {
+            kept = repository
+                .edit(edit, merged.finished)
+                .await
+                .map_err(Unkept::from)?;
+        }
+        Ok(panel(&merge(&files.epics, &kept).cards, files.as_of()))
+    }
+
+    async fn kept_changes(&self) -> Result<KeptChanges, Unkept> {
+        let repository = self.kept.as_ref().ok_or(Unkept::NoArchive)?;
+        Ok(repository.kept().await?)
+    }
+
+    async fn files(&self) -> Result<Files, JoinError> {
+        let dir = self.dir.clone();
+        spawn_blocking(move || read_files(&dir)).await
+    }
+}
+
+/// What the files say.
+struct Files {
+    epics: Vec<Epic>,
+    unread: Vec<Unread>,
+    /// When the newest of the files read was changed.
+    newest: Option<SystemTime>,
+}
+
+impl Files {
+    /// With no ticket there is no board to open.
+    fn has_ticket(&self) -> bool {
+        self.epics.iter().any(|epic| !epic.tickets.is_empty())
+    }
+
+    fn as_of(&self) -> String {
+        let newest = self
+            .newest
+            .and_then(|changed| Timestamp::try_from(changed).ok());
+        as_of(newest, TimeZone::system())
+    }
 }
 
 /// What has been read so far.
@@ -95,14 +229,15 @@ impl Reader {
 
     /// The spec and the tickets of the directory `path`.
     fn epic(&mut self, path: &Path) -> Epic {
+        let slug = name_of(path.file_name());
         let spec_path = path.join("spec.md");
         let spec = match self.text(&spec_path) {
-            Ok(text) => parse::spec(&text),
+            Ok(text) => Some(parse::spec(&text)),
             Err(error) => {
                 if error.kind() != io::ErrorKind::NotFound {
-                    self.leave_out(spec_path, UnreadReason::Io(error));
+                    self.leave_out(spec_path.clone(), UnreadReason::Io(error));
                 }
-                parse::Spec::default()
+                None
             }
         };
         let files: Vec<PathBuf> = self
@@ -111,26 +246,36 @@ impl Reader {
             .filter(|file| is_ticket_file(file))
             .collect();
         let has_ticket_files = !files.is_empty();
+        let id = BoardCardId::try_from(slug.clone());
         let mut tickets = Vec::with_capacity(files.len());
         for file in files {
-            let ticket = match self.text(&file) {
-                Ok(text) => parse::ticket(&text).map_err(UnreadReason::from),
-                Err(error) => Err(UnreadReason::Io(error)),
-            };
-            match ticket {
-                Ok(ticket) => tickets.push(TicketFile {
-                    name: name_of(file.file_stem()),
-                    ticket,
-                }),
+            match self.ticket(&slug, &file) {
+                Ok(ticket) => tickets.push(ticket),
                 Err(reason) => self.leave_out(file, reason),
             }
         }
-        Epic {
-            slug: name_of(path.file_name()),
+        let mut epic = Epic {
+            slug,
+            id: None,
             spec,
             tickets,
             has_ticket_files,
+        };
+        match id {
+            Ok(id) => epic.id = Some(id),
+            // Only a planned spec needs a card of its own.
+            Err(error) if epic.planned().is_some() => self.leave_out(spec_path, error.into()),
+            Err(_) => {}
         }
+        epic
+    }
+
+    fn ticket(&mut self, epic: &str, path: &Path) -> Result<TicketFile, UnreadReason> {
+        let name = name_of(path.file_stem());
+        let id = BoardCardId::try_from(format!("{epic}/{name}"))?;
+        let text = self.text(path).map_err(UnreadReason::Io)?;
+        let ticket = parse::ticket(&text)?;
+        Ok(TicketFile { id, name, ticket })
     }
 }
 
@@ -146,7 +291,7 @@ fn name_of(name: Option<&std::ffi::OsStr>) -> String {
     name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn read_files(dir: &Path) -> BoardRead {
+fn read_files(dir: &Path) -> Files {
     let mut reader = Reader::default();
     let epics: Vec<Epic> = reader
         .entries(dir)
@@ -154,16 +299,10 @@ fn read_files(dir: &Path) -> BoardRead {
         .filter(|path| path.is_dir())
         .map(|path| reader.epic(&path))
         .collect();
-    let has_ticket = epics.iter().any(|epic| !epic.tickets.is_empty());
-    let panel = has_ticket.then(|| {
-        let newest = reader
-            .newest
-            .and_then(|changed| Timestamp::try_from(changed).ok());
-        sort(epics, as_of(newest, TimeZone::system()))
-    });
-    BoardRead {
-        panel,
+    Files {
+        epics,
         unread: reader.unread,
+        newest: reader.newest,
     }
 }
 

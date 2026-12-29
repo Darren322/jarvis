@@ -6,8 +6,9 @@ use tokio_rusqlite::Connection;
 use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
-    FactsRepository, MemoryRepository, MemorySaveState, SourceId, TimersRepository, TurnId,
-    TurnReport, TurnReportsRepository, memory_repository, schema, sqlite_vec, turn_reports,
+    BoardRepository, FactsRepository, MemoryRepository, MemorySaveState, SourceId,
+    TimersRepository, TurnId, TurnReport, TurnReportsRepository, memory_repository, schema,
+    sqlite_vec, turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -62,6 +63,13 @@ impl ConversationArchive {
     /// The timers (timers spec), on the same SQLite worker.
     pub(crate) fn timers_repository(&self) -> TimersRepository {
         TimersRepository {
+            connection: self.connection.clone(),
+        }
+    }
+
+    /// What Darren did to the work board (work-board 03), on the same SQLite worker.
+    pub(crate) fn board_repository(&self) -> BoardRepository {
+        BoardRepository {
             connection: self.connection.clone(),
         }
     }

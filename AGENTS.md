@@ -77,7 +77,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/tools/` | Rig tools and `ALLOWED_TOOLS`. |
 | `src/features/assistant/` | One bounded Rig run: `Assistant`, policy, policy hook, run observer and report. |
 | `src/features/control/` | Interface-neutral commands: `parse`, the `COMMANDS` help table, and `MemoryControl` (memory commands and the "forget that" focus) returning `Notice`s. |
-| `src/features/board/` | The work board: ticket files read and sorted into the board's columns. |
+| `src/features/board/` | The work board: ticket files read, merged with what Darren changed on the screen, and sorted into the board's columns. |
 | `src/features/camera/` | The camera Panel's picture. |
 | `src/features/conversation/` | Session history and archive coordination. |
 | `src/features/listening/` | Push-to-talk: microphone capture through `arecord`, input level and end-of-speech detection. |

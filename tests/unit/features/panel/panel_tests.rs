@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use orb_protocol::{
-    BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel, CalendarView,
-    FromOrb, GaugeSource, PanelName, PanelPart, ToOrb,
+    BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel,
+    CalendarView, FromOrb, GaugeSource, PanelName, PanelPart, ToOrb,
 };
 use tokio::{
     sync::{
@@ -716,8 +716,9 @@ fn board() -> BoardPanel {
         "Files of today".to_owned(),
         empty.clone(),
         empty.clone(),
+        empty.clone(),
+        empty.clone(),
         empty,
-        3,
     )
     .expect("within the limits")
 }
@@ -808,5 +809,106 @@ async fn the_board_cannot_be_shown_by_name() {
     ));
     settle().await;
     assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+const REASON: &str = "Not done yet. 1 check is still open.";
+
+fn a_card() -> BoardCardId {
+    BoardCardId::try_from("e/01-a".to_owned()).expect("a card's id")
+}
+
+fn refused() -> ToOrb {
+    ToOrb::BoardRefused {
+        card: a_card(),
+        reason: REASON.to_owned(),
+    }
+}
+
+impl Rig {
+    /// Both answers a change to the board can get.
+    async fn answer_the_board(&self) {
+        self.panels
+            .update_board(board())
+            .await
+            .expect("the panel task is running");
+        self.panels
+            .refuse_board_change(a_card(), REASON.to_owned())
+            .await
+            .expect("the panel task is running");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_board_that_shows_is_updated_without_starting_its_time_again() {
+    let mut rig = start();
+    rig.show_board().await;
+    tokio::time::advance(PANEL_TIMEOUT - ONE_MILLISECOND).await;
+
+    rig.answer_the_board().await;
+    settle().await;
+
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::ShowBoard(board())));
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(refused()));
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+
+    tokio::time::advance(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_never_opens_the_board() {
+    // Never opened, closed by voice, and another Panel over it.
+    let mut rig = start();
+    rig.answer_the_board().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+
+    rig.show_board().await;
+    rig.panels.close().await.expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    rig.answer_the_board().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+
+    rig.show_board().await;
+    rig.show_stats().await;
+    rig.answer_the_board().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Stats));
+    rig.nothing_sent();
+}
+
+/// The orb's "closed" and a change's answer arrive on different queues, and
+/// requests are read first: the answer must not overtake the close.
+#[tokio::test]
+async fn a_close_that_still_waits_is_heard_before_the_board_is_answered() {
+    let mut rig = start();
+    rig.show_board().await;
+
+    // Both queued before the panel state runs again.
+    rig.from_orb
+        .try_send(FromOrb::PanelClosed {})
+        .expect("the queue has room");
+    rig.answer_the_board().await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_board_whose_screen_has_left_is_not_answered() {
+    let mut rig = start();
+    rig.show_board().await;
+
+    rig.screens.send_replace(0);
+    rig.answer_the_board().await;
+    settle().await;
+
     rig.nothing_sent();
 }

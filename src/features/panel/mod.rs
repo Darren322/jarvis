@@ -15,12 +15,15 @@
 //! dropped, the panel still goes once no screen is left. So a shown panel is one
 //! somebody can see, and nothing else has to check.
 //!
+//! The work board, once open, is updated in place (work-board 03): a new board or
+//! a refusal is sent only while it shows, so neither can open it again.
+//!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
 
 use std::{convert::Infallible, future, time::Duration};
 
-use orb_protocol::{BoardPanel, BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
+use orb_protocol::{BoardCardId, BoardPanel, BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
 use thiserror::Error;
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -149,6 +152,8 @@ enum Request {
         message: ToOrb,
         answer: oneshot::Sender<Showing>,
     },
+    /// Send `message` to the board that shows; nothing when none does.
+    UpdateBoard(ToOrb),
     Close,
 }
 
@@ -198,6 +203,23 @@ impl PanelHandle {
     /// Shows `board`, replacing the panel already shown, with the stats timeout.
     pub(crate) async fn show_board(&self, board: BoardPanel) -> Result<Showing, PanelError> {
         self.open(ShownPanel::Board, ToOrb::ShowBoard(board)).await
+    }
+
+    /// Sends the board anew to the screen that shows it. It never opens it, and
+    /// does not start its time again: the screen says when it is touched.
+    pub(crate) async fn update_board(&self, board: BoardPanel) -> Result<(), PanelError> {
+        self.send(Request::UpdateBoard(ToOrb::ShowBoard(board)))
+            .await
+    }
+
+    /// Tells the board that shows why a change to `card` was not taken.
+    pub(crate) async fn refuse_board_change(
+        &self,
+        card: BoardCardId,
+        reason: String,
+    ) -> Result<(), PanelError> {
+        self.send(Request::UpdateBoard(ToOrb::BoardRefused { card, reason }))
+            .await
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
@@ -263,6 +285,34 @@ pub(crate) fn channel() -> (PanelHandle, PanelInbox) {
 }
 
 impl PanelInbox {
+    /// What a message from the orb means for the panel that is shown.
+    fn hear(&self, message: FromOrb, dashboard_timeout: Duration, deadline: &mut Option<Instant>) {
+        match message {
+            // The orb closed it itself, so there is nothing to send back.
+            FromOrb::PanelClosed {} => {
+                self.shown.send_replace(None);
+                *deadline = None;
+            }
+            // Only read: nothing on the screen changes. With no panel shown there
+            // is no time to start.
+            FromOrb::PanelTouched {} => {
+                *deadline = self
+                    .shown
+                    .borrow()
+                    .as_ref()
+                    .and_then(|shown| deadline_from_now(shown.name(), dashboard_timeout));
+            }
+            // Routed elsewhere by the orb interface.
+            FromOrb::Tap {}
+            | FromOrb::OpenPanel { .. }
+            | FromOrb::CancelTimer { .. }
+            | FromOrb::ConfirmTimer { .. }
+            | FromOrb::RejectTimer { .. }
+            | FromOrb::MoveCard { .. }
+            | FromOrb::TickCheck { .. } => {}
+        }
+    }
+
     /// Serves requests until dropped. `orb` is `None` when no orb screen could be
     /// opened: no screen can connect then, so nothing is ever shown.
     ///
@@ -309,6 +359,17 @@ impl PanelInbox {
                         let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;
                     }
+                    Request::UpdateBoard(message) => {
+                        // The screen may have closed the board in a message that
+                        // still waits; sent now, the update would open it again.
+                        while let Ok(heard) = from_orb.try_recv() {
+                            self.hear(heard, dashboard_timeout, &mut deadline);
+                        }
+                        let shows_board = matches!(*self.shown.borrow(), Some(ShownPanel::Board));
+                        if shows_board && *screens.borrow() > 0 {
+                            let _ = to_orb.send(message).await;
+                        }
+                    }
                     Request::Close => {
                         deadline = None;
                         if self.shown.send_replace(None).is_some() {
@@ -323,28 +384,9 @@ impl PanelInbox {
                         deadline = None;
                     }
                 }
-                Some(message) = from_orb.recv() => match message {
-                    // The orb closed it itself, so there is nothing to send back.
-                    FromOrb::PanelClosed {} => {
-                        self.shown.send_replace(None);
-                        deadline = None;
-                    }
-                    // Only read: nothing on the screen changes. With no panel
-                    // shown there is no time to start.
-                    FromOrb::PanelTouched {} => {
-                        deadline = self
-                            .shown
-                            .borrow()
-                            .as_ref()
-                            .and_then(|shown| deadline_from_now(shown.name(), dashboard_timeout));
-                    }
-                    // Routed elsewhere by the orb interface.
-                    FromOrb::Tap {}
-                    | FromOrb::OpenPanel { .. }
-                    | FromOrb::CancelTimer { .. }
-                    | FromOrb::ConfirmTimer { .. }
-                    | FromOrb::RejectTimer { .. } => {}
-                },
+                Some(message) = from_orb.recv() => {
+                    self.hear(message, dashboard_timeout, &mut deadline);
+                }
                 () = expired => {
                     self.shown.send_replace(None);
                     deadline = None;
