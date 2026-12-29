@@ -46,9 +46,10 @@ import wording_loop as loop01  # noqa: E402
 REPO = HERE.parents[1]
 GEPA_VERSION = "0.1.4"
 VENV = f"{loop01.DATA}/gepa-venv"  # git-ignored
-# No tools, no session, none of this Mac's CLAUDE.md, skills or servers.
-WRITER = ("claude -p --safe-mode --tools '' --strict-mcp-config --no-session-persistence "
-          "--disable-slash-commands --output-format text")
+# No tools, no session, none of this Mac's CLAUDE.md, skills or servers. The model
+# and the effort are Darren's choice, so no account's own settings decide them.
+WRITER = ("claude -p --model claude-opus-5-6 --effort medium --safe-mode --tools '' "
+          "--strict-mcp-config --no-session-persistence --disable-slash-commands --output-format text")
 WRITER_SECONDS = 300
 MAX_WRITER_BYTES = 20_000
 # A refusal goes back to the writer this often before GEPA's turn counts as used.
