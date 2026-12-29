@@ -1,6 +1,6 @@
 # 21: The rest of the face: missing moods, tricks and its lines
 
-Status: ready-for-agent
+Status: ready-for-human (built and joined 2026-12-29; it goes to the Pi with calendar 08; Darren sees it on the real screen)
 Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
 Blocked by: work-board 04 (it says when a card is held, binned or refused)
 Assignee: unassigned
@@ -29,11 +29,14 @@ Darren asked whether every mood of the prototype is in, and wants the rest, and 
 - Effects are drawn in the Orb's own canvas, at most 220 sparks as in the prototype, with nothing left running once they are gone.
 
 ## Acceptance criteria
-- [ ] Every rule of the moods and lines is tested without a browser, with time and chance handed in.
-- [ ] A stroke never reaches Jarvis; one tap still does, also with a finger that trembles a little.
-- [ ] Each moment of the board gives its mood, and a missing Orb or a replaced Panel breaks nothing.
-- [ ] Screenshots at 800 x 480: each new mood, large and in the corner beside a Panel, a line in both places, with and without timers, the longest line.
+- [x] Every rule of the moods and lines is tested without a browser, with time and chance handed in.
+- [x] A stroke never reaches Jarvis; one tap still does, also with a finger that trembles a little.
+- [x] Each moment of the board gives its mood, and a missing Orb or a replaced Panel breaks nothing.
+- [x] Screenshots at 800 x 480: each new mood, large and in the corner beside a Panel, a line in both places, with and without timers, the longest line.
 - [ ] Measured before and after on the Mac, and on the Pi against D11: the idle Orb costs no more than before.
 - [ ] Darren has seen it on the real screen.
 
 ## Comments
+- 2026-12-29, built by an Opus agent, reviewed and joined by the coordinator; 1153 UI tests pass, and the board and the month still work with the real program. "Near" means over Done: a card dropped on the Orb itself goes back, so an open mouth there would promise what does not happen.
+- On the Mac the idle Orb still makes 7 draws a frame, and the CPU time was too noisy to show more than "no large change".
+- Known: Undo of a binned card that came from Done makes him gulp; sparks can outlast a change of state by under a second.
