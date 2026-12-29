@@ -1,7 +1,7 @@
 # The work board
 
 Status: active
-Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are live since the same day (`bbcfcb1`). Moving cards, pull requests and Yes or No (C to F) still need a grilling. UI work goes to an Opus agent.
+Resume here: Darren settled the first version on 2026-12-29 (see "Settled"). 01 and 02 are live since the same day (`bbcfcb1`). 03 and 04 (drag, bin, tick, open Done) are being built since the same day. Pull requests and Yes or No (D to F) still need a grilling. UI work goes to an Opus agent.
 
 ## Settled for the first version (Darren, 2026-12-29)
 
@@ -52,6 +52,8 @@ Two other specs hold a part of it: tapping Panels (panel-touch) and changes that
 
 - 01: [Read the ticket files and send the board](issues/01-read-and-send-the-board.md)
 - 02: [The board on the screen](issues/02-the-board-on-the-screen.md)
+- 03: [Keep moves, ticks and the bin](issues/03-keep-moves-and-ticks.md)
+- 04: [Drag, bin, tick, and open Done](issues/04-drag-bin-tick-and-done.md)
 
 ## After Darren used it on the Pi (2026-12-29)
 
@@ -71,7 +73,7 @@ Darren asked whether GitHub could carry them. It could, as a later step: the Pi 
 | --- | --- | --- |
 | A | A clickable prototype with made-up cards | Done 2026-12-29 |
 | B | Read the ticket files into a board, show it, open a card | Now 01 and 02 |
-| C | Drag a card, checked and written by Jarvis | B, panel-touch A |
+| C | Drag a card, checked and kept by Jarvis | Now 03 and 04 |
 | D | Pull requests as cards, with their checks | B |
 | E | Yes or no on a change | D, self-change |
 | F | Two Panels side by side, and moving them | panel-touch |
