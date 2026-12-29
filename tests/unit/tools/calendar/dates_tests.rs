@@ -381,3 +381,79 @@ fn what_was_asked_has_a_short_heading() {
         assert_eq!(asked(when, part, &now).title, title);
     }
 }
+
+fn month(year: u16, number: u8) -> CalendarMonth {
+    CalendarMonth::new(year, number).expect("a month")
+}
+
+#[test]
+fn a_month_runs_from_its_first_midnight_to_the_next_months_in_its_own_zone() {
+    for (zone, year, number, from, to) in [
+        (
+            "Asia/Singapore",
+            2026,
+            12,
+            "2026-11-30T16:00:00Z",
+            "2026-12-31T16:00:00Z",
+        ),
+        // A leap February.
+        (
+            "Asia/Singapore",
+            2028,
+            2,
+            "2028-01-31T16:00:00Z",
+            "2028-02-29T16:00:00Z",
+        ),
+        // The clocks go forward in this one, so it is an hour short of 31 days.
+        (
+            "Europe/London",
+            2027,
+            3,
+            "2027-03-01T00:00:00Z",
+            "2027-03-31T23:00:00Z",
+        ),
+    ] {
+        let zone = TimeZone::get(zone).expect("a zone");
+        let range = month_range(month(year, number), &zone);
+        assert_eq!(
+            (range.from.to_string(), range.to.to_string()),
+            (from.to_owned(), to.to_owned()),
+            "{year}-{number}"
+        );
+    }
+}
+
+#[test]
+fn the_months_12_back_to_24_ahead_of_todays_can_be_opened() {
+    let today = now(NOW).date();
+    for (year, number, can) in [
+        (2025, 11, false),
+        (2025, 12, true),
+        (2026, 12, true),
+        (2028, 12, true),
+        (2029, 1, false),
+        (1970, 1, false),
+        (9999, 12, false),
+    ] {
+        assert_eq!(
+            is_openable(month(year, number), today),
+            can,
+            "{year}-{number}"
+        );
+    }
+}
+
+#[test]
+fn the_month_beside_one_is_left_out_at_the_end_of_what_can_be_opened() {
+    let today = now(NOW).date();
+    let beside = |year, number| {
+        let month = month(year, number);
+        (neighbour(month, -1, today), neighbour(month, 1, today))
+    };
+    assert_eq!(
+        beside(2026, 12),
+        (Some(month(2026, 11)), Some(month(2027, 1)))
+    );
+    assert_eq!(beside(2025, 12), (None, Some(month(2026, 1))));
+    assert_eq!(beside(2028, 12), (Some(month(2028, 11)), None));
+}

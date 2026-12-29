@@ -6,16 +6,24 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use orb_protocol::{BoardCardId, BoardColumn, BoardColumnName, ToOrb};
+use jiff::{ToSpan, Zoned};
+use orb_protocol::{
+    BoardCardId, BoardColumn, BoardColumnName, CalendarMonth, CalendarView, MonthDay, MonthPanel,
+    ToOrb,
+};
+use rig_core::serde_json::json;
 use tempfile::TempDir;
 use tokio::{sync::watch, time::timeout};
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{any, method},
+};
 
 use super::*;
 use crate::clients::google_calendar::GoogleCalendar;
 use crate::features::board::BoardChange;
 use crate::features::control::serve_board;
-use crate::features::panel::{PANEL_TIMEOUT, PanelHandle, channel};
+use crate::features::panel::{PANEL_TIMEOUT, PanelHandle, Showing, channel};
 use crate::interfaces::orb::OrbHandle;
 use crate::storage::ConversationArchive;
 use crate::tools::calendar::CalendarFailure;
@@ -143,6 +151,7 @@ async fn a_panel_that_cannot_open_is_said_once_and_the_next_tap_works() {
     let signed_out = CalendarAccess::Unusable(CalendarFailure::SignIn);
     for (calendar, panel, line) in [
         (None, MenuPanel::Calendar, "The calendar is not set up."),
+        (None, MenuPanel::CalendarWeek, "The calendar is not set up."),
         (
             Some(signed_out),
             MenuPanel::Calendar,
@@ -287,4 +296,191 @@ async fn moves_and_ticks_are_on_the_board_after_a_restart_and_no_file_is_written
     assert_eq!(titles(shown.bin()), ["B"]);
     assert!(shown.done().cards[0].checks[0].met);
     assert_eq!(every_file(specs.path()), before);
+}
+
+/// The month `ahead` months after this one.
+fn month_from_now(ahead: i32) -> CalendarMonth {
+    let date = Zoned::now()
+        .date()
+        .first_of_month()
+        .saturating_add(ahead.months());
+    CalendarMonth::new(
+        u16::try_from(date.year()).expect("a year of today"),
+        u8::try_from(date.month()).expect("a month"),
+    )
+    .expect("a month")
+}
+
+/// A calendar that answers its first read at once and every later one only
+/// after `delay`.
+async fn calendar_slow_to_turn(delay: Duration) -> (CalendarAccess, MockServer) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "token", "expires_in": 3600})),
+        )
+        .mount(&server)
+        .await;
+    let nothing = ResponseTemplate::new(200).set_body_json(json!({"items": []}));
+    Mock::given(method("GET"))
+        .respond_with(nothing.clone())
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(nothing.set_delay(delay))
+        .mount(&server)
+        .await;
+    let access = CalendarAccess::Ready(Arc::new(GoogleCalendar::against(&server)));
+    (access, server)
+}
+
+const TURN_DELAY: Duration = Duration::from_millis(300);
+
+/// Long enough for a read that was not dropped to have arrived.
+async fn past_every_read() {
+    tokio::time::sleep(TURN_DELAY * 3).await;
+}
+
+/// How many reads of the calendar the server has been asked for.
+async fn reads(server: &MockServer) -> usize {
+    let requests = server.received_requests().await.expect("recording is on");
+    requests
+        .iter()
+        .filter(|request| request.method.as_str() == "GET")
+        .count()
+}
+
+async fn until_reads(server: &MockServer, count: usize) {
+    timeout(WAIT, async {
+        while reads(server).await < count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the calendar is read");
+}
+
+/// The menu with this month on its screen.
+async fn menu_on_this_month() -> (Menu, MockServer) {
+    let (calendar, server) = calendar_slow_to_turn(TURN_DELAY).await;
+    let mut menu = Menu::new(Some(calendar), &one_ticket());
+    menu.tap(MenuTap::Open(MenuPanel::Calendar)).await;
+    assert_eq!(menu.shown_month().await, month_from_now(0));
+    (menu, server)
+}
+
+impl Menu {
+    async fn shown_month(&mut self) -> CalendarMonth {
+        match self.shown().await {
+            ToOrb::ShowMonth(shown) => shown.month(),
+            other => panic!("expected a month, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn calendar_week_opens_the_ring() {
+    let (calendar, _server) = calendar_slow_to_turn(TURN_DELAY).await;
+    let mut menu = Menu::new(Some(calendar), &one_ticket());
+
+    menu.tap(MenuTap::Open(MenuPanel::CalendarWeek)).await;
+
+    let shown = menu.shown().await;
+    assert!(
+        matches!(&shown, ToOrb::ShowCalendar(week) if week.view() == CalendarView::Ring),
+        "{shown:?}"
+    );
+}
+
+#[tokio::test]
+async fn of_two_quick_turns_only_the_last_month_is_shown() {
+    let (mut menu, server) = menu_on_this_month().await;
+
+    menu.tap(MenuTap::Month(month_from_now(1))).await;
+    until_reads(&server, 2).await;
+    menu.tap(MenuTap::Month(month_from_now(2))).await;
+
+    assert_eq!(menu.shown_month().await, month_from_now(2));
+    past_every_read().await;
+    assert!(menu.shown.try_recv().is_err());
+    assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn leaving_the_panel_drops_a_month_that_is_still_being_read() {
+    let (mut menu, server) = menu_on_this_month().await;
+
+    menu.tap(MenuTap::Month(month_from_now(1))).await;
+    until_reads(&server, 2).await;
+    menu.tap(MenuTap::Left).await;
+    past_every_read().await;
+
+    // The panel state was told nothing here, so only the drop stops the month.
+    assert!(menu.shown.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_month_too_far_away_is_not_read_and_drops_nothing() {
+    let (mut menu, server) = menu_on_this_month().await;
+
+    menu.tap(MenuTap::Month(month_from_now(1))).await;
+    until_reads(&server, 2).await;
+    for too_far in [-13, 25] {
+        menu.tap(MenuTap::Month(month_from_now(too_far))).await;
+    }
+
+    assert_eq!(menu.shown_month().await, month_from_now(1));
+    past_every_read().await;
+    assert_eq!(reads(&server).await, 2);
+    assert!(menu.shown.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn the_furthest_months_each_way_are_read() {
+    let (mut menu, _server) = menu_on_this_month().await;
+
+    for furthest in [-12, 24] {
+        menu.tap(MenuTap::Month(month_from_now(furthest))).await;
+
+        assert_eq!(menu.shown_month().await, month_from_now(furthest));
+    }
+}
+
+/// A screen that still shows a month while Jarvis has no calendar.
+#[tokio::test]
+async fn a_turn_without_a_calendar_is_refused_on_the_screen_only() {
+    let day = MonthDay {
+        label: "A day".to_owned(),
+        today: false,
+        total: 0,
+        events: vec![],
+    };
+    let month = month_from_now(0);
+    let shown = MonthPanel::new(
+        month,
+        "A month".to_owned(),
+        None,
+        None,
+        0,
+        28,
+        vec![day; 28],
+    )
+    .expect("within the limits");
+    let mut menu = Menu::new(None, &one_ticket());
+    let showing = menu.panels.show_month(shown).await.expect("the panels run");
+    assert_eq!(showing, Showing::OnScreen);
+    menu.shown().await;
+
+    menu.tap(MenuTap::Month(month)).await;
+
+    assert_eq!(
+        menu.shown().await,
+        ToOrb::MonthRefused {
+            month,
+            reason: "The calendar is not set up.".to_owned()
+        }
+    );
+    assert!(menu.said.try_recv().is_err());
 }

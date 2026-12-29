@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, num::NonZeroU32, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use orb_protocol::{BoardCardId, BoardColumnName, MenuPanel};
+use orb_protocol::{BoardCardId, BoardColumnName, CalendarMonth, MenuPanel};
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async, connect_async,
@@ -620,6 +620,17 @@ fn each_message_from_an_orb_goes_where_it_is_read() {
             0,
             0,
             Some(MenuTap::Open(MenuPanel::Board)),
+            0,
+        ),
+        (
+            FromOrb::OpenMonth {
+                month: CalendarMonth::new(2027, 1).expect("a month"),
+            },
+            0,
+            0,
+            Some(MenuTap::Month(
+                CalendarMonth::new(2027, 1).expect("a month"),
+            )),
             0,
         ),
         (FromOrb::ConfirmTimer { id: 1 }, 0, 1, None, 0),

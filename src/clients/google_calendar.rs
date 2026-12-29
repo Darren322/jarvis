@@ -32,7 +32,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// The most events a listing returns (calendar Q3).
 const MAX_EVENTS: usize = 8;
-/// The most events a search reads, to find one by its title here (calendar P5).
+/// The most events a search reads, to find one by its title here (calendar P5),
+/// and the most read of a month (calendar 08).
 const MAX_SEARCH_EVENTS: usize = 100;
 /// Any permission bit for the group or others.
 const OTHER_USERS_MODE: u32 = 0o077;
@@ -337,7 +338,8 @@ impl GoogleCalendar {
     }
 
     /// As [`Self::events`], but up to `MAX_SEARCH_EVENTS`, to search their
-    /// titles here. What is sent differs only in the limit (calendar P2).
+    /// titles here or to fill a month. What is sent differs only in the limit
+    /// (calendar P2).
     pub(crate) async fn events_to_search(
         &self,
         from: Timestamp,

@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use orb_protocol::{
-    BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarPanel,
-    CalendarView, FromOrb, GaugeSource, PanelName, PanelPart, ToOrb,
+    BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarMonth,
+    CalendarPanel, CalendarView, FromOrb, GaugeSource, MonthDay, MonthPanel, PanelName, PanelPart,
+    ToOrb,
 };
 use tokio::{
     sync::{
@@ -910,5 +911,196 @@ async fn a_board_whose_screen_has_left_is_not_answered() {
     rig.answer_the_board().await;
     settle().await;
 
+    rig.nothing_sent();
+}
+
+fn january() -> CalendarMonth {
+    CalendarMonth::new(2027, 1).expect("a month")
+}
+
+/// A month of empty days: only its title matters to the panel state.
+fn month_called(title: &str) -> MonthPanel {
+    let day = MonthDay {
+        label: "A day".to_owned(),
+        today: false,
+        total: 0,
+        events: vec![],
+    };
+    MonthPanel::new(
+        january(),
+        title.to_owned(),
+        None,
+        None,
+        0,
+        28,
+        vec![day; 28],
+    )
+    .expect("within the limits")
+}
+
+const NO_REACH: &str = "I can't reach your calendar.";
+
+fn month_refused() -> ToOrb {
+    ToOrb::MonthRefused {
+        month: january(),
+        reason: NO_REACH.to_owned(),
+    }
+}
+
+fn calendar_called(title: &str) -> Option<ShownPanel> {
+    Some(ShownPanel::Calendar {
+        title: title.to_owned(),
+    })
+}
+
+impl Rig {
+    async fn show_month(&mut self) {
+        let showing = self.panels.show_month(month_called("December 2026")).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
+        assert_eq!(
+            self.shown_to_orb.recv().await,
+            Some(ToOrb::ShowMonth(month_called("December 2026")))
+        );
+    }
+
+    async fn turn_the_month(&self) {
+        self.panels
+            .update_month(month_called("January 2027"))
+            .await
+            .expect("the panel task is running");
+    }
+
+    async fn refuse_the_month(&self) {
+        self.panels
+            .refuse_month(january(), NO_REACH.to_owned())
+            .await
+            .expect("the panel task is running");
+    }
+
+    /// Both answers a turn of the calendar can get.
+    async fn answer_the_calendar(&self) {
+        self.turn_the_month().await;
+        self.refuse_the_month().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_calendar_that_shows_is_turned_without_starting_its_time_again() {
+    let mut rig = start();
+    rig.show_month().await;
+    assert_eq!(rig.panels.on_screen(), calendar_called("December 2026"));
+    tokio::time::advance(PANEL_TIMEOUT - ONE_MILLISECOND).await;
+
+    rig.turn_the_month().await;
+    settle().await;
+
+    assert_eq!(
+        rig.shown_to_orb.try_recv(),
+        Ok(ToOrb::ShowMonth(month_called("January 2027")))
+    );
+    // The prompt names the month that shows now.
+    assert_eq!(rig.panels.on_screen(), calendar_called("January 2027"));
+
+    tokio::time::advance(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_month_leaves_the_one_that_shows_and_its_time() {
+    let mut rig = start();
+    rig.show_month().await;
+    tokio::time::advance(PANEL_TIMEOUT - ONE_MILLISECOND).await;
+
+    rig.refuse_the_month().await;
+    settle().await;
+
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(month_refused()));
+    assert_eq!(rig.panels.on_screen(), calendar_called("December 2026"));
+
+    tokio::time::advance(ONE_MILLISECOND).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+}
+
+/// The week's ring is the calendar too, and leads back to a month.
+#[tokio::test(start_paused = true)]
+async fn a_month_takes_the_place_of_the_calendar_list_or_ring() {
+    let mut rig = start();
+    rig.show_calendar().await;
+
+    rig.turn_the_month().await;
+    settle().await;
+
+    assert_eq!(
+        rig.shown_to_orb.try_recv(),
+        Ok(ToOrb::ShowMonth(month_called("January 2027")))
+    );
+    assert_eq!(rig.panels.on_screen(), calendar_called("January 2027"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_month_never_opens_the_calendar() {
+    // Never opened.
+    let mut rig = start();
+    rig.answer_the_calendar().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+
+    // Closed by voice.
+    rig.show_month().await;
+    rig.panels.close().await.expect("the panel task is running");
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    rig.answer_the_calendar().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+
+    // Timed out.
+    rig.show_month().await;
+    tokio::time::advance(PANEL_TIMEOUT).await;
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    rig.answer_the_calendar().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), None);
+    rig.nothing_sent();
+
+    // Another panel took its place, one that is updated in place too.
+    rig.show_month().await;
+    rig.show_board().await;
+    rig.answer_the_calendar().await;
+    settle().await;
+    assert_eq!(rig.panels.shown(), Some(PanelName::Board));
+    rig.nothing_sent();
+
+    // And a board's answer is not for the calendar.
+    rig.show_month().await;
+    rig.answer_the_board().await;
+    settle().await;
+    assert_eq!(rig.panels.on_screen(), calendar_called("December 2026"));
+    rig.nothing_sent();
+}
+
+/// The orb's "closed" and a month's answer arrive on different queues, and
+/// requests are read first: the answer must not overtake the close.
+#[tokio::test]
+async fn a_close_that_still_waits_is_heard_before_the_month_is_turned() {
+    let mut rig = start();
+    rig.show_month().await;
+
+    // Both queued before the panel state runs again.
+    rig.from_orb
+        .try_send(FromOrb::PanelClosed {})
+        .expect("the queue has room");
+    rig.answer_the_calendar().await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), None);
     rig.nothing_sent();
 }

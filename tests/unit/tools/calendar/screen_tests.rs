@@ -472,3 +472,214 @@ fn a_ring_holds_sixteen_rows_and_ends_at_the_day_that_does_not_fit() {
     let three = [week(), week(), week()];
     assert_eq!(ring_of(&three), (6, vec![3, 3, 3, 3, 3, 1], true));
 }
+
+fn month(year: u16, number: u8) -> CalendarMonth {
+    CalendarMonth::new(year, number).expect("a month")
+}
+
+/// What `opened` would show at `NOW`.
+fn month_of(opened: CalendarMonth, events: &[Event], has_more: bool) -> MonthPanel {
+    let now: Zoned = NOW.parse().expect("a time");
+    month_panel(opened, events, has_more, &now).expect("within the limits")
+}
+
+fn december(events: &[Event], has_more: bool) -> MonthPanel {
+    month_of(month(2026, 12), events, has_more)
+}
+
+/// The events of each day that has any, as `day: time title`, with `*` on the
+/// next one.
+fn month_rows(shown: &MonthPanel) -> Vec<String> {
+    (1..)
+        .zip(shown.days())
+        .flat_map(|(number, day)| {
+            day.events.iter().map(move |event| {
+                let next = if event.next { "* " } else { "" };
+                format!("{number}: {next}{} {}", event.time, event.title)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_month_has_each_of_its_days_named_in_full_and_today_marked() {
+    let shown = december(&[], false);
+
+    assert_eq!(shown.month(), month(2026, 12));
+    assert_eq!(shown.title(), "December 2026");
+    assert_eq!(shown.previous(), Some(month(2026, 11)));
+    assert_eq!(shown.next(), Some(month(2027, 1)));
+    assert_eq!((shown.blanks(), shown.known_days()), (1, 31));
+    assert_eq!(shown.days().len(), 31);
+    assert_eq!(shown.days()[0].label, "Tuesday 1 December");
+    // Today and tomorrow are named in full too.
+    assert_eq!(shown.days()[28].label, "Tuesday 29 December");
+    assert_eq!(shown.days()[29].label, "Wednesday 30 December");
+    let marked: Vec<usize> = (1..)
+        .zip(shown.days())
+        .filter(|(_, day)| day.today)
+        .map(|(number, _)| number)
+        .collect();
+    assert_eq!(marked, [29]);
+}
+
+#[test]
+fn the_blanks_before_the_first_count_from_monday() {
+    for (year, number, blanks, days, title) in [
+        // Begins on a Monday, on a Sunday, and is a leap February.
+        (2027, 2, 0, 28, "February 2027"),
+        (2026, 11, 6, 30, "November 2026"),
+        (2028, 2, 1, 29, "February 2028"),
+    ] {
+        let shown = month_of(month(year, number), &[], false);
+
+        assert_eq!(
+            (shown.blanks(), shown.days().len(), shown.known_days()),
+            (blanks, days, u8::try_from(days).expect("a month's days")),
+            "{title}"
+        );
+        assert_eq!(shown.title(), title);
+        assert!(shown.days().iter().all(|day| !day.today), "{title}");
+    }
+    assert_eq!(
+        month_of(month(2028, 2), &[], false).days()[28].label,
+        "Tuesday 29 February"
+    );
+}
+
+#[test]
+fn an_event_over_the_turn_of_a_month_is_on_the_days_of_this_one() {
+    let shown = december(
+        &[
+            whole("Camp", "2026-11-29", "2026-12-02"),
+            timed("Flight", "2026-11-30T22:00", "2026-12-01T02:00"),
+            timed("Count down", "2026-12-31T23:00", "2027-01-01T01:00"),
+        ],
+        false,
+    );
+
+    assert_eq!(
+        month_rows(&shown),
+        [
+            "1: Until 2 December Camp",
+            "1: Until 2:00 AM Flight",
+            "2: All day Camp",
+            // The only timed one that has not started.
+            "31: * From 11:00 PM Count down",
+        ]
+    );
+}
+
+#[test]
+fn an_event_that_ends_at_midnight_is_not_on_the_day_after() {
+    let shown = december(
+        &[timed("Film", "2026-12-04T22:00", "2026-12-05T00:00")],
+        false,
+    );
+
+    assert_eq!(month_rows(&shown), ["4: 10:00 PM to 12:00 AM Film"]);
+    assert_eq!(shown.days()[4].total, 0);
+}
+
+#[test]
+fn a_day_counts_all_its_events_and_holds_the_first_8() {
+    let many: Vec<Event> = (10..20)
+        .map(|hour| {
+            let at = format!("2026-12-02T{hour}:00");
+            timed(&format!("Call {hour}"), &at, &at)
+        })
+        .collect();
+
+    let shown = december(&many, false);
+    let day = &shown.days()[1];
+
+    assert_eq!(day.total, 10);
+    let titles: Vec<&str> = day
+        .events
+        .iter()
+        .map(|event| event.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Call 10", "Call 11", "Call 12", "Call 13", "Call 14", "Call 15", "Call 16", "Call 17"
+        ]
+    );
+}
+
+#[test]
+fn only_the_month_that_holds_now_marks_the_event_that_comes_next() {
+    let events = [
+        timed("Breakfast", "2026-12-29T08:00", "2026-12-29T08:30"),
+        whole("Holiday", "2026-12-29", "2026-12-29"),
+        timed("Trip", "2026-12-30T09:00", "2026-12-31T09:00"),
+        timed("Lunch", "2026-12-31T12:00", "2026-12-31T13:00"),
+    ];
+
+    assert_eq!(
+        month_rows(&december(&events, false)),
+        [
+            "29: 8:00 AM to 8:30 AM Breakfast",
+            "29: All day Holiday",
+            "30: * From 9:00 AM Trip",
+            "31: Until 9:00 AM Trip",
+            "31: 12:00 PM to 1:00 PM Lunch",
+        ]
+    );
+    // The first event of a later month may not be the next one.
+    let later = [timed("Dentist", "2027-01-05T10:00", "2027-01-05T11:00")];
+    assert_eq!(
+        month_rows(&month_of(month(2027, 1), &later, false)),
+        ["5: 10:00 AM to 11:00 AM Dentist"]
+    );
+}
+
+#[test]
+fn a_month_shows_no_place_and_an_event_without_a_title_reads_busy() {
+    let mut untitled = standup();
+    untitled.title = None;
+
+    let shown = december(&[untitled], false);
+
+    assert_eq!(shown.days()[28].events[0].title, "Busy");
+    assert_eq!(shown.days()[28].events[0].place, None);
+}
+
+#[test]
+fn the_day_of_the_last_event_read_and_every_later_one_are_not_read() {
+    let events = [
+        timed("Dentist", "2026-12-02T10:00", "2026-12-02T11:00"),
+        whole("Camp", "2026-12-09", "2026-12-12"),
+        timed("Lunch", "2026-12-10T12:00", "2026-12-10T13:00"),
+        timed("Dinner", "2026-12-10T19:00", "2026-12-10T20:00"),
+    ];
+
+    let shown = december(&events, true);
+
+    assert_eq!(shown.known_days(), 9);
+    assert_eq!(
+        month_rows(&shown),
+        [
+            "2: 10:00 AM to 11:00 AM Dentist",
+            "9: Until 12 December Camp"
+        ]
+    );
+    assert!(
+        shown.days()[9..]
+            .iter()
+            .all(|day| day.total == 0 && day.events.is_empty())
+    );
+    assert_eq!(december(&events, false).known_days(), 31);
+}
+
+#[test]
+fn no_day_is_read_when_the_events_left_unread_may_be_on_the_first() {
+    let from_last_month = [whole("Camp", "2026-11-29", "2026-12-03")];
+    let on_the_first = [timed("Run", "2026-12-01T07:00", "2026-12-01T08:00")];
+    for events in [&from_last_month[..], &on_the_first[..], &[]] {
+        let shown = december(events, true);
+
+        assert_eq!(shown.known_days(), 0);
+        assert_eq!(month_rows(&shown), [""; 0]);
+    }
+}

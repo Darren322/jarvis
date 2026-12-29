@@ -4,13 +4,14 @@
  */
 
 import { applyBoard, type BoardView, openBoard } from './board';
+import type { MonthView } from './month';
 import type { BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
 
 /**
  * No Panel, the stats Dashboard with its latest reading (`null` until the first
  * one arrives), the camera (its picture comes from `/camera`, not from here),
  * a built Panel with its parts and the latest reading its gauges show, the
- * calendar with its events, or the board with its cards and the changes Jarvis has not answered.
+ * calendar with its events or with a whole month, or the board with its cards and the changes Jarvis has not answered.
  */
 export type PanelView =
   | { readonly kind: 'none' }
@@ -18,6 +19,7 @@ export type PanelView =
   | { readonly kind: 'camera' }
   | { readonly kind: 'built'; readonly panel: BuiltPanel; readonly reading: Stats | null }
   | { readonly kind: 'calendar'; readonly panel: CalendarPanel }
+  | { readonly kind: 'month'; readonly view: MonthView }
   | { readonly kind: 'board'; readonly view: BoardView };
 
 export const NO_PANEL: PanelView = { kind: 'none' };
@@ -65,6 +67,7 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
         case 'none':
         case 'camera':
         case 'calendar':
+        case 'month':
         case 'board':
           return view;
       }

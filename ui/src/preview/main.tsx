@@ -26,10 +26,13 @@
  *   `-4`, `-6` and `-8`; or as a ring of days: `ring-week`, `ring-empty`,
  *   `ring-weekend`, `ring-rest`, `ring-eight-today`, `ring-sixteen-today`,
  *   `ring-longest`, `ring-has-more`, `ring-eight-days`, `ring-one-day`.
+ * - `month`: with `panel=calendar`, the calendar opens as this whole month, from `2025-12` to `2028-12`, and a
+ *   pretend Jarvis (`pretendCalendar.ts`) answers the turns: `2026-12` has today, `2026-08` 6 rows, `2027-02`
+ *   nothing planned, `2027-03` days that were not read.
  * - `board`: the board's cards, one of `BOARDS` in `fixtures.ts`: `few` (default, with 80 done), `empty`,
  *   `full` (12 cards in each column, and more not sent) or `longest`. A pretend
  *   Jarvis (`pretendJarvis.ts`) answers what is done with them.
- * - `answers`: how he does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
+ * - `answers`: how each of the two does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  * - `busy`: `board`, `calendar`, `stats` or `camera`: the menu waits for that Panel.
  *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
  * - `font`: a CSS font-family for the Panel, to try a wider font than this
@@ -48,6 +51,7 @@ import { createOrbRenderer } from '../orb/drawing';
 import { type FrameScheduler, Orb } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
 import { BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
+import { PretendCalendar } from './pretendCalendar';
 import { isAnswers, PretendJarvis } from './pretendJarvis';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
@@ -124,6 +128,7 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     touchPanel: () => console.info('{"type":"panel_touched"}'),
     moveCard: () => undefined,
     tickCheck: () => undefined,
+    turnMonth: () => undefined,
   };
 }
 
@@ -156,6 +161,21 @@ function boardSource(timers: string | null, params: URLSearchParams): OrbSource 
   return link;
 }
 
+/** The months change, so they come over a real link too. */
+function monthSource(month: string, timers: string | null, params: URLSearchParams): OrbSource & PanelSource & TimerSource {
+  const answers = params.get('answers');
+  const week = CALENDARS['ring-week'];
+  if (week === undefined) {
+    throw new Error('no week in fixtures.ts');
+  }
+  const { shownTimers } = fixedTimers(timers);
+  const link = new JarvisLink({
+    createSocket: () => new PretendCalendar(month, week, shownTimers.timers, isAnswers(answers) ? answers : 'yes'),
+  });
+  link.start();
+  return link;
+}
+
 const params = new URLSearchParams(window.location.search);
 const stateParam = params.get('state');
 const view: View = isView(stateParam) ? stateParam : 'idle';
@@ -182,6 +202,7 @@ if (font !== null) {
 const panelParam = params.get('panel');
 const panel = isPanelName(panelParam) ? panelParam : null;
 const timersParam = params.get('timers');
+const monthParam = params.get('month');
 
 const screen =
   panel !== null || timersParam !== null ? (
@@ -189,7 +210,9 @@ const screen =
       source={
         panel === 'board'
           ? boardSource(timersParam, params)
-          : { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }
+          : panel === 'calendar' && monthParam !== null
+            ? monthSource(monthParam, timersParam, params)
+            : { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam) }
       }
       onTap={() => undefined}
       createRenderer={createOrbRenderer}

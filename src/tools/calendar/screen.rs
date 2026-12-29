@@ -1,20 +1,20 @@
-//! The events as the calendar Panel shows them (calendar 04 and 07). The UI
+//! The events as the calendar Panel shows them (calendar 04, 07 and 08). The UI
 //! does no date arithmetic, so every word is written here.
 
 use std::ops::RangeInclusive;
 
 use jiff::{
-    ToSpan, Zoned,
+    Timestamp, ToSpan, Zoned,
     civil::{Date, Time},
     tz::TimeZone,
 };
 use orb_protocol::{
-    CalendarDay, CalendarEvent, CalendarPanel, CalendarView, MAX_CALENDAR_EVENTS,
-    MAX_CALENDAR_TEXT_CHARS, MAX_RING_EVENTS,
+    CalendarDay, CalendarEvent, CalendarMonth, CalendarPanel, CalendarView, MAX_CALENDAR_EVENTS,
+    MAX_CALENDAR_TEXT_CHARS, MAX_MONTH_DAY_EVENTS, MAX_RING_EVENTS, MonthDay, MonthPanel,
 };
 
 use super::answer::{Found, Scope, ends_on, one_line};
-use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, Range};
+use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, Range, first_of, neighbour};
 use crate::clients::google_calendar::{CalendarEvent as Event, EventTime};
 
 /// With fewer, a question about one event opens no Panel, and a question about
@@ -24,6 +24,8 @@ const MIN_EVENTS_ON_SCREEN: usize = 2;
 const UNTITLED: &str = "Busy";
 /// `2:00 PM`
 const CLOCK_FORMAT: &str = "%-I:%M %p";
+/// `December 2026`
+const MONTH_FORMAT: &str = "%B %Y";
 
 /// A calendar to open. The two differ only in what the model is told.
 pub(super) enum Screen {
@@ -76,15 +78,12 @@ fn calendar(
         Scope::SearchedAhead => (format!("Next {DAYS_AHEAD} days"), now.timestamp()),
     };
     let first_day = from.to_zoned(zone.clone()).date();
-    // The first event of a later range, or of one name, may not be the next one.
-    let next = if found.about.is_none() && from <= now.timestamp() {
-        found.events.iter().position(|event| match event.when {
-            EventTime::Timed { start, .. } => start >= now.timestamp(),
-            EventTime::WholeDays { .. } => false,
-        })
-    } else {
-        None
-    };
+    // The first event of one name may not be the one that comes next.
+    let next = found
+        .about
+        .is_none()
+        .then(|| coming(&found.events, from, now))
+        .flatten();
     let rows = Rows {
         now,
         next,
@@ -104,6 +103,81 @@ fn calendar(
     };
     // Every text is cut to its limit, and each view keeps to its own.
     CalendarPanel::new(view, title, days, has_more).ok()
+}
+
+/// The whole of `month` (calendar 08), from the events read of it. `None` only
+/// if a limit is broken.
+pub(super) fn month_panel(
+    month: CalendarMonth,
+    events: &[Event],
+    has_more: bool,
+    now: &Zoned,
+) -> Option<MonthPanel> {
+    let zone = now.time_zone();
+    let today = now.date();
+    let first = first_of(month);
+    let events: Vec<&Event> = events.iter().collect();
+    let from = first.to_zoned(zone.clone()).ok()?.timestamp();
+    let rows = Rows {
+        now,
+        next: coming(&events, from, now),
+        show_place: false,
+    };
+    let dates: Vec<Date> = first
+        .series(1.day())
+        .take_while(|date| *date <= first.last_of_month())
+        .collect();
+    // Events are read in order of start, so one not read starts no earlier than
+    // the last one read: only the days before that one's are complete.
+    let known_days = match events.last() {
+        _ if !has_more => dates.len(),
+        Some(last) => {
+            let start = *days_of(last.when, zone).start();
+            dates.iter().take_while(|date| **date < start).count()
+        }
+        None => 0,
+    };
+    let days = dates
+        .iter()
+        .enumerate()
+        .map(|(index, &date)| {
+            let mut on_date = if index < known_days {
+                rows.on(date, &events)
+            } else {
+                Vec::new()
+            };
+            let total = u32::try_from(on_date.len()).unwrap_or(u32::MAX);
+            on_date.truncate(MAX_MONTH_DAY_EVENTS);
+            MonthDay {
+                label: date.strftime(DAY_FORMAT).to_string(),
+                today: date == today,
+                total,
+                events: on_date,
+            }
+        })
+        .collect();
+    MonthPanel::new(
+        month,
+        first.strftime(MONTH_FORMAT).to_string(),
+        neighbour(month, -1, today),
+        neighbour(month, 1, today),
+        u8::try_from(first.weekday().to_monday_zero_offset()).ok()?,
+        u8::try_from(known_days).ok()?,
+        days,
+    )
+    .ok()
+}
+
+/// Where the event that comes next is among `events`, which were read from
+/// `from`. The first event of a later range may not be the next one.
+fn coming(events: &[&Event], from: Timestamp, now: &Zoned) -> Option<usize> {
+    if from > now.timestamp() {
+        return None;
+    }
+    events.iter().position(|event| match event.when {
+        EventTime::Timed { start, .. } => start >= now.timestamp(),
+        EventTime::WholeDays { .. } => false,
+    })
 }
 
 /// The last date that any of `range` is on. `to` is the first instant outside it.
@@ -151,6 +225,16 @@ impl Rows<'_> {
             next: self.next == Some(index)
                 && date == *days_of(event.when, self.now.time_zone()).start(),
         }
+    }
+
+    /// Every event of `events` that is on `date`, in the order they were read.
+    fn on(&self, date: Date, events: &[&Event]) -> Vec<CalendarEvent> {
+        events
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| days_of(event.when, self.now.time_zone()).contains(&date))
+            .map(|(index, event)| self.row(index, event, date))
+            .collect()
     }
 
     fn day(&self, date: Date, events: Vec<CalendarEvent>) -> CalendarDay {
@@ -206,12 +290,7 @@ fn ring(
     let mut days = Vec::new();
     let mut room = MAX_RING_EVENTS;
     for date in first.series(1.day()).take_while(|date| *date <= last) {
-        let mut on_date: Vec<CalendarEvent> = events
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| days_of(event.when, zone).contains(&date))
-            .map(|(index, event)| rows.row(index, event, date))
-            .collect();
+        let mut on_date = rows.on(date, events);
         let cut = on_date.len() > room;
         on_date.truncate(room);
         room -= on_date.len();

@@ -123,6 +123,47 @@ const WIDEST_CALENDAR_LINE_BYTES: usize = r#"{"type":"show_calendar","view":"rin
     + (MAX_RING_EVENTS - 1)
     + r#"],"has_more":false}"#.len();
 
+/// The first year a [`CalendarMonth`] can name.
+pub const MIN_MONTH_YEAR: u16 = 1970;
+/// The last year a [`CalendarMonth`] can name.
+pub const MAX_MONTH_YEAR: u16 = 9999;
+/// The fewest days a month Panel has (calendar 08).
+pub const MIN_MONTH_DAYS: usize = 28;
+/// The most days a month Panel has.
+pub const MAX_MONTH_DAYS: usize = 31;
+/// The most empty places before the 1st, when a week begins on Monday.
+pub const MAX_MONTH_BLANKS: u8 = 6;
+/// The most events one day of a month is sent.
+pub const MAX_MONTH_DAY_EVENTS: usize = 8;
+/// The most characters in why a month could not be shown.
+pub const MAX_CALENDAR_REASON_CHARS: usize = 120;
+
+/// The widest event of a month: an event of the calendar Panel without a place.
+const WIDEST_MONTH_EVENT_BYTES: usize = r#"{"time":"#.len()
+    + widest_string(MAX_CALENDAR_LABEL_CHARS)
+    + r#","title":"#.len()
+    + widest_string(MAX_CALENDAR_TEXT_CHARS)
+    + r#","next":false}"#.len();
+
+/// The widest day of a month: the widest total and the most events.
+const WIDEST_MONTH_DAY_BYTES: usize = r#"{"label":"#.len()
+    + widest_string(MAX_CALENDAR_LABEL_CHARS)
+    + r#","today":false,"total":"#.len()
+    + u32::MAX.ilog10() as usize
+    + 1
+    + r#","events":["#.len()
+    + MAX_MONTH_DAY_EVENTS * WIDEST_MONTH_EVENT_BYTES
+    + (MAX_MONTH_DAY_EVENTS - 1)
+    + "]}".len();
+
+/// The bytes of the widest [`ToOrb::ShowMonth`]: the most days, each the widest.
+const WIDEST_MONTH_LINE_BYTES: usize = r#"{"type":"show_month","month":"YYYY-MM","title":"#.len()
+    + widest_string(MAX_CALENDAR_TITLE_CHARS)
+    + r#","previous":"YYYY-MM","next":"YYYY-MM","blanks":6,"known_days":31,"days":["#.len()
+    + MAX_MONTH_DAYS * WIDEST_MONTH_DAY_BYTES
+    + (MAX_MONTH_DAYS - 1)
+    + "]}".len();
+
 /// The most cards one column of the board is sent (work-board 01), "done" apart.
 pub const MAX_BOARD_CARDS: usize = 12;
 /// The most cards the board's "done" column is sent (work-board 03).
@@ -214,14 +255,17 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
-/// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`] and [`ToOrb::Timers`] the
-/// limits allow. A bound by construction; tests build each line and check the
-/// largest equals this.
+/// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`] and
+/// [`ToOrb::Timers`] the limits allow. A bound by construction; tests build each
+/// line and check the largest equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
     WIDEST_BOARD_LINE_BYTES,
     wider(
         WIDEST_BUILT_PANEL_LINE_BYTES,
-        wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+        wider(
+            WIDEST_MONTH_LINE_BYTES,
+            wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+        ),
     ),
 );
 
@@ -371,8 +415,9 @@ pub enum PanelName {
     /// message or tool argument reads `"built"` as a panel to show.
     #[serde(skip_deserializing)]
     Built,
-    /// Calendar events ([`CalendarPanel`]). It opens with
-    /// [`ToOrb::ShowCalendar`], which carries them, and like `Built` never by name.
+    /// Calendar events. It opens with [`ToOrb::ShowCalendar`] ([`CalendarPanel`])
+    /// or [`ToOrb::ShowMonth`] ([`MonthPanel`]), which carry them, and like
+    /// `Built` never by name.
     #[serde(skip_deserializing)]
     Calendar,
     /// The work board ([`BoardPanel`]). It opens with [`ToOrb::ShowBoard`],
@@ -659,12 +704,12 @@ pub enum CalendarPanelError {
     },
 }
 
-/// Checks one day, numbered `day` from 1, and the texts of its events.
-fn check_day(day: usize, content: &CalendarDay) -> Result<(), CalendarPanelError> {
-    if let Some(chars) = over_limit(&content.label, MAX_CALENDAR_LABEL_CHARS) {
+/// Checks the texts of one day, numbered `day` from 1: its label and its events.
+fn check_day(day: usize, label: &str, events: &[CalendarEvent]) -> Result<(), CalendarPanelError> {
+    if let Some(chars) = over_limit(label, MAX_CALENDAR_LABEL_CHARS) {
         return Err(CalendarPanelError::DayLabelTooLong { day, chars });
     }
-    for (index, content) in content.events.iter().enumerate() {
+    for (index, content) in events.iter().enumerate() {
         let event = index + 1;
         if let Some(chars) = over_limit(&content.time, MAX_CALENDAR_LABEL_CHARS) {
             return Err(CalendarPanelError::TimeTooLong { day, event, chars });
@@ -715,7 +760,7 @@ impl CalendarPanel {
             return Err(CalendarPanelError::SeveralNext { events: next });
         }
         for (index, day) in days.iter().enumerate() {
-            check_day(index + 1, day)?;
+            check_day(index + 1, &day.label, &day.events)?;
         }
         Ok(Self {
             view,
@@ -752,6 +797,279 @@ impl TryFrom<UncheckedCalendarPanel> for CalendarPanel {
             unchecked.title,
             unchecked.days,
             unchecked.has_more,
+        )
+    }
+}
+
+/// A month of the calendar. On the wire: `"2026-12"`, four digits, `-` and two,
+/// from the year [`MIN_MONTH_YEAR`] to [`MAX_MONTH_YEAR`].
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CalendarMonth {
+    year: u16,
+    month: u8,
+}
+
+/// Why a value names no month.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("it is not a month, YYYY-MM, from {MIN_MONTH_YEAR} to {MAX_MONTH_YEAR}")]
+pub struct CalendarMonthError;
+
+impl CalendarMonth {
+    /// `month` counts from 1 for January.
+    pub fn new(year: u16, month: u8) -> Result<Self, CalendarMonthError> {
+        if (MIN_MONTH_YEAR..=MAX_MONTH_YEAR).contains(&year) && (1..=12).contains(&month) {
+            Ok(Self { year, month })
+        } else {
+            Err(CalendarMonthError)
+        }
+    }
+
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
+    pub fn month(self) -> u8 {
+        self.month
+    }
+}
+
+impl std::fmt::Display for CalendarMonth {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:04}-{:02}", self.year, self.month)
+    }
+}
+
+/// The number `text` writes with exactly `len` digits, and no sign.
+fn digits<T: std::str::FromStr>(text: &str, len: usize) -> Option<T> {
+    let is_number = text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit());
+    is_number.then(|| text.parse().ok()).flatten()
+}
+
+impl TryFrom<String> for CalendarMonth {
+    type Error = CalendarMonthError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let (year, month) = text.split_once('-').ok_or(CalendarMonthError)?;
+        match (digits(year, 4), digits(month, 2)) {
+            (Some(year), Some(month)) => Self::new(year, month),
+            _ => Err(CalendarMonthError),
+        }
+    }
+}
+
+impl From<CalendarMonth> for String {
+    fn from(month: CalendarMonth) -> Self {
+        month.to_string()
+    }
+}
+
+/// One day of a month and its first events. On the wire:
+///
+/// ```text
+/// {"label":"Wednesday 2 December","today":false,"total":1,"events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","next":false}]}
+/// ```
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonthDay {
+    pub label: String,
+    pub today: bool,
+    /// How many events are on the day, also those not sent.
+    pub total: u32,
+    pub events: Vec<CalendarEvent>,
+}
+
+/// A whole month (calendar 08), within every limit by construction. Decoding
+/// checks the limits too, so a line over them is invalid. Its events have no
+/// place.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedMonthPanel")]
+pub struct MonthPanel {
+    month: CalendarMonth,
+    title: String,
+    /// The month before, when it can be opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<CalendarMonth>,
+    /// The month after, when it can be opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<CalendarMonth>,
+    blanks: u8,
+    known_days: u8,
+    days: Vec<MonthDay>,
+}
+
+/// A month as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedMonthPanel {
+    month: CalendarMonth,
+    title: String,
+    #[serde(default, deserialize_with = "present_month")]
+    previous: Option<CalendarMonth>,
+    #[serde(default, deserialize_with = "present_month")]
+    next: Option<CalendarMonth>,
+    blanks: u8,
+    known_days: u8,
+    days: Vec<MonthDay>,
+}
+
+/// Reads a month that is present: a JSON `null` is invalid. No month is the key
+/// being absent.
+fn present_month<'de, D>(deserializer: D) -> Result<Option<CalendarMonth>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    CalendarMonth::deserialize(deserializer).map(Some)
+}
+
+/// The first limit a month breaks. Day and event numbers count from 1, events
+/// within their day.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum MonthPanelError {
+    #[error("a calendar title has at most {MAX_CALENDAR_TITLE_CHARS} characters, not {chars}")]
+    TitleTooLong { chars: usize },
+    #[error("a month has {MIN_MONTH_DAYS} to {MAX_MONTH_DAYS} days, not {days}")]
+    DayCount { days: usize },
+    #[error("a month has at most {MAX_MONTH_BLANKS} blanks, not {blanks}")]
+    TooManyBlanks { blanks: u8 },
+    #[error("{known_days} days read is more than the {days} of the month")]
+    KnownDaysOverDays { known_days: u8, days: usize },
+    #[error("at most one event comes next, not {events}")]
+    SeveralNext { events: usize },
+    #[error("day {day}: a day has at most {MAX_MONTH_DAY_EVENTS} events, not {events}")]
+    TooManyDayEvents { day: usize, events: usize },
+    #[error("day {day}: a total of {total} is less than the {events} events sent")]
+    TotalBelowEvents {
+        day: usize,
+        total: u32,
+        events: usize,
+    },
+    #[error("day {day}, event {event}: a month shows no place")]
+    Place { day: usize, event: usize },
+    /// A label, a time or a title over its limit.
+    #[error(transparent)]
+    Text(#[from] CalendarPanelError),
+}
+
+/// Checks one day of a month, numbered `day` from 1.
+fn check_month_day(day: usize, content: &MonthDay) -> Result<(), MonthPanelError> {
+    let events = content.events.len();
+    if events > MAX_MONTH_DAY_EVENTS {
+        return Err(MonthPanelError::TooManyDayEvents { day, events });
+    }
+    if !covers(content.total, events) {
+        return Err(MonthPanelError::TotalBelowEvents {
+            day,
+            total: content.total,
+            events,
+        });
+    }
+    if let Some(index) = content
+        .events
+        .iter()
+        .position(|event| event.place.is_some())
+    {
+        return Err(MonthPanelError::Place {
+            day,
+            event: index + 1,
+        });
+    }
+    check_day(day, &content.label, &content.events)?;
+    Ok(())
+}
+
+impl MonthPanel {
+    /// Checks every limit, the whole month's first and then each day in order,
+    /// and returns the first one broken.
+    pub fn new(
+        month: CalendarMonth,
+        title: String,
+        previous: Option<CalendarMonth>,
+        next: Option<CalendarMonth>,
+        blanks: u8,
+        known_days: u8,
+        days: Vec<MonthDay>,
+    ) -> Result<Self, MonthPanelError> {
+        if let Some(chars) = over_limit(&title, MAX_CALENDAR_TITLE_CHARS) {
+            return Err(MonthPanelError::TitleTooLong { chars });
+        }
+        if !(MIN_MONTH_DAYS..=MAX_MONTH_DAYS).contains(&days.len()) {
+            return Err(MonthPanelError::DayCount { days: days.len() });
+        }
+        if blanks > MAX_MONTH_BLANKS {
+            return Err(MonthPanelError::TooManyBlanks { blanks });
+        }
+        if usize::from(known_days) > days.len() {
+            return Err(MonthPanelError::KnownDaysOverDays {
+                known_days,
+                days: days.len(),
+            });
+        }
+        let coming = days
+            .iter()
+            .flat_map(|day| &day.events)
+            .filter(|event| event.next)
+            .count();
+        if coming > 1 {
+            return Err(MonthPanelError::SeveralNext { events: coming });
+        }
+        for (index, day) in days.iter().enumerate() {
+            check_month_day(index + 1, day)?;
+        }
+        Ok(Self {
+            month,
+            title,
+            previous,
+            next,
+            blanks,
+            known_days,
+            days,
+        })
+    }
+
+    pub fn month(&self) -> CalendarMonth {
+        self.month
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn previous(&self) -> Option<CalendarMonth> {
+        self.previous
+    }
+
+    pub fn next(&self) -> Option<CalendarMonth> {
+        self.next
+    }
+
+    /// The empty places before the 1st, when a week begins on Monday.
+    pub fn blanks(&self) -> u8 {
+        self.blanks
+    }
+
+    /// How many days, from the 1st, were read in full.
+    pub fn known_days(&self) -> u8 {
+        self.known_days
+    }
+
+    pub fn days(&self) -> &[MonthDay] {
+        &self.days
+    }
+}
+
+impl TryFrom<UncheckedMonthPanel> for MonthPanel {
+    type Error = MonthPanelError;
+
+    fn try_from(unchecked: UncheckedMonthPanel) -> Result<Self, Self::Error> {
+        Self::new(
+            unchecked.month,
+            unchecked.title,
+            unchecked.previous,
+            unchecked.next,
+            unchecked.blanks,
+            unchecked.known_days,
+            unchecked.days,
         )
     }
 }
@@ -1304,6 +1622,8 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_built_panel","title":"Shopping","parts":[{"kind":"list","title":"To buy","items":["milk","eggs"]},{"kind":"gauge","source":"cpu"}]}
 /// {"type":"show_calendar","view":"list","title":"Today","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}
 /// {"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[{"time":"All day","title":"Busy","next":false}]},{"label":"Tomorrow","events":[]}],"has_more":false}
+/// {"type":"show_month","month":"2026-12","title":"December 2026","previous":"2026-11","next":"2027-01","blanks":1,"known_days":31,"days":[{"label":"Tuesday 1 December","today":false,"total":0,"events":[]},...]}
+/// {"type":"month_refused","month":"2027-01","reason":"I can't reach your calendar."}
 /// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
 /// {"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}
 /// {"type":"hide_panel"}
@@ -1327,6 +1647,16 @@ pub enum ToOrb {
     /// Opens a calendar Panel over the orb, replacing any panel, with its events
     /// in the same message. `HidePanel` closes it.
     ShowCalendar(CalendarPanel),
+    /// The calendar as a whole month, replacing any panel. `HidePanel` closes
+    /// it. While the calendar shows, it is the turn to another month.
+    ShowMonth(MonthPanel),
+    /// Another month could not be read: why, as a sentence. The one on the
+    /// screen stays.
+    MonthRefused {
+        month: CalendarMonth,
+        #[serde(deserialize_with = "refusal_reason::<_, MAX_CALENDAR_REASON_CHARS>")]
+        reason: String,
+    },
     /// Opens the work board over the orb, replacing any panel, with its cards in
     /// the same message. `HidePanel` closes it. While the board shows, it is an
     /// update of it.
@@ -1334,7 +1664,7 @@ pub enum ToOrb {
     /// A move or a tick was not taken: why, as a sentence.
     BoardRefused {
         card: BoardCardId,
-        #[serde(deserialize_with = "refusal_reason")]
+        #[serde(deserialize_with = "refusal_reason::<_, MAX_BOARD_REASON_CHARS>")]
         reason: String,
     },
     /// Closes whatever panel is open.
@@ -1367,6 +1697,8 @@ pub enum ToOrb {
 /// {"type":"tap"}
 /// {"type":"panel_touched"}
 /// {"type":"open_panel","panel":"calendar"}
+/// {"type":"open_panel","panel":"calendar_week"}
+/// {"type":"open_month","month":"2027-01"}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
@@ -1385,6 +1717,10 @@ pub enum FromOrb {
     /// Darren tapped a Panel on the menu (panel-touch 01). Jarvis reads its
     /// content and opens it, so the UI shows nothing until it is told to.
     OpenPanel { panel: MenuPanel },
+    /// Darren turned to another month. Answered with [`ToOrb::ShowMonth`] or
+    /// [`ToOrb::MonthRefused`] while the calendar shows, and not at all for a
+    /// month that cannot be opened.
+    OpenMonth { month: CalendarMonth },
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },
@@ -1413,15 +1749,20 @@ pub enum FromOrb {
 pub enum MenuPanel {
     Stats,
     Camera,
+    /// This month (calendar 08).
     Calendar,
+    /// The ring of the coming week (calendar 07).
+    CalendarWeek,
     Board,
 }
 
-fn refusal_reason<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+fn refusal_reason<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(
+    deserializer: D,
+) -> Result<String, D::Error> {
     let reason = String::deserialize(deserializer)?;
-    match over_limit(&reason, MAX_BOARD_REASON_CHARS) {
+    match over_limit(&reason, LIMIT) {
         Some(chars) => Err(serde::de::Error::custom(format_args!(
-            "a reason has at most {MAX_BOARD_REASON_CHARS} characters, not {chars}"
+            "a reason has at most {LIMIT} characters, not {chars}"
         ))),
         None => Ok(reason),
     }

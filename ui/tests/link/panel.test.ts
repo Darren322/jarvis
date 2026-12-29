@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
 import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/panel';
+import { openMonth } from '../../src/link/month';
+import { DECEMBER } from './months';
 import { openBoard } from '../../src/link/board';
 import type { BoardPanel, BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
 
@@ -112,7 +114,14 @@ const board = (asOf: string): BoardPanel => {
 const showBoard = (asOf: string) => ({ type: 'show_board', panel: board(asOf) }) as const;
 const BOARD: PanelView = { kind: 'board', view: openBoard(board('Files of today')) };
 
+// One object, so the token of the opening is the same on both sides.
+const MONTH: PanelView = { kind: 'month', view: openMonth(DECEMBER) };
+
 test.each([
+  ['a reading while a month shows is dropped', MONTH, reading(FIRST), MONTH],
+  ['ShowCalendar takes the place of a month', MONTH, showCalendar('Today'), TODAY],
+  ['the board takes the place of a month', MONTH, showBoard('Files of today'), BOARD],
+  ['HidePanel closes a month', MONTH, HIDE, NO_PANEL],
   ['ShowBoard opens the board', NO_PANEL, showBoard('Files of today'), BOARD],
   ['the board replaces the Dashboard', { kind: 'stats', reading: FIRST }, showBoard('Files of today'), BOARD],
   ['the board replaces the camera', CAMERA, showBoard('Files of today'), BOARD],

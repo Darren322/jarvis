@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { JarvisLink } from '../../src/link/link';
 import { Screen } from '../../src/panels/Screen';
 import { latest, socketFactory } from '../link/fakeSocket';
+import { DECEMBER, JANUARY, monthLine } from '../link/months';
 import { fakeRenderers, ManualFrames } from '../orb/fakes';
 import { allValues } from './dashboardQueries';
 import { FakeResizeObserver, pointer, swipe } from './ring/fakes';
@@ -481,6 +482,61 @@ describe('the calendar Panel', () => {
     await receive(SHOW_CALENDAR, HIDE_PANEL);
     expect(calendarPanel()).toBeNull();
     expect(orbBox()).toEqual(FULL());
+  });
+});
+
+describe('the calendar as a month', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const button = (name: string) => {
+    const found = [...container.querySelectorAll('button')].find((each) => (each.ariaLabel ?? each.textContent) === name);
+    if (found === undefined) {
+      throw new Error(`no button ${name}`);
+    }
+    return found;
+  };
+  const press = (name: string) => act(async () => button(name).click());
+  const heading = () => calendarPanel()?.querySelector('h2')?.textContent;
+  const isDayOpen = () => calendarPanel()?.querySelector('article[aria-label="Day 3"]') !== null;
+
+  test('it leads to the ring and the ring back to it; what shows stays until the other one comes', async () => {
+    const { socket, receive } = await mountScreen();
+    await receive(monthLine(DECEMBER));
+    await press('Week');
+    expect([socket.sent, heading(), button('Week').ariaBusy]).toEqual([['{"type":"open_panel","panel":"calendar_week"}'], 'Title of 2026-12', 'true']);
+    await receive(SHOW_RING);
+    expect([heading(), button('Month').ariaBusy]).toEqual(['This week', 'false']);
+    await press('Month');
+    expect([socket.sent.at(-1), heading(), button('Month').ariaBusy]).toEqual(['{"type":"open_panel","panel":"calendar"}', 'This week', 'true']);
+    await receive(monthLine(DECEMBER));
+    expect(heading()).toBe('Title of 2026-12');
+  });
+
+  test('a list of events has no way to the month: it answers a question', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_CALENDAR);
+    expect(calendarPanel()?.querySelector('button')).toBeNull();
+  });
+
+  test('the menu opens this month anew, with no day open; the same month sent again leaves the day open', async () => {
+    const { link, receive } = await mountScreen();
+    await receive(monthLine(DECEMBER));
+    await press('Day 3, nothing planned');
+    await receive(monthLine(DECEMBER));
+    expect(isDayOpen()).toBe(true);
+    link.openPanel('calendar');
+    await receive(monthLine(DECEMBER));
+    expect([isDayOpen(), heading()]).toEqual([false, 'Title of 2026-12']);
+  });
+
+  test('a turn is told to Jarvis as a touch too, so the Panel stays, and its month comes into the same Panel', async () => {
+    const { socket, receive } = await mountScreen();
+    await receive(monthLine(DECEMBER));
+    await pointerDown(button('Next month'));
+    await press('Next month');
+    await receive(monthLine(JANUARY));
+    expect([socket.sent, heading(), orbBox()]).toEqual([[PANEL_TOUCHED, '{"type":"open_month","month":"2027-01"}'], 'Title of 2027-01', CORNER]);
   });
 });
 

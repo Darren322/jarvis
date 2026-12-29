@@ -2,24 +2,26 @@
  * The UI's connection to Jarvis: one WebSocket on localhost.
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
- * store and sends a Tap, an OpenPanel, a PanelClosed, a PanelTouched, or a
- * change to a timer or a card when asked. It holds no logic about what a tap
+ * store and sends a Tap, an OpenPanel, an OpenMonth, a PanelClosed, a
+ * PanelTouched, or a change to a timer or a card when asked. It holds no logic about what a tap
  * means (jarvis-ui D2). The store has three parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or the board's cards), which React reads with `useSyncExternalStore`. Only Panel messages, the
+ *   the calendar's events or month or the board's cards), which React reads with `useSyncExternalStore`. Only Panel messages, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers.
  *
  * Nothing polls. There are three timers, each for one wait: the reconnect timer,
  * started when a connection closes or fails, the one that ends the wait for a
- * Panel the menu asked for, and the board's, for whatever is over next there.
+ * Panel the menu asked for, and one for whatever is over next in the board or
+ * the month that shows.
  */
 
 import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
+import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
   type BoardCheck,
@@ -29,6 +31,7 @@ import {
   encodeFromOrb,
   type FromOrb,
   type MenuPanel,
+  type MonthPanel,
   type PanelMessage,
   type PanelName,
   parseToOrb,
@@ -125,8 +128,12 @@ export interface PanelSource {
   readonly stats: Stats | null;
   /** The built Panel's title and parts while it shows; otherwise `null` (or absent, for a source that never builds one). */
   readonly builtPanel?: BuiltPanel | null;
-  /** The calendar's events while it shows; otherwise `null` (or absent, for a source that never shows one). */
+  /** The calendar's events while it shows them as a list or a ring; otherwise `null` (or absent, for a source that never shows one). */
   readonly calendarPanel?: CalendarPanel | null;
+  /** The calendar's month, and the turn that waits for Jarvis, while it shows one; otherwise `null` (or absent, as above). */
+  readonly monthView?: MonthView | null;
+  /** Darren turned to the month before or after the one in front. It is named there at once; Jarvis reads it. */
+  readonly turnMonth: (way: Way) => void;
   /** The board and the changes that wait for Jarvis while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly boardView?: BoardView | null;
   /** Darren carried a card to another place on the board. It shows there at once; Jarvis decides. */
@@ -181,7 +188,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   #panel: PanelView = NO_PANEL;
   /** The Panel the menu asked for, and the timer that ends the wait for it. */
   #opening: { readonly panel: MenuPanel; readonly timer: ReturnType<typeof setTimeout> } | null = null;
-  #boardTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The menu asked for this month, and nothing was asked for since. Not the same
+   * as `#opening`: the Panel that shows may go first, when its time is up.
+   */
+  #isMonthAsked = false;
+  /** The months asked for by turning that Jarvis has not answered, oldest first. */
+  #turns: readonly { readonly month: string; readonly until: number }[] = [];
+  #viewTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #panelListeners = new Set<() => void>();
   #timers: ShownTimers = NO_TIMERS;
   readonly #timerListeners = new Set<() => void>();
@@ -219,7 +233,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   }
 
   get shownPanel(): PanelName | null {
-    return this.#panel.kind === 'none' ? null : this.#panel.kind;
+    switch (this.#panel.kind) {
+      case 'none':
+        return null;
+      case 'month':
+        return 'calendar';
+      default:
+        return this.#panel.kind;
+    }
   }
 
   get stats(): Stats | null {
@@ -232,6 +253,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
 
   get calendarPanel(): CalendarPanel | null {
     return this.#panel.kind === 'calendar' ? this.#panel.panel : null;
+  }
+
+  get monthView(): MonthView | null {
+    return this.#panel.kind === 'month' ? this.#panel.view : null;
   }
 
   get boardView(): BoardView | null {
@@ -288,13 +313,17 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
    * Sends one OpenPanel if connected, and holds `panel` as `openingPanel` until
    * Jarvis opens or closes a Panel, `OPEN_WAIT` passes or another is asked for.
    * Returns false and does nothing otherwise. The Panel already open may be
-   * asked for again: Jarvis sends it anew.
+   * asked for again: Jarvis sends it anew. He drops a month that is being read.
    */
   readonly openPanel = (panel: MenuPanel): boolean => {
     if (!this.#send({ type: 'open_panel', panel })) {
       return false;
     }
     this.#endOpening();
+    this.#isMonthAsked = panel === 'calendar';
+    if (this.#panel.kind === 'month') {
+      this.#showMonth(applyMonth(this.#panel.view, { type: 'dropped' }));
+    }
     const timer = setTimeout(() => {
       this.#endOpening();
       this.#notifyPanel();
@@ -314,8 +343,29 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
       return false;
     }
     this.#endOpening();
+    this.#isMonthAsked = false;
     this.#setPanel(NO_PANEL);
     return this.#send({ type: 'panel_closed' });
+  };
+
+  /**
+   * Shows the month before or after the one in front as being read, and sends
+   * one OpenMonth unless it is beyond a month that Jarvis has yet to send. He
+   * then drops a Panel the menu asked for. Returns false and does nothing
+   * without a month or at the end of what can be opened.
+   */
+  readonly turnMonth = (way: Way): boolean => {
+    if (this.#panel.kind !== 'month') {
+      return false;
+    }
+    const view = applyMonth(this.#panel.view, { type: 'turn', way, nowMs: performance.now() });
+    if (view === this.#panel.view) {
+      return false;
+    }
+    this.#endOpening();
+    this.#isMonthAsked = false;
+    this.#showMonth(view);
+    return true;
   };
 
   /**
@@ -375,7 +425,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
       this.#touchedAt = Number.NEGATIVE_INFINITY;
     }
     this.#panel = next;
-    this.#awaitBoard();
+    this.#awaitDeadline();
     this.#notifyPanel();
   }
 
@@ -400,18 +450,64 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     }
   }
 
-  /** Waits for what is over next on the board, and for nothing without one. */
-  #awaitBoard(): void {
-    if (this.#boardTimer !== null) {
-      clearTimeout(this.#boardTimer);
-      this.#boardTimer = null;
+  /** The month that shows, after a change. One it now waits for is asked for here, and only here. */
+  #showMonth(view: MonthView): void {
+    const { turn } = view;
+    const isAsked = this.#panel.kind === 'month' && turn?.month === this.#panel.view.turn?.month;
+    if (turn !== null && !isAsked && this.#send({ type: 'open_month', month: turn.month })) {
+      this.#turns = [...this.#turns, { month: turn.month, until: turn.until }];
     }
-    const deadline = this.#panel.kind === 'board' ? nextDeadline(this.#panel.view) : null;
+    this.#setPanel(this.#panel.kind === 'month' && view === this.#panel.view ? this.#panel : { kind: 'month', view });
+  }
+
+  /** What Jarvis or the clock does to the month. Nothing without one. */
+  #updateMonth(event: MonthEvent): void {
+    if (this.#panel.kind === 'month') {
+      this.#showMonth(applyMonth(this.#panel.view, event));
+    }
+  }
+
+  /** Whether a turn asked for this month. Jarvis answers in order, so the turns before it are over too. */
+  #answersTurn(month: string, nowMs: number): boolean {
+    const open = this.#turns.filter(({ until }) => until > nowMs);
+    const index = open.findIndex((turn) => turn.month === month);
+    this.#turns = open.slice(index + 1);
+    return index !== -1;
+  }
+
+  /**
+   * A month that a turn asked for changes the calendar that shows, and never
+   * opens one that was closed meanwhile. Any other opens it: the menu's, which
+   * is always the month of today.
+   */
+  #receiveMonth(panel: MonthPanel): void {
+    const nowMs = performance.now();
+    const answersTurn = this.#answersTurn(panel.month, nowMs);
+    const answersMenu = this.#isMonthAsked && (!answersTurn || panel.days.some((day) => day.today));
+    if (this.#panel.kind === 'month' && !answersMenu) {
+      this.#updateMonth({ type: 'sent', panel, nowMs });
+    } else if (answersMenu || !answersTurn) {
+      this.#isMonthAsked = false;
+      this.#endOpening();
+      this.#setPanel({ kind: 'month', view: openMonth(panel) });
+    }
+  }
+
+  /** Waits for what is over next in what shows, and for nothing when that is nothing. */
+  #awaitDeadline(): void {
+    if (this.#viewTimer !== null) {
+      clearTimeout(this.#viewTimer);
+      this.#viewTimer = null;
+    }
+    const deadline =
+      this.#panel.kind === 'board' ? nextDeadline(this.#panel.view) : this.#panel.kind === 'month' ? monthDeadline(this.#panel.view) : null;
     if (deadline !== null) {
       // Rounded up, so it never wakes a moment before there is something to do.
       const wait = Math.max(0, Math.ceil(deadline - performance.now()));
-      this.#boardTimer = setTimeout(() => {
-        this.#updateBoard({ type: 'time', nowMs: performance.now() });
+      this.#viewTimer = setTimeout(() => {
+        const time = { type: 'time', nowMs: performance.now() } as const;
+        this.#updateBoard(time);
+        this.#updateMonth(time);
       }, wait);
     }
   }
@@ -494,6 +590,15 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
         case 'stats':
           this.#receivePanel(message);
           return;
+        case 'show_month':
+          this.#receiveMonth(message.panel);
+          return;
+        case 'month_refused': {
+          const nowMs = performance.now();
+          this.#answersTurn(message.month, nowMs);
+          this.#updateMonth({ type: 'refused', month: message.month, reason: message.reason, nowMs });
+          return;
+        }
         case 'board_refused':
           this.#updateBoard({ type: 'refused', id: message.card, reason: message.reason, nowMs: performance.now() });
           return;
@@ -516,6 +621,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     this.#socket = null;
     this.#status = 'offline';
     this.#display = OFFLINE;
+    this.#isMonthAsked = false;
+    this.#turns = [];
     this.#endOpening();
     if (this.#panel.kind !== 'none') {
       this.#setPanel(NO_PANEL);

@@ -9,6 +9,7 @@ import {
   formatStorageGb,
   keepNumbersWhole,
   meterFraction,
+  monthName,
   RAM_BYTES_PER_GB,
   type Readout,
   STORAGE_BYTES_PER_GB,
@@ -180,4 +181,12 @@ test.each([
   ['All day', 'All day'],
 ])('%s keeps each number with the word after it', (text, kept) => {
   expect(keepNumbersWhole(text)).toBe(kept);
+});
+
+test.each([
+  ['2027-01', 'January 2027'],
+  ['2026-09', 'September 2026'],
+  ['1970-12', 'December 1970'],
+])('the month %s reads as in its title', (month, name) => {
+  expect(monthName(month)).toBe(name);
 });

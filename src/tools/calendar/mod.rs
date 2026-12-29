@@ -8,7 +8,7 @@ mod screen;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use jiff::Zoned;
-use orb_protocol::CalendarPanel;
+use orb_protocol::{CalendarMonth, CalendarPanel, MonthPanel};
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
 use rig_core::serde_json::{Value, json};
 
@@ -101,6 +101,15 @@ pub(crate) enum CalendarAccess {
     Unusable(CalendarFailure),
 }
 
+impl CalendarAccess {
+    fn client(&self) -> Result<&GoogleCalendar, CalendarToolError> {
+        match self {
+            Self::Ready(client) => Ok(client),
+            Self::Unusable(failure) => Err(CalendarToolError::Unusable(*failure)),
+        }
+    }
+}
+
 /// Each message is what the model is told, and holds nothing of the source's.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CalendarToolError {
@@ -136,6 +145,30 @@ impl From<CalendarToolError> for CalendarFailure {
     }
 }
 
+/// Opens this month on the screen, for the menu (calendar 08). No model is
+/// involved.
+pub(crate) async fn open_calendar_month(
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+) -> Result<(), CalendarFailure> {
+    open_month_at(&Zoned::now(), access, panels).await
+}
+
+/// Turns the calendar that shows to `month`. A failed read is told to that
+/// screen and never said. A calendar that has been left hears neither.
+pub(crate) async fn turn_calendar_month(
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+    month: CalendarMonth,
+) {
+    turn_month_at(&Zoned::now(), access, panels, month).await;
+}
+
+/// Whether `month` is near enough to today's to be read (calendar 08).
+pub(crate) fn month_can_be_opened(month: CalendarMonth) -> bool {
+    dates::is_openable(month, Zoned::now().date())
+}
+
 /// Opens the coming seven days on the screen, for the menu (panel-touch 01). No
 /// model is involved.
 pub(crate) async fn open_calendar_week(
@@ -145,29 +178,73 @@ pub(crate) async fn open_calendar_week(
     open_week_at(&Zoned::now(), access, panels).await
 }
 
+async fn open_month_at(
+    now: &Zoned,
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+) -> Result<(), CalendarFailure> {
+    let month = dates::month_of(now.date()).ok_or(CalendarFailure::Unreachable)?;
+    let panel = read_month(access, month, now).await?;
+    // A screen that left meanwhile has nothing to be told.
+    if let Err(error) = panels.show_month(panel).await {
+        eprintln!("Warning: could not show the calendar: {error}");
+    }
+    Ok(())
+}
+
+async fn turn_month_at(
+    now: &Zoned,
+    access: &CalendarAccess,
+    panels: &PanelHandle,
+    month: CalendarMonth,
+) {
+    let answered = match read_month(access, month, now).await {
+        Ok(panel) => panels.update_month(panel).await,
+        Err(failure) => panels.refuse_month(month, failure.line().to_owned()).await,
+    };
+    if let Err(error) = answered {
+        eprintln!("Warning: could not answer the calendar: {error}");
+    }
+}
+
+/// `month` as its Panel, from one read of its first moment to its last.
+async fn read_month(
+    access: &CalendarAccess,
+    month: CalendarMonth,
+    now: &Zoned,
+) -> Result<MonthPanel, CalendarFailure> {
+    let range = dates::month_range(month, now.time_zone());
+    let read = within_call_deadline(async {
+        let client = access.client()?;
+        Ok(client.events_to_search(range.from, range.to).await?)
+    })
+    .await
+    .map_err(reported)?;
+    screen::month_panel(month, &read.events, read.has_more, now).ok_or(CalendarFailure::Unreachable)
+}
+
 async fn open_week_at(
     now: &Zoned,
     access: &CalendarAccess,
     panels: &PanelHandle,
 ) -> Result<(), CalendarFailure> {
-    let read = match access {
-        CalendarAccess::Ready(client) => {
-            within_call_deadline(async { Ok(read_week(client, now).await?) }).await
-        }
-        CalendarAccess::Unusable(failure) => Err(CalendarToolError::Unusable(*failure)),
-    };
-    let calendar = read
-        .inspect_err(|error| {
-            if let Some(warning) = warning(error) {
-                eprintln!("{warning}");
-            }
-        })?
+    let calendar = within_call_deadline(async { Ok(read_week(access.client()?, now).await?) })
+        .await
+        .map_err(reported)?
         .ok_or(CalendarFailure::Unreachable)?;
     // A screen that left meanwhile has nothing to be told.
     if let Err(error) = panels.show_calendar(calendar).await {
         eprintln!("Warning: could not show the calendar: {error}");
     }
     Ok(())
+}
+
+/// Why a read for the screen failed, after the reason is printed.
+fn reported(error: CalendarToolError) -> CalendarFailure {
+    if let Some(warning) = warning(&error) {
+        eprintln!("{warning}");
+    }
+    error.into()
 }
 
 /// `None` when Google said there is more but gave no event.
@@ -203,12 +280,7 @@ impl CalendarTool {
         now: &Zoned,
         args: CalendarArgs,
     ) -> Result<String, CalendarToolError> {
-        let client = match &self.access {
-            CalendarAccess::Ready(client) => client,
-            CalendarAccess::Unusable(failure) => {
-                return Err(CalendarToolError::Unusable(*failure));
-            }
-        };
+        let client = self.access.client()?;
         let Some(when) = args.when else {
             return Ok(UNLISTED_WHEN.to_owned());
         };

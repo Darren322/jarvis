@@ -1,0 +1,312 @@
+/*
+ * A whole month: its name between two arrows, the weekdays, and the days as a
+ * grid that fills the rest of the frame. The months stand beside each other on
+ * a strip that `slide.ts` moves: transforms only.
+ */
+.panel-calendar:not(.panel-camera):has(.month) {
+  --panel-solid: #02060a;
+  padding: 12px 14px 12px;
+}
+
+.month {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.month-head {
+  flex: none;
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) 60px 88px;
+  align-items: center;
+  gap: 8px;
+}
+
+.month-title,
+.month-day-title {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 26px;
+}
+
+.month-title {
+  text-align: center;
+  text-wrap: balance;
+}
+
+.month-weekdays,
+.month-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.month-weekdays {
+  flex: none;
+  padding: 9px 0 5px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--panel-label);
+}
+
+.month-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  outline: none;
+}
+
+.month-track {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.month-page {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* A line between two months on their way: beside the one in front, so out of sight at rest. */
+.month-page[inert] {
+  box-shadow:
+    inset 1px 0 0 var(--panel-line),
+    inset -1px 0 0 var(--panel-line);
+}
+
+/* A line over each week, also where it has no days. */
+.month-days,
+.month-empty {
+  height: 100%;
+  background: linear-gradient(var(--panel-track) 1px, transparent 1px) 0 0 / 100% calc(100% / var(--month-rows, 5));
+}
+
+.month-days {
+  grid-template-rows: repeat(var(--month-rows), minmax(0, 1fr));
+}
+
+.month-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--panel-ink);
+  font: inherit;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.month-number {
+  box-sizing: border-box;
+  min-width: 34px;
+  padding: 0 4px;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+/* Today: a filled box, so it never relies on colour alone. */
+.month-day-today .month-number {
+  background: var(--panel-reading);
+  color: #000;
+  font-weight: 700;
+}
+
+.month-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  height: 7px;
+  font-size: 15px;
+  line-height: 7px;
+}
+
+.month-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--panel-reading);
+}
+
+/* Nothing is known of it: hatched, and a question mark where the dots would be. */
+.month-day-unread {
+  background: repeating-linear-gradient(135deg, transparent 0 7px, var(--panel-track) 7px 8px);
+  color: var(--panel-ink-dim);
+}
+
+.month-day:active {
+  background-color: var(--panel-track);
+}
+
+.month-pages:focus-visible .month-day-active {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+/* A month that is still read: the lines of an empty grid, and its name. */
+.month-empty {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--panel-ink-dim);
+}
+
+.month-empty p {
+  margin: 0;
+  padding: 2px 14px;
+  background: var(--panel-solid);
+}
+
+.month-empty .month-empty-name {
+  font-size: 27px;
+  line-height: 34px;
+  color: var(--panel-ink);
+}
+
+/* Over the last days for as long as it stays; a finger goes through it. */
+.month-refusal {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.month-refusal:not(:empty) {
+  padding: 12px 14px 13px 18px;
+  border: 1px solid var(--panel-alert);
+  background: #1c1006;
+  box-shadow: inset 4px 0 0 var(--panel-alert);
+  font-size: 17px;
+  line-height: 22px;
+}
+
+/* One day, over the whole month. */
+.month-day-list {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel-solid);
+  outline: none;
+  animation: panel-in 140ms ease-out;
+}
+
+.month-day-title {
+  flex: none;
+  padding: 6px 4px 2px;
+}
+
+/* The only place to read a long title: all of it, on as many lines as it takes. */
+.month-day-list .calendar-days .calendar-event {
+  height: auto;
+  min-height: var(--row-height, 0);
+  border-top: 1px solid var(--panel-track);
+}
+
+.month-day-list .calendar-days .calendar-title {
+  display: block;
+  padding-block: 6px;
+  word-break: normal;
+}
+
+.month-unread {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px;
+  font-size: 18px;
+  line-height: 24px;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--panel-ink-dim);
+}
+
+.month-unread p {
+  margin: 0;
+}
+
+.month-unread p:first-child {
+  font-size: 27px;
+  line-height: 34px;
+  color: var(--panel-ink);
+}
+
+.month-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--panel-line);
+  border-radius: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.month-back:active {
+  background: var(--panel-track);
+}
+
+.month-back:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+/* Beside the timer strip the frame is 164 px narrower. */
+.panel-beside-timers .month-head {
+  grid-template-columns: 52px minmax(0, 1fr) 52px 74px;
+  gap: 6px;
+}
+
+.panel-beside-timers .month-title {
+  font-size: 20px;
+  line-height: 22px;
+}
+
+.panel-beside-timers .month-weekdays {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .month-day-list {
+    animation: none;
+  }
+}

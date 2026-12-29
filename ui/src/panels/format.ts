@@ -1,6 +1,6 @@
 /**
- * How the Dashboard writes a Stats reading. Pure functions only, so each rule
- * is tested once in a table.
+ * How the Dashboard writes a Stats reading, and the calendar a month. Pure
+ * functions only, so each rule is tested once in a table.
  *
  * A value is a `Readout`: the figure, drawn large, and the unit after it, drawn
  * small; together they read as one value ("13%").
@@ -102,6 +102,14 @@ export function formatHealth(health: ServiceHealth): string {
  */
 export function keepNumbersWhole(text: string): string {
   return text.replace(/(?<=\d) /g, '\u00a0');
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** The name of a month Jarvis has not sent yet, in the words of its title: "2027-01" reads "January 2027". */
+export function monthName(month: string): string {
+  const [year, number] = month.split('-');
+  return `${MONTHS[Number(number) - 1] ?? ''} ${year ?? ''}`;
 }
 
 /** How full a meter is, 0 to 1: `value / full`, clamped. A `full` of 0 or less gives 0. */

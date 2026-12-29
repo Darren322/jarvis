@@ -3,10 +3,10 @@
 //! One panel shows at a time. Whatever asks for one (the `show_panel`,
 //! `build_panel` and `calendar` tools, the "show the board" phrase) or closes it
 //! (the "close it" phrase) uses a [`PanelHandle`]; the [`PanelInbox`] owns the
-//! state, sends `ShowPanel`, `ShowBuiltPanel`, `ShowCalendar`, `ShowBoard` and
-//! `HidePanel` through the orb handle, hears `PanelClosed` and `PanelTouched`
-//! from the orb and hides a panel whose time is up. A touch starts that time
-//! again.
+//! state, sends `ShowPanel`, `ShowBuiltPanel`, `ShowCalendar`, `ShowMonth`,
+//! `ShowBoard` and `HidePanel` through the orb handle, hears `PanelClosed` and
+//! `PanelTouched` from the orb and hides a panel whose time is up. A touch starts
+//! that time again.
 //!
 //! A panel shows only on a connected screen. With none connected nothing is
 //! opened, and whoever asked is told so ([`Showing::NoScreen`]); a screen is
@@ -15,15 +15,19 @@
 //! dropped, the panel still goes once no screen is left. So a shown panel is one
 //! somebody can see, and nothing else has to check.
 //!
-//! The work board, once open, is updated in place (work-board 03): a new board or
-//! a refusal is sent only while it shows, so neither can open it again.
+//! The work board and the calendar are updated in place (work-board 03,
+//! calendar 08): a new board or month, or a refusal, is sent only while that
+//! panel shows, so none of them can open it again.
 //!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
 
 use std::{convert::Infallible, future, time::Duration};
 
-use orb_protocol::{BoardCardId, BoardPanel, BuiltPanel, CalendarPanel, FromOrb, PanelName, ToOrb};
+use orb_protocol::{
+    BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel, FromOrb, MonthPanel,
+    PanelName, ToOrb,
+};
 use thiserror::Error;
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -66,7 +70,8 @@ pub(crate) enum PanelError {
     /// A built Panel opens with its parts (`show_built`), never by name.
     #[error("a built panel is shown with its parts, not by name")]
     BuiltByName,
-    /// The calendar opens with its events (`show_calendar`), never by name.
+    /// The calendar opens with its events (`show_calendar` or `show_month`),
+    /// never by name.
     #[error("the calendar panel is shown with its events, not by name")]
     CalendarByName,
     /// The board opens with its cards (`show_board`), never by name.
@@ -152,8 +157,11 @@ enum Request {
         message: ToOrb,
         answer: oneshot::Sender<Showing>,
     },
-    /// Send `message` to the board that shows; nothing when none does.
-    UpdateBoard(ToOrb),
+    /// Send `message` when a `panel` shows; nothing otherwise.
+    Update {
+        panel: PanelName,
+        message: ToOrb,
+    },
     Close,
 }
 
@@ -200,6 +208,30 @@ impl PanelHandle {
         .await
     }
 
+    /// Shows `month`, replacing the panel already shown, with the stats timeout.
+    pub(crate) async fn show_month(&self, month: MonthPanel) -> Result<Showing, PanelError> {
+        let title = month.title().to_owned();
+        self.open(ShownPanel::Calendar { title }, ToOrb::ShowMonth(month))
+            .await
+    }
+
+    /// Turns the calendar that shows to `month`. As [`Self::update_board`], it
+    /// opens nothing and starts no time again.
+    pub(crate) async fn update_month(&self, month: MonthPanel) -> Result<(), PanelError> {
+        self.update(PanelName::Calendar, ToOrb::ShowMonth(month))
+            .await
+    }
+
+    /// Tells the calendar that shows why `month` could not be read.
+    pub(crate) async fn refuse_month(
+        &self,
+        month: CalendarMonth,
+        reason: String,
+    ) -> Result<(), PanelError> {
+        self.update(PanelName::Calendar, ToOrb::MonthRefused { month, reason })
+            .await
+    }
+
     /// Shows `board`, replacing the panel already shown, with the stats timeout.
     pub(crate) async fn show_board(&self, board: BoardPanel) -> Result<Showing, PanelError> {
         self.open(ShownPanel::Board, ToOrb::ShowBoard(board)).await
@@ -208,8 +240,7 @@ impl PanelHandle {
     /// Sends the board anew to the screen that shows it. It never opens it, and
     /// does not start its time again: the screen says when it is touched.
     pub(crate) async fn update_board(&self, board: BoardPanel) -> Result<(), PanelError> {
-        self.send(Request::UpdateBoard(ToOrb::ShowBoard(board)))
-            .await
+        self.update(PanelName::Board, ToOrb::ShowBoard(board)).await
     }
 
     /// Tells the board that shows why a change to `card` was not taken.
@@ -218,8 +249,12 @@ impl PanelHandle {
         card: BoardCardId,
         reason: String,
     ) -> Result<(), PanelError> {
-        self.send(Request::UpdateBoard(ToOrb::BoardRefused { card, reason }))
+        self.update(PanelName::Board, ToOrb::BoardRefused { card, reason })
             .await
+    }
+
+    async fn update(&self, panel: PanelName, message: ToOrb) -> Result<(), PanelError> {
+        self.send(Request::Update { panel, message }).await
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
@@ -305,6 +340,7 @@ impl PanelInbox {
             // Routed elsewhere by the orb interface.
             FromOrb::Tap {}
             | FromOrb::OpenPanel { .. }
+            | FromOrb::OpenMonth { .. }
             | FromOrb::CancelTimer { .. }
             | FromOrb::ConfirmTimer { .. }
             | FromOrb::RejectTimer { .. }
@@ -359,14 +395,24 @@ impl PanelInbox {
                         let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;
                     }
-                    Request::UpdateBoard(message) => {
-                        // The screen may have closed the board in a message that
+                    Request::Update { panel, message } => {
+                        // The screen may have closed the panel in a message that
                         // still waits; sent now, the update would open it again.
                         while let Ok(heard) = from_orb.try_recv() {
                             self.hear(heard, dashboard_timeout, &mut deadline);
                         }
-                        let shows_board = matches!(*self.shown.borrow(), Some(ShownPanel::Board));
-                        if shows_board && *screens.borrow() > 0 {
+                        let shows_it = self
+                            .shown
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|shown| shown.name() == panel);
+                        if shows_it && *screens.borrow() > 0 {
+                            // The prompt names the calendar by its title, which
+                            // another month changes.
+                            if let ToOrb::ShowMonth(month) = &message {
+                                let title = month.title().to_owned();
+                                self.shown.send_replace(Some(ShownPanel::Calendar { title }));
+                            }
                             let _ = to_orb.send(message).await;
                         }
                     }

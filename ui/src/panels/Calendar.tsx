@@ -6,20 +6,14 @@
  * ellipsis.
  */
 import type { CalendarDay, CalendarEvent, CalendarPanel } from '../link/protocol';
-import type { FrameScheduler } from '../orb/Orb';
 import { Heading } from './Dashboard';
 import { keepNumbersWhole } from './format';
 import { calendarRows } from './layout';
 import { NothingPlanned } from './NothingPlanned';
-import { Ring } from './ring/Ring';
+import { Ring, type RingProps } from './ring/Ring';
 
-export interface CalendarProps {
-  readonly panel: CalendarPanel;
-  /** A ring was thrown round so often that it makes dizzy. Must be stable. */
-  readonly onSpin?: () => void;
-  /** What moves a ring; default: the browser's display frames. */
-  readonly frames?: FrameScheduler;
-}
+/** What a list does not need is for the ring. */
+export type CalendarProps = RingProps;
 
 function Event({ event }: { readonly event: CalendarEvent }) {
   return (
@@ -34,7 +28,7 @@ function Event({ event }: { readonly event: CalendarEvent }) {
   );
 }
 
-function Day({ day, hasLabel }: { readonly day: CalendarDay; readonly hasLabel: boolean }) {
+export function Day({ day, hasLabel }: { readonly day: CalendarDay; readonly hasLabel: boolean }) {
   return (
     <li className={hasLabel ? 'calendar-day' : 'calendar-day calendar-day-unlabelled'}>
       {hasLabel ? (
@@ -57,7 +51,7 @@ function Day({ day, hasLabel }: { readonly day: CalendarDay; readonly hasLabel: 
 }
 
 /** One day with nothing on it: the answer to "What's on today?" is often this. */
-function EmptyDay({ day, hasLabel }: { readonly day: CalendarDay; readonly hasLabel: boolean }) {
+export function EmptyDay({ day, hasLabel }: { readonly day: CalendarDay; readonly hasLabel: boolean }) {
   return (
     <div className="calendar-empty">
       <NothingPlanned />
@@ -94,6 +88,6 @@ function List({ panel }: { readonly panel: CalendarPanel }) {
   );
 }
 
-export function Calendar({ panel, onSpin, frames }: CalendarProps) {
-  return panel.view === 'ring' ? <Ring panel={panel} onSpin={onSpin} frames={frames} /> : <List panel={panel} />;
+export function Calendar(props: CalendarProps) {
+  return props.panel.view === 'ring' ? <Ring {...props} /> : <List panel={props.panel} />;
 }

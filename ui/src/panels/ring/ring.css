@@ -20,6 +20,27 @@
   line-height: 20px;
 }
 
+/* Over the days that stand further back, beside the heading's one line. */
+.ring-panel .calendar-switch {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 1;
+  width: 88px;
+}
+
+.ring-panel:has(.calendar-switch) .panel-heading {
+  margin-right: 100px;
+}
+
+.panel-beside-timers .ring-panel .calendar-switch {
+  width: 74px;
+}
+
+.panel-beside-timers .ring-panel:has(.calendar-switch) .panel-heading {
+  margin-right: 84px;
+}
+
 /* A sentence, not a label. */
 .ring-panel .panel-heading-note {
   letter-spacing: 0;

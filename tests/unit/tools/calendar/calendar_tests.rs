@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use orb_protocol::{CalendarPanel, CalendarView, ToOrb};
+use orb_protocol::{CalendarMonth, CalendarPanel, CalendarView, MonthPanel, ToOrb};
 use rig_agent::AgentBuilder;
 use rig_core::{
     completion::Usage,
@@ -865,5 +865,181 @@ async fn a_calendar_the_menu_cannot_open_says_which_way_it_failed() {
 
         assert_eq!(opened.map_err(CalendarFailure::line), Err(line));
         assert_eq!(shown, None);
+    }
+}
+
+fn month(year: u16, number: u8) -> CalendarMonth {
+    CalendarMonth::new(year, number).expect("a month")
+}
+
+/// A fake Google whose first read answers with `first` and a page token when
+/// `more`, and whose later reads are answered with `later`.
+async fn google_months(first: &[Value], more: bool, later: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "token", "expires_in": 3600})),
+        )
+        .mount(&server)
+        .await;
+    let mut body = json!({"items": first});
+    if more {
+        body["nextPageToken"] = json!("page-2");
+    }
+    Mock::given(method("GET"))
+        .and(path(EVENTS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EVENTS_PATH))
+        .respond_with(later)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn no_events() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"items": []}))
+}
+
+async fn sent(to_orb: &mut mpsc::Receiver<ToOrb>) -> ToOrb {
+    tokio::time::timeout(Duration::from_secs(5), to_orb.recv())
+        .await
+        .expect("the screen is sent something")
+        .expect("the panels run")
+}
+
+async fn sent_month(to_orb: &mut mpsc::Receiver<ToOrb>) -> MonthPanel {
+    match sent(to_orb).await {
+        ToOrb::ShowMonth(month) => month,
+        other => panic!("expected a month, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn each_month_is_opened_with_one_read_of_its_own_dates() {
+    let server = google_months(
+        &[timed("Dentist", "2026-12-02T14:00", "2026-12-02T15:00")],
+        false,
+        no_events(),
+    )
+    .await;
+    let access = ready(&server);
+    let (panels, mut to_orb, task) = panel_service();
+
+    let opened = open_month_at(&now(), &access, &panels).await;
+    let first = sent_month(&mut to_orb).await;
+    turn_month_at(&now(), &access, &panels, month(2027, 2)).await;
+    let turned = sent_month(&mut to_orb).await;
+
+    assert_eq!(opened, Ok(()));
+    assert_eq!(first.title(), "December 2026");
+    assert_eq!(first.days()[1].events[0].title, "Dentist");
+    assert_eq!(turned.title(), "February 2027");
+    assert_eq!(
+        reads(&server).await,
+        [
+            query("2026-11-30T16:00:00Z", "2026-12-31T16:00:00Z", "100"),
+            query("2027-01-31T16:00:00Z", "2027-02-28T16:00:00Z", "100"),
+        ]
+    );
+    // The prompt names the calendar by the month it shows now.
+    assert_eq!(
+        panels.on_screen().map(|shown| shown.described()),
+        Some("the calendar, February 2027".to_owned())
+    );
+    task.abort();
+}
+
+/// `count` events of December, four a day from the 1st.
+fn four_a_day(count: usize) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let at = format!("2026-12-{:02}T{:02}:00", 1 + index / 4, 10 + index % 4);
+            timed("Call", &at, &at)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_month_with_more_than_100_events_is_read_up_to_the_day_before_the_last() {
+    // The 100th event is on the 25th, so with more the 25th is not known.
+    for (count, more, known_days, last_total) in
+        [(100, false, 31, 4), (100, true, 24, 0), (101, false, 24, 0)]
+    {
+        let server = google_months(&four_a_day(count), more, no_events()).await;
+        let (panels, mut to_orb, task) = panel_service();
+
+        let opened = open_month_at(&now(), &ready(&server), &panels).await;
+        let shown = sent_month(&mut to_orb).await;
+
+        assert_eq!(opened, Ok(()));
+        assert_eq!(
+            shown.known_days(),
+            known_days,
+            "{count} events, more {more}"
+        );
+        assert_eq!(shown.days()[23].total, 4);
+        assert_eq!(shown.days()[24].total, last_total);
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_month_that_cannot_be_read_tells_the_screen_why() {
+    let server = google_months(&[], false, ResponseTemplate::new(500)).await;
+    let working = ready(&server);
+    let (panels, mut to_orb, task) = panel_service();
+    let opened = open_month_at(&now(), &working, &panels).await;
+    assert_eq!(opened, Ok(()));
+    sent_month(&mut to_orb).await;
+
+    for (access, reason) in [
+        (working, "I can't reach your calendar."),
+        (
+            CalendarAccess::Unusable(CalendarFailure::SignIn),
+            "Calendar needs signing in again.",
+        ),
+    ] {
+        turn_month_at(&now(), &access, &panels, month(2027, 1)).await;
+
+        assert_eq!(
+            sent(&mut to_orb).await,
+            ToOrb::MonthRefused {
+                month: month(2027, 1),
+                reason: reason.to_owned()
+            }
+        );
+        // The month that was read stays.
+        assert_eq!(
+            panels.on_screen().map(|shown| shown.described()),
+            Some("the calendar, December 2026".to_owned())
+        );
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_first_month_that_cannot_be_read_opens_nothing_and_says_which_way() {
+    let refusing = MockServer::start().await;
+    for (access, line) in [
+        (
+            CalendarAccess::Unusable(CalendarFailure::SignIn),
+            "Calendar needs signing in again.",
+        ),
+        (ready(&refusing), "I can't reach your calendar."),
+    ] {
+        let (panels, mut to_orb, task) = panel_service();
+
+        let opened = open_month_at(&now(), &access, &panels).await;
+
+        assert_eq!(opened.map_err(CalendarFailure::line), Err(line));
+        assert_eq!(panels.on_screen(), None);
+        assert!(to_orb.try_recv().is_err());
+        task.abort();
     }
 }

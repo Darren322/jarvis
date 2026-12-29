@@ -1,6 +1,6 @@
 # 08: A month on the screen
 
-Status: ready-for-agent
+Status: ready-for-human (built and joined 2026-12-29; not on the Pi yet; Darren sees it on the real screen)
 Stories: US2
 Blocked by: work-board 03 (both change the protocol, the panel loop and the menu's queue)
 Assignee: unassigned
@@ -49,15 +49,18 @@ Darren, 2026-12-29: "why is the calendar only showing the next 7 days, cant i se
 - Reduced motion turns the page without the slide.
 
 ## Acceptance criteria
-- [ ] The messages decode and encode exactly on both sides, and every limit is tested at its edge.
-- [ ] February in a leap year, a month that begins on a Monday and one that begins on a Sunday, 100 and 101 events, an event over the turn of the month, and one that ends at midnight are each tested.
-- [ ] One request per opened month, with only that month's dates in it.
-- [ ] Two quick swipes, closing while a month is read, no internet, and a request out of range each end as the rules say.
-- [ ] The texts the model reads in `calendar_tests.rs` are the same as before.
-- [ ] Drag, tap and swipe are told apart by tests that use mouse events as the Pi sends them.
-- [ ] Screenshots at 800 x 480, with and without timers: a full month, 6 rows, an empty month, a day's list, a refusal, the way to the ring and back.
-- [ ] `scripts/verify.sh` passes.
+- [x] The messages decode and encode exactly on both sides, and every limit is tested at its edge.
+- [x] February in a leap year, a month that begins on a Monday and one that begins on a Sunday, 100 and 101 events, an event over the turn of the month, and one that ends at midnight are each tested.
+- [x] One request per opened month, with only that month's dates in it.
+- [x] Two quick swipes, closing while a month is read, no internet, and a request out of range each end as the rules say.
+- [x] The texts the model reads in `calendar_tests.rs` are the same as before.
+- [x] Drag, tap and swipe are told apart by tests that use mouse events as the Pi sends them.
+- [x] Screenshots at 800 x 480, with and without timers: a full month, 6 rows, an empty month, a day's list, a refusal, the way to the ring and back.
+- [x] `scripts/verify.sh` passes.
 - [ ] Darren has seen it on the real screen.
 
 ## Comments
 - 2026-12-29: written while work-board 03 and 04 are built. Claude's own choices, easy to change: a week begins on Monday, 12 months back and 24 ahead, and up to 100 events read per month. The last one is wider than Q3's 8 events, because a whole month cannot be shown with 8.
+- 2026-12-29, built by a Sonnet agent (Jarvis) and an Opus agent (screen), reviewed and joined by the coordinator. The coordinator ran the real program with the built screen against a pretend Google: this month, the next, more than 100 events, two quick turns, a swipe, no internet, closed while reading, the week and back, a day. Not tried with the real Google or on the Pi.
+- Two quick turns the same way also read the month between them, because only Jarvis can name the one after. A turn waits 13 s; after that the old month is back.
+- The swipe works on the grid only. The reason of a refusal covers the lowest rows for 6 s.

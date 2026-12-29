@@ -10,6 +10,7 @@ import { Camera } from './Camera';
 import { Dashboard } from './Dashboard';
 import { orbPlacement, panelInsets } from './layout';
 import { Menu } from './Menu';
+import { Month } from './month/Month';
 import { PANEL_COLOR_STYLE } from './palette';
 import { Timers } from './Timers';
 import './panels.css';
@@ -62,11 +63,23 @@ function LiveBoard({ source }: { readonly source: PanelSource }) {
   return view === null ? null : <Board view={view} onMove={source.moveCard} onTick={source.tickCheck} onUse={source.touchPanel} />;
 }
 
-/** The calendar, fed from the source. Each one Jarvis sends starts anew, at its first day. */
+/**
+ * The calendar, fed from the source: a month, or events by day. Each one Jarvis
+ * sends starts anew, at its first day; a turn to another month does not.
+ */
 function LiveCalendar({ source, onSpin }: { readonly source: PanelSource; readonly onSpin: () => void }) {
   const panel = useSyncExternalStore(source.subscribePanel, () => source.calendarPanel ?? null);
-  const count = useSendCount(panel);
-  return panel === null ? null : <Calendar key={count} panel={panel} onSpin={onSpin} />;
+  const month = useSyncExternalStore(source.subscribePanel, () => source.monthView ?? null);
+  const opening = useSyncExternalStore(source.subscribePanel, () => source.openingPanel);
+  const count = useSendCount(month?.opening ?? panel);
+  if (month !== null) {
+    const openWeek = () => source.openPanel('calendar_week');
+    return <Month key={count} view={month} onTurn={source.turnMonth} onWeek={openWeek} isWeekOpening={opening === 'calendar_week'} />;
+  }
+  const openMonth = () => source.openPanel('calendar');
+  return panel === null ? null : (
+    <Calendar key={count} panel={panel} onSpin={onSpin} onMonth={openMonth} isMonthOpening={opening === 'calendar'} />
+  );
 }
 
 /** What the Panel shows inside its frame. */

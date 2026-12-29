@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { JarvisLink, OPEN_WAIT, RECONNECT_DELAY } from '../../src/link/link';
 import { Screen } from '../../src/panels/Screen';
 import { latest, socketFactory } from '../link/fakeSocket';
+import { DECEMBER, monthLine } from '../link/months';
 import { fakeRenderers, ManualFrames } from '../orb/fakes';
 import { FakeResizeObserver } from './ring/fakes';
 
@@ -117,6 +118,8 @@ describe('the menu', () => {
       await receive(SHOW[name]);
       expect(marked()).toEqual([name]);
     }
+    await receive(monthLine(DECEMBER));
+    expect(marked()).toEqual(['Calendar']);
     await receive(SHOW_BUILT);
     expect(marked()).toEqual([]);
   });

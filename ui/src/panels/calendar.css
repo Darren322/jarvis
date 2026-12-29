@@ -317,3 +317,33 @@
 .calendar-day .nothing-planned::before {
   content: none;
 }
+
+/* From the month to the ring of the week and back, in the same corner of both. */
+.calendar-switch {
+  position: relative;
+  height: 46px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--panel-line);
+  border-radius: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.calendar-switch:active,
+.calendar-switch[aria-busy='true'] {
+  border-color: var(--panel-reading);
+  background: var(--panel-track);
+  color: var(--panel-reading);
+}
+
+.calendar-switch:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}

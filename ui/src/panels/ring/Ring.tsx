@@ -8,6 +8,7 @@ import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useEff
 import type { CalendarDay, CalendarEvent, CalendarPanel } from '../../link/protocol';
 import { prefersReducedMotion } from '../../motion';
 import { animationFrames, type FrameScheduler } from '../../orb/Orb';
+import { CalendarSwitch } from '../CalendarSwitch';
 import { Chevron } from '../Chevron';
 import { Heading } from '../Dashboard';
 import { keepNumbersWhole } from '../format';
@@ -21,6 +22,10 @@ export interface RingProps {
   readonly panel: CalendarPanel;
   /** One throw sent the ring round so often that it makes dizzy. Must be stable. */
   readonly onSpin?: () => void;
+  /** Leads to the month; without it there is no button for that. */
+  readonly onMonth?: () => void;
+  /** Jarvis was asked for the month. */
+  readonly isMonthOpening?: boolean;
   /** Default: the browser's display frames. */
   readonly frames?: FrameScheduler;
 }
@@ -92,7 +97,7 @@ const DayCard = memo(function DayCard({ day, index, angle, isFront }: DayCardPro
   );
 });
 
-function TurnButton({ way, name, isAtEnd, onPress }: {
+export function TurnButton({ way, name, isAtEnd, onPress }: {
   readonly way: 'left' | 'right';
   readonly name: string;
   readonly isAtEnd: boolean;
@@ -119,7 +124,7 @@ const KEYS: Readonly<Record<string, (stage: RingStage) => void>> = {
   ArrowDown: (stage) => stage.scroll(1),
 };
 
-export function Ring({ panel, onSpin, frames = animationFrames }: RingProps) {
+export function Ring({ panel, onSpin, onMonth, isMonthOpening = false, frames = animationFrames }: RingProps) {
   const { title, days, hasMore } = panel;
   const ringRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<HTMLDivElement>(null);
@@ -172,6 +177,7 @@ export function Ring({ panel, onSpin, frames = animationFrames }: RingProps) {
   return (
     <div className="ring-panel" onKeyDown={onKeyDown}>
       <Heading title={title} note={hasMore ? 'Not everything is shown' : undefined} />
+      {onMonth === undefined ? null : <CalendarSwitch to="Month" isBusy={isMonthOpening} onPress={onMonth} />}
       <div
         ref={ringRef}
         className="ring"

@@ -33,6 +33,8 @@ test.each([
   [{ type: 'open_panel', panel: 'stats' }, '{"type":"open_panel","panel":"stats"}'],
   [{ type: 'open_panel', panel: 'camera' }, '{"type":"open_panel","panel":"camera"}'],
   [{ type: 'open_panel', panel: 'calendar' }, '{"type":"open_panel","panel":"calendar"}'],
+  [{ type: 'open_panel', panel: 'calendar_week' }, '{"type":"open_panel","panel":"calendar_week"}'],
+  [{ type: 'open_month', month: '2027-01' }, '{"type":"open_month","month":"2027-01"}'],
   [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
   [{ type: 'panel_touched' }, '{"type":"panel_touched"}'],
@@ -631,5 +633,124 @@ describe('the board', () => {
     ['4294967296 checks in all', second({ total: 4_294_967_296 }), false],
   ])('%s', (_, line, accepted) => {
     expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});
+
+describe('a month', () => {
+  // The same lines as DECEMBER and REFUSED in crates/orb-protocol/tests/month_panel_tests.rs.
+  const DECEMBER =
+    '{"type":"show_month","month":"2026-12","title":"December 2026","previous":"2026-11","next":"2027-01","blanks":1,"known_days":31,"days":[{"label":"Tuesday 1 December","today":false,"total":0,"events":[]},{"label":"Wednesday 2 December","today":false,"total":1,"events":[{"time":"2:00 PM to 3:00 PM","title":"Dentist","next":false}]},{"label":"Thursday 3 December","today":false,"total":0,"events":[]},{"label":"Friday 4 December","today":false,"total":0,"events":[]},{"label":"Saturday 5 December","today":false,"total":0,"events":[]},{"label":"Sunday 6 December","today":false,"total":0,"events":[]},{"label":"Monday 7 December","today":false,"total":0,"events":[]},{"label":"Tuesday 8 December","today":false,"total":0,"events":[]},{"label":"Wednesday 9 December","today":false,"total":0,"events":[]},{"label":"Thursday 10 December","today":false,"total":0,"events":[]},{"label":"Friday 11 December","today":false,"total":0,"events":[]},{"label":"Saturday 12 December","today":false,"total":0,"events":[]},{"label":"Sunday 13 December","today":false,"total":0,"events":[]},{"label":"Monday 14 December","today":false,"total":0,"events":[]},{"label":"Tuesday 15 December","today":false,"total":0,"events":[]},{"label":"Wednesday 16 December","today":false,"total":0,"events":[]},{"label":"Thursday 17 December","today":false,"total":0,"events":[]},{"label":"Friday 18 December","today":false,"total":0,"events":[]},{"label":"Saturday 19 December","today":false,"total":0,"events":[]},{"label":"Sunday 20 December","today":false,"total":0,"events":[]},{"label":"Monday 21 December","today":false,"total":0,"events":[]},{"label":"Tuesday 22 December","today":false,"total":0,"events":[]},{"label":"Wednesday 23 December","today":false,"total":0,"events":[]},{"label":"Thursday 24 December","today":false,"total":0,"events":[]},{"label":"Friday 25 December","today":false,"total":0,"events":[]},{"label":"Saturday 26 December","today":false,"total":0,"events":[]},{"label":"Sunday 27 December","today":false,"total":0,"events":[]},{"label":"Monday 28 December","today":false,"total":0,"events":[]},{"label":"Tuesday 29 December","today":false,"total":0,"events":[]},{"label":"Wednesday 30 December","today":false,"total":0,"events":[]},{"label":"Thursday 31 December","today":false,"total":0,"events":[]}]}';
+  const REFUSED = '{"type":"month_refused","month":"2027-01","reason":"I can\'t reach your calendar."}';
+
+  test('the wire example parses', () => {
+    const message = parseToOrb(DECEMBER);
+    if (message?.type !== 'show_month') {
+      throw new Error('the example is no month');
+    }
+    const { days, ...rest } = message.panel;
+    expect(rest).toEqual({ month: '2026-12', title: 'December 2026', previous: '2026-11', next: '2027-01', blanks: 1, knownDays: 31 });
+    expect(days).toHaveLength(31);
+    expect([days[0], days[1]]).toEqual([
+      { label: 'Tuesday 1 December', today: false, total: 0, events: [] },
+      { label: 'Wednesday 2 December', today: false, total: 1, events: [{ time: '2:00 PM to 3:00 PM', title: 'Dentist', place: null, next: false }] },
+    ]);
+  });
+
+  test('the end of what can be opened leaves its month out', () => {
+    expect(parseToOrb(DECEMBER.replace('"previous":"2026-11","next":"2027-01",', ''))).toMatchObject({ panel: { previous: null, next: null } });
+  });
+
+  test('a refusal says which month and why', () => {
+    expect(parseToOrb(REFUSED)).toEqual({ type: 'month_refused', month: '2027-01', reason: "I can't reach your calendar." });
+  });
+
+  // Each replaces the first match in the valid line.
+  test.each([
+    ['"previous":"2026-11"', '"previous":null'],
+    ['"next":"2027-01"', '"next":null'],
+    ['"next":"2027-01"', '"next":"2027-13"'],
+    ['"month":"2026-12",', ''],
+    ['"title":"December 2026",', ''],
+    ['"blanks":1', '"blanks":7'],
+    ['"blanks":1', '"blanks":-1'],
+    ['"blanks":1', '"blanks":1,"extra":1'],
+    ['"known_days":31,', ''],
+    ['"known_days":31', '"known_days":30.5'],
+    ['"today":false,', ''],
+    ['"today":false', '"today":null'],
+    ['"total":0,', ''],
+    ['"total":0', '"total":4294967296'],
+    ['"events":[]', '"events":[],"extra":1'],
+    ['"events":[]', '"events":null'],
+    ['{"label":"Tuesday 1 December"', 'null,{"label":"Tuesday 1 December"'],
+    ['"title":"Dentist"', '"title":"Dentist","place":"Gurney Plaza"'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = DECEMBER.replace(from, to);
+    expect(line).not.toBe(DECEMBER);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  test.each([
+    ['1970-01', true],
+    ['2028-02', true],
+    ['9999-12', true],
+    ['1969-12', false],
+    ['10000-01', false],
+    ['2026-00', false],
+    ['2026-13', false],
+    ['2026-1', false],
+    ['2026-001', false],
+    ['026-01', false],
+    ['+026-01', false],
+    ['2026-+1', false],
+    ['2026/01', false],
+    ['202601', false],
+    ['2026-01-01', false],
+    [' 2026-01', false],
+    ['2026-01 ', false],
+    ['2026-01\\n', false],
+    ['December', false],
+    ['', false],
+  ])('%j names a month: %s', (month, isMonth) => {
+    expect(parseToOrb(`{"type":"month_refused","month":"${month}","reason":""}`) !== null).toBe(isMonth);
+  });
+
+  const text = (count: number) => '\u{1f600}'.repeat(count);
+  const event = (changes: object = {}) => ({ time: 'All day', title: 'Busy', next: false, ...changes });
+  const day = (changes: object = {}) => ({ label: 'A day', today: false, total: 0, events: [], ...changes });
+  /** A month of `count` empty days, all of them read. */
+  const month = (count: number, changes: object = {}) =>
+    JSON.stringify({ type: 'show_month', month: '2026-12', title: 'T', blanks: 0, known_days: count, days: Array.from({ length: count }, () => day()), ...changes });
+  /** One with `changes` made to its second day. */
+  const second = (changes: object) => month(31, { days: Array.from({ length: 31 }, (_, index) => (index === 1 ? day(changes) : day())) });
+
+  // The limits of crates/orb-protocol at their edges, as literals (calendar 08).
+  test.each([
+    ['27 days', month(27), false],
+    ['28 days', month(28), true],
+    ['31 days', month(31), true],
+    ['32 days', month(32), false],
+    ['6 blanks', month(31, { blanks: 6 }), true],
+    ['7 blanks', month(31, { blanks: 7 }), false],
+    ['no day read', month(31, { known_days: 0 }), true],
+    ['more days read than there are', month(31, { known_days: 32 }), false],
+    ['a title of 40', month(31, { title: text(40) }), true],
+    ['a title of 41', month(31, { title: text(41) }), false],
+    ['a label of 40', second({ label: text(40) }), true],
+    ['a label of 41', second({ label: text(41) }), false],
+    ['8 events on a day', second({ total: 100, events: Array.from({ length: 8 }, () => event()) }), true],
+    ['9 events on a day', second({ total: 100, events: Array.from({ length: 9 }, () => event()) }), false],
+    ['a total of the events sent', second({ total: 2, events: [event(), event()] }), true],
+    ['a total of fewer', second({ total: 1, events: [event(), event()] }), false],
+    ['a total of a whole u32', second({ total: 2 ** 32 - 1 }), true],
+    ['a time of 40 and a title of 120', second({ total: 1, events: [event({ time: text(40), title: text(120) })] }), true],
+    ['a time of 41', second({ total: 1, events: [event({ time: text(41) })] }), false],
+    ['an event title of 121', second({ total: 1, events: [event({ title: text(121) })] }), false],
+    ['one event that comes next', second({ total: 1, events: [event({ next: true })] }), true],
+    ['two events that come next', second({ total: 2, events: [event({ next: true }), event({ next: true })] }), false],
+    ['a reason of 120', JSON.stringify({ type: 'month_refused', month: '2027-01', reason: text(120) }), true],
+    ['a reason of 121', JSON.stringify({ type: 'month_refused', month: '2027-01', reason: text(121) }), false],
+  ])('%s', (_, line, isValid) => {
+    expect(parseToOrb(line) !== null).toBe(isValid);
   });
 });

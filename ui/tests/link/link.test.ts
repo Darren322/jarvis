@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { shownBoard } from '../../src/link/board';
 import { CAMERA_URL, cameraUrl, JARVIS_PORT, JARVIS_URL, JarvisLink, RECONNECT_DELAY } from '../../src/link/link';
 import { latest, socketFactory } from './fakeSocket';
+import { DECEMBER, FEBRUARY, JANUARY, monthLine } from './months';
 
 const TAP = '{"type":"tap"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
@@ -633,5 +634,195 @@ describe('the board', () => {
     link.openPanel('board');
     socket.receive(board('doing'));
     expect(link.openingPanel).toBeNull();
+  });
+});
+
+describe('the calendar of whole months', () => {
+  const SHOW_RING = '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[]}],"has_more":false}';
+  const REFUSED = '{"type":"month_refused","month":"2027-01","reason":"No."}';
+  const OPEN = (month: string) => `{"type":"open_month","month":"${month}"}`;
+
+  function withMonth() {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(monthLine(DECEMBER));
+    /** The Panel, the month that shows in it, and the one that is waited for. */
+    const now = () => [link.shownPanel, link.monthView?.shown.month ?? null, link.monthView?.turn?.month ?? null];
+    return { link, socket, now };
+  }
+
+  /** A calendar that opened with an event of this name in its month. */
+  function connectedLinkWith(title: string) {
+    const parts = connectedLink();
+    const socket = latest(parts.sockets);
+    const [first, ...rest] = DECEMBER.days;
+    if (first === undefined) {
+      throw new Error('December has no days');
+    }
+    const events = [{ time: 'All day', title, place: null, next: false }];
+    socket.receive(monthLine({ ...DECEMBER, days: [{ ...first, total: 1, events }, ...rest] }));
+    return { link: parts.link, socket };
+  }
+
+  test('a month opens the calendar, which has no other events then', () => {
+    const { link, now } = withMonth();
+    expect([now(), link.calendarPanel, vi.getTimerCount()]).toEqual([['calendar', '2026-12', null], null, 0]);
+  });
+
+  test('the ring takes its place, and a month that of the ring', () => {
+    const { link, socket, now } = withMonth();
+    socket.receive(SHOW_RING);
+    expect([now(), link.calendarPanel?.view]).toEqual([['calendar', null, null], 'ring']);
+    socket.receive(monthLine(DECEMBER));
+    expect([now(), link.calendarPanel]).toEqual([['calendar', '2026-12', null], null]);
+  });
+
+  test('a turn sends the name Jarvis gave, once, and its month leaves nothing to wait for', () => {
+    const { link, socket, now } = withMonth();
+    expect(link.turnMonth('next')).toBe(true);
+    expect([socket.sent, now(), vi.getTimerCount()]).toEqual([[OPEN('2027-01')], ['calendar', '2026-12', '2027-01'], 1]);
+    socket.receive(monthLine(JANUARY));
+    expect([socket.sent.length, now(), vi.getTimerCount()]).toEqual([1, ['calendar', '2027-01', null], 0]);
+  });
+
+  test('two quick turns the same way end on the last one, asked for when Jarvis has named it', () => {
+    const { link, socket, now } = withMonth();
+    link.turnMonth('next');
+    link.turnMonth('next');
+    expect(socket.sent).toEqual([OPEN('2027-01')]);
+    socket.receive(monthLine(JANUARY));
+    expect(socket.sent).toEqual([OPEN('2027-01'), OPEN('2027-02')]);
+    socket.receive(monthLine(FEBRUARY));
+    expect([now(), vi.getTimerCount()]).toEqual([['calendar', '2027-02', null], 0]);
+  });
+
+  test('there and back: only the last answer counts', () => {
+    const { link, socket, now } = withMonth();
+    link.turnMonth('next');
+    link.turnMonth('previous');
+    socket.receive(monthLine(JANUARY));
+    expect([socket.sent, now()]).toEqual([[OPEN('2027-01'), OPEN('2026-12')], ['calendar', '2026-12', '2026-12']]);
+    socket.receive(monthLine(DECEMBER));
+    expect(now()).toEqual(['calendar', '2026-12', null]);
+  });
+
+  test('nothing is sent at the end of what can be opened, or without a month', () => {
+    const { link, socket } = withMonth();
+    socket.receive(monthLine({ ...DECEMBER, next: null }));
+    expect(link.turnMonth('next')).toBe(false);
+    socket.receive(SHOW_RING);
+    expect([link.turnMonth('previous'), socket.sent]).toEqual([false, []]);
+  });
+
+  test('without an answer the shown month is back after 13 s, and the reason goes 6 s later', () => {
+    const { link, now } = withMonth();
+    link.turnMonth('next');
+    vi.advanceTimersByTime(12_999);
+    expect(now()).toEqual(['calendar', '2026-12', '2027-01']);
+    vi.advanceTimersByTime(1);
+    expect([now(), link.monthView?.refusal?.reason]).toEqual([['calendar', '2026-12', null], null]);
+    vi.advanceTimersByTime(6000);
+    expect([link.monthView?.refusal, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test('a refusal brings the shown month back with its reason; without a month it opens nothing', () => {
+    const { link, socket, now } = withMonth();
+    link.turnMonth('next');
+    socket.receive(REFUSED);
+    expect([now(), link.monthView?.refusal?.reason]).toEqual([['calendar', '2026-12', null], 'No.']);
+    link.closePanel();
+    socket.receive(REFUSED);
+    expect([link.shownPanel, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  describe('a turn whose month comes after the calendar was left', () => {
+    test.each<[string, (parts: ReturnType<typeof withMonth>) => void, string | null]>([
+      ['by the screen', ({ link }) => link.closePanel(), null],
+      ['by Jarvis', ({ socket }) => socket.receive(HIDE_PANEL), null],
+      ['for the stats', ({ socket }) => socket.receive(SHOW_STATS), 'stats'],
+    ])('%s does not open it again', (_, leave, shown) => {
+      const parts = withMonth();
+      parts.link.turnMonth('next');
+      leave(parts);
+      parts.socket.receive(monthLine(JANUARY));
+      expect([parts.link.shownPanel, parts.link.monthView, vi.getTimerCount()]).toEqual([shown, null, 0]);
+    });
+
+    test('is not taken for the one the menu asked for, which opens it', () => {
+      const { link, socket, now } = withMonth();
+      link.turnMonth('next');
+      link.closePanel();
+      link.openPanel('calendar');
+      socket.receive(monthLine(JANUARY));
+      expect([link.shownPanel, link.openingPanel]).toEqual([null, 'calendar']);
+      socket.receive(monthLine(DECEMBER));
+      expect([now(), link.openingPanel]).toEqual([['calendar', '2026-12', null], null]);
+    });
+
+    test('the menu gets this month also when a turn asked for that one too', () => {
+      const { link, socket, now } = withMonth();
+      link.turnMonth('next');
+      link.turnMonth('previous');
+      link.closePanel();
+      link.openPanel('calendar');
+      socket.receive(monthLine(DECEMBER));
+      expect([now(), link.openingPanel]).toEqual([['calendar', '2026-12', null], null]);
+    });
+  });
+
+  test('the menu opens this month anew over another one, which stays until then', () => {
+    const { link, socket, now } = withMonth();
+    const first = link.monthView?.opening;
+    link.turnMonth('next');
+    socket.receive(monthLine(JANUARY));
+    expect(link.monthView?.opening).toBe(first);
+    link.openPanel('calendar');
+    expect(now()).toEqual(['calendar', '2027-01', null]);
+    socket.receive(monthLine(DECEMBER));
+    expect([now(), link.openingPanel]).toEqual([['calendar', '2026-12', null], null]);
+    expect(link.monthView?.opening).not.toBe(first);
+  });
+
+  test('a month that is left is forgotten, also the one it opened with', () => {
+    const { link, socket } = connectedLinkWith('Dentist');
+    link.turnMonth('next');
+    expect(JSON.stringify(link.monthView)).toContain('Dentist');
+    socket.receive(monthLine(JANUARY));
+    expect(JSON.stringify(link.monthView)).not.toContain('Dentist');
+  });
+
+  test('the month the menu asked for opens also when Jarvis closed the old Panel first', () => {
+    const { link, socket, now } = withMonth();
+    link.turnMonth('next');
+    link.turnMonth('previous');
+    link.openPanel('calendar');
+    socket.receive(HIDE_PANEL);
+    socket.receive(monthLine(DECEMBER));
+    expect(now()).toEqual(['calendar', '2026-12', null]);
+  });
+
+  test('a button for another Panel drops the turn, whose answer then ends no wait', () => {
+    const { link, socket, now } = withMonth();
+    link.turnMonth('next');
+    link.openPanel('calendar_week');
+    expect(now()).toEqual(['calendar', '2026-12', null]);
+    socket.receive(monthLine(JANUARY));
+    expect([now(), link.openingPanel]).toEqual([['calendar', '2026-12', null], 'calendar_week']);
+    socket.receive(SHOW_RING);
+    expect([link.calendarPanel?.view, link.openingPanel, vi.getTimerCount()]).toEqual(['ring', null, 0]);
+  });
+
+  test('a turn drops the Panel that was asked for before it', () => {
+    const { link } = withMonth();
+    link.openPanel('calendar_week');
+    link.turnMonth('next');
+    expect([link.openingPanel, vi.getTimerCount()]).toEqual([null, 1]);
+  });
+
+  test('a lost connection forgets the month and its turn', () => {
+    const { link, socket } = withMonth();
+    link.turnMonth('next');
+    socket.fail();
+    expect([link.shownPanel, link.monthView, link.turnMonth('next')]).toEqual([null, null, false]);
   });
 });

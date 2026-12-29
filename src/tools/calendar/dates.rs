@@ -6,6 +6,7 @@ use jiff::{
     civil::{Date, Weekday},
     tz::TimeZone,
 };
+use orb_protocol::CalendarMonth;
 use serde::{
     Deserialize, Deserializer,
     de::{
@@ -18,6 +19,10 @@ use serde::{
 pub(super) const DAYS_AHEAD: i64 = 60;
 /// How many days the calendar opened from the menu shows, today included.
 const WEEK_DAYS: i64 = 7;
+/// How many months before today's can be opened (calendar 08).
+const MONTHS_BACK: i32 = 12;
+/// How many months after today's can be opened.
+const MONTHS_AHEAD: i32 = 24;
 /// The end of the morning.
 const NOON_HOUR: i8 = 12;
 /// The end of the afternoon, and the start of tonight.
@@ -186,6 +191,43 @@ pub(super) fn ahead(now: &Zoned) -> Range {
     Range {
         from: now.timestamp(),
         to: at(later(now.date(), DAYS_AHEAD + 1), 0, now.time_zone()),
+    }
+}
+
+/// The month `date` is in; `None` outside the years a month can be named.
+pub(super) fn month_of(date: Date) -> Option<CalendarMonth> {
+    let year = u16::try_from(date.year()).ok()?;
+    let month = u8::try_from(date.month()).ok()?;
+    CalendarMonth::new(year, month).ok()
+}
+
+pub(super) fn first_of(month: CalendarMonth) -> Date {
+    i16::try_from(month.year())
+        .ok()
+        .zip(i8::try_from(month.month()).ok())
+        .and_then(|(year, month)| Date::new(year, month, 1).ok())
+        .expect("a CalendarMonth is a month of the years 1970 to 9999")
+}
+
+/// Whether `month` is near enough to `today`'s to be opened.
+pub(super) fn is_openable(month: CalendarMonth, today: Date) -> bool {
+    let years = i32::from(month.year()) - i32::from(today.year());
+    let months = years * 12 + i32::from(month.month()) - i32::from(today.month());
+    (-MONTHS_BACK..=MONTHS_AHEAD).contains(&months)
+}
+
+/// The month `months` after `month`, when it can be opened.
+pub(super) fn neighbour(month: CalendarMonth, months: i32, today: Date) -> Option<CalendarMonth> {
+    let first = first_of(month).checked_add(months.months()).ok()?;
+    month_of(first).filter(|month| is_openable(*month, today))
+}
+
+/// The whole of `month`, from its first moment in `zone` to the next one's.
+pub(super) fn month_range(month: CalendarMonth, zone: &TimeZone) -> Range {
+    let first = first_of(month);
+    Range {
+        from: at(first, 0, zone),
+        to: at(first.saturating_add(1.month()), 0, zone),
     }
 }
 

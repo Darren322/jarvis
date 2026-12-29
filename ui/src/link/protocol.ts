@@ -11,6 +11,9 @@
  *    {"kind":"gauge","source":"cpu"}]}
  *   {"type":"show_calendar","view":"list","title":"This week","days":[{"label":"Today","events":[{"time":"2:00 PM to 3:00 PM",
  *    "title":"Dentist","place":"Gurney Plaza","next":true}]}],"has_more":false}   (or "view":"ring")
+ *   {"type":"show_month","month":"2026-12","title":"December 2026","previous":"2026-11","next":"2027-01","blanks":1,"known_days":31,
+ *    "days":[{"label":"Tuesday 1 December","today":false,"total":0,"events":[]}, ... ]}
+ *   {"type":"month_refused","month":"2027-01","reason":"I can't reach your calendar."}
  *   {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"timers/11-rename","area":"Timers 11",
  *    "title":"Rename a timer","note":"after the deploy","goal":"A timer can get another name.",
  *    "checks":[{"number":2,"text":"It shows at once","met":false}],"met":0,"total":1}]},
@@ -22,7 +25,8 @@
  *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
- *   {"type":"open_panel","panel":"board"}   (also "stats", "camera" and "calendar")
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "calendar" and "calendar_week")
+ *   {"type":"open_month","month":"2027-01"}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
@@ -43,15 +47,19 @@ export type LevelSource = 'speech' | 'mic';
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
  * Jarvis's `/camera` route. A built Panel, the calendar and the board open with
- * `show_built_panel`, `show_calendar` and `show_board`, which carry their content, never by name.
+ * `show_built_panel`, `show_calendar` or `show_month`, and `show_board`, which carry their content, never by name.
  */
 export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
 export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board'>;
 
-/** A Panel the menu can ask for: every one but a built Panel, which only the model makes. Mirrors `orb_protocol::MenuPanel`. */
-export type MenuPanel = Exclude<PanelName, 'built'>;
+/**
+ * What a button can ask for: every Panel but a built one, which only the model
+ * makes. The calendar opens at this month, `calendar_week` at the ring of the
+ * coming week. Mirrors `orb_protocol::MenuPanel`.
+ */
+export type MenuPanel = Exclude<PanelName, 'built'> | 'calendar_week';
 
 /** A live figure a gauge shows, filled from the latest Stats. Mirrors `orb_protocol::GaugeSource`. */
 export type GaugeSource = 'cpu' | 'temperature' | 'ram' | 'storage' | 'llama' | 'bge';
@@ -124,6 +132,41 @@ export const MAX_RING_EVENTS = 16;
 export const MAX_CALENDAR_LABEL_CHARS = 40;
 /** The most characters in an event's title or place. Mirrors `MAX_CALENDAR_TEXT_CHARS`. */
 export const MAX_CALENDAR_TEXT_CHARS = 120;
+
+/** One day of a month. Mirrors `orb_protocol::MonthDay`. */
+export interface MonthDay extends CalendarDay {
+  readonly today: boolean;
+  /** How many events are on the day, also those not sent. */
+  readonly total: number;
+}
+
+/**
+ * A whole month, within the limits below. Mirrors `orb_protocol::MonthPanel`.
+ * Its events have no place. A month is named `YYYY-MM`, which goes back to
+ * Jarvis as it came: the UI does no date arithmetic.
+ */
+export interface MonthPanel {
+  readonly month: string;
+  readonly title: string;
+  /** The month before and the one after; `null` at the end of what can be opened (the wire omits the key). */
+  readonly previous: string | null;
+  readonly next: string | null;
+  /** The empty places before the 1st: a week begins on Monday. */
+  readonly blanks: number;
+  /** How many days, from the 1st, were read in full. Nothing is known of a later one. */
+  readonly knownDays: number;
+  readonly days: readonly MonthDay[];
+}
+
+/** The fewest and most days of a month. Mirror `MIN_MONTH_DAYS` and `MAX_MONTH_DAYS`. */
+export const MIN_MONTH_DAYS = 28;
+export const MAX_MONTH_DAYS = 31;
+/** The most empty places before the 1st. Mirrors `MAX_MONTH_BLANKS`. */
+export const MAX_MONTH_BLANKS = 6;
+/** The most events sent of one day of a month. Mirrors `MAX_MONTH_DAY_EVENTS`. */
+export const MAX_MONTH_DAY_EVENTS = 8;
+/** The most characters in why a month could not be read. Mirrors `MAX_CALENDAR_REASON_CHARS`. */
+export const MAX_CALENDAR_REASON_CHARS = 120;
 
 /** One acceptance criterion of a card. Mirrors `orb_protocol::BoardCheck`. */
 export interface BoardCheck {
@@ -251,16 +294,22 @@ export type PanelMessage =
 /** Jarvis did not do what was asked with a card, and says why in one sentence. The board stays as it was. */
 export type RefusalMessage = { readonly type: 'board_refused'; readonly card: string; readonly reason: string };
 
+/** Another month of the calendar, or why it could not be read, in one sentence. The first month opens the calendar. */
+export type MonthMessage =
+  | { readonly type: 'show_month'; readonly panel: MonthPanel }
+  | { readonly type: 'month_refused'; readonly month: string; readonly reason: string };
+
 /** Every timer to show, as Jarvis sends it on each change; an empty list clears the strip. */
 export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly Timer[] };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | RefusalMessage | TimerMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | TimerMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
   | { readonly type: 'tap' }
   | { readonly type: 'open_panel'; readonly panel: MenuPanel }
+  | { readonly type: 'open_month'; readonly month: string }
   | { readonly type: 'panel_closed' }
   | { readonly type: 'panel_touched' }
   | { readonly type: 'cancel_timer'; readonly id: number }
@@ -494,6 +543,69 @@ function parseCalendar(record: Record<string, unknown>): PanelMessage | null {
   return { type: 'show_calendar', panel: { view: record.view, title: record.title, days, hasMore: record.has_more } };
 }
 
+/** `YYYY-MM` from the year 1970, as `orb_protocol::CalendarMonth` reads it. */
+function isMonth(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= '1970';
+}
+
+/** One day of a month, every event valid and without a place, or `null`. */
+function parseMonthDay(value: unknown): MonthDay | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { today, total, ...rest } = value;
+  const day = parseCalendarDay(rest);
+  if (
+    day === null ||
+    typeof today !== 'boolean' ||
+    !isCount(total) ||
+    day.events.length > MAX_MONTH_DAY_EVENTS ||
+    day.events.length > total ||
+    day.events.some((event) => event.place !== null)
+  ) {
+    return null;
+  }
+  return { ...day, today, total };
+}
+
+/** A ShowMonth within every limit of `orb_protocol::MonthPanel`; otherwise `null`. */
+function parseMonth(record: Record<string, unknown>): MonthMessage | null {
+  const { month, title, previous, next, blanks, known_days: knownDays } = record;
+  const ends = ['previous', 'next'].filter((key) => Object.hasOwn(record, key));
+  if (
+    !hasExactKeys(record, ['type', 'month', 'title', 'blanks', 'known_days', 'days', ...ends]) ||
+    !isMonth(month) ||
+    !isText(title, MAX_CALENDAR_TITLE_CHARS) ||
+    !(previous === undefined || isMonth(previous)) ||
+    !(next === undefined || isMonth(next)) ||
+    !isCount(blanks) ||
+    blanks > MAX_MONTH_BLANKS ||
+    !Array.isArray(record.days) ||
+    record.days.length < MIN_MONTH_DAYS ||
+    record.days.length > MAX_MONTH_DAYS ||
+    !isCount(knownDays) ||
+    knownDays > record.days.length
+  ) {
+    return null;
+  }
+  const parsed = record.days.map(parseMonthDay);
+  if (parsed.some((day) => day === null)) {
+    return null;
+  }
+  const days = parsed as MonthDay[];
+  if (days.flatMap((day) => day.events).filter((event) => event.next).length > 1) {
+    return null;
+  }
+  return { type: 'show_month', panel: { month, title, previous: previous ?? null, next: next ?? null, blanks, knownDays, days } };
+}
+
+/** A MonthRefused: which month, and why; otherwise `null`. */
+function parseMonthRefusal(record: Record<string, unknown>): MonthMessage | null {
+  return hasExactKeys(record, ['type', 'month', 'reason']) && isMonth(record.month) && isText(record.reason, MAX_CALENDAR_REASON_CHARS)
+    ? { type: 'month_refused', month: record.month, reason: record.reason }
+    : null;
+}
+
 /** A card's id: ASCII letters, digits, `-`, `_`, `.` and at most one `/`. */
 function isCardId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_CARD_ID_CHARS && /^(?=.)[\w.-]*\/?[\w.-]*$/.test(value);
@@ -667,8 +779,8 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * well-formed ToOrb: not JSON, not an object, an unknown type or Panel name, a
  * missing or extra field (in a Stats `storage` object or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
- * a built Panel with a part not in the Catalog, or a built Panel, calendar or
- * board over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * a built Panel with a part not in the Catalog, or a built Panel, calendar,
+ * month or board over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -706,6 +818,10 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseBuiltPanel(record);
     case 'show_calendar':
       return parseCalendar(record);
+    case 'show_month':
+      return parseMonth(record);
+    case 'month_refused':
+      return parseMonthRefusal(record);
     case 'show_board':
       return parseBoard(record);
     case 'board_refused':
