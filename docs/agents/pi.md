@@ -11,6 +11,8 @@ Read this before any SSH, measurement or deployment step. Any change on a Pi nee
 
 A cable joins the two (`eth0`, profile `pi-cable`, `scripts/pi/cable.sh`): 10.55.0.1 is the 8 GB Pi, 10.55.0.2 the 16 GB one. It needs no router. The 8 GB Pi also has an account `claude` for Claude Code (`scripts/pi/claude-account.sh`), which cannot reach Jarvis, the model servers or the home network.
 
+Immich, Darren's photo server, runs on the 8 GB Pi since 2026-12-29 as a trial (`scripts/pi/immich.sh`, port 2283, `~/immich`). Its photos are on the 1 TB USB disk, `/mnt/photos`: Darren's data, never touch it. Idle it takes about 1.3 GB, and it is the first to go when memory runs out. If it is too slow, Ente is the other choice. The Minecraft server on the 16 GB Pi is switched off since the same day (`minecraft.service`, its world is kept in `/opt/minecraft`).
+
 Both use password login; the password is `JARVIS_PASS` in the repo's `.env` on the Mac. Use the wrapper so it never appears on a command line:
 
 ```sh
