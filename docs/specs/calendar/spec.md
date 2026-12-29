@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Darren's own questions work (03). 07 (the ring) is live since `bbcfcb1`. 08 (the whole month) is joined on `dev` since 2026-12-29 and not on the Pi yet. Left: he sees the Panels (04, 07, 08). For later: dates ("on January 5th") and adding events (06).
+Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Darren's own questions work (03). 07 (the ring) is live since `bbcfcb1`. 08 (the whole month) is live since 2026-12-29 (`63d415e`). Left: he sees the Panels (04, 07, 08). For later: dates ("on January 5th") and adding events (06).
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 

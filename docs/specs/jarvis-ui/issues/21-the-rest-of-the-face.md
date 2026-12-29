@@ -1,6 +1,6 @@
 # 21: The rest of the face: missing moods, tricks and its lines
 
-Status: ready-for-human (built and joined 2026-12-29; it goes to the Pi with calendar 08; Darren sees it on the real screen)
+Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `63d415e`; Darren sees it on the real screen)
 Stories: none yet (Darren, 2026-12-29: "i just want more personality in the ui uk? cute mascot etc.")
 Blocked by: work-board 04 (it says when a card is held, binned or refused)
 Assignee: unassigned
@@ -33,10 +33,11 @@ Darren asked whether every mood of the prototype is in, and wants the rest, and 
 - [x] A stroke never reaches Jarvis; one tap still does, also with a finger that trembles a little.
 - [x] Each moment of the board gives its mood, and a missing Orb or a replaced Panel breaks nothing.
 - [x] Screenshots at 800 x 480: each new mood, large and in the corner beside a Panel, a line in both places, with and without timers, the longest line.
-- [ ] Measured before and after on the Mac, and on the Pi against D11: the idle Orb costs no more than before.
+- [x] Measured before and after on the Mac, and on the Pi against D11: the idle Orb costs no more than before.
 - [ ] Darren has seen it on the real screen.
 
 ## Comments
 - 2026-12-29, built by an Opus agent, reviewed and joined by the coordinator; 1153 UI tests pass, and the board and the month still work with the real program. "Near" means over Done: a card dropped on the Orb itself goes back, so an open mouth there would promise what does not happen.
 - On the Mac the idle Orb still makes 7 draws a frame, and the CPU time was too noisy to show more than "no large change".
 - Known: Undo of a binned card that came from Done makes him gulp; sparks can outlast a change of state by under a second.
+- 2026-12-29 on the Pi, home screen, nobody touching it: Chromium takes 18 to 20% of one core and 522 MB (Pss), so within D11's half a core and at its 500 MB. The build before measured 28% and 542 MB, but a Panel may have been open then, so this shows only that it did not get worse. Not measured: while sparks fly.

@@ -1,6 +1,6 @@
 # 08: A month on the screen
 
-Status: ready-for-human (built and joined 2026-12-29; not on the Pi yet; Darren sees it on the real screen)
+Status: ready-for-human (live on the 8 GB Pi since 2026-12-29 19:49, `63d415e`; Darren sees it on the real screen)
 Stories: US2
 Blocked by: work-board 03 (both change the protocol, the panel loop and the menu's queue)
 Assignee: unassigned
@@ -61,6 +61,6 @@ Darren, 2026-12-29: "why is the calendar only showing the next 7 days, cant i se
 
 ## Comments
 - 2026-12-29: written while work-board 03 and 04 are built. Claude's own choices, easy to change: a week begins on Monday, 12 months back and 24 ahead, and up to 100 events read per month. The last one is wider than Q3's 8 events, because a whole month cannot be shown with 8.
-- 2026-12-29, built by a Sonnet agent (Jarvis) and an Opus agent (screen), reviewed and joined by the coordinator. The coordinator ran the real program with the built screen against a pretend Google: this month, the next, more than 100 events, two quick turns, a swipe, no internet, closed while reading, the week and back, a day. Not tried with the real Google or on the Pi.
+- 2026-12-29, built by a Sonnet agent (Jarvis) and an Opus agent (screen), reviewed and joined by the coordinator. The coordinator ran the real program with the built screen against a pretend Google: this month, the next, more than 100 events, two quick turns, a swipe, no internet, closed while reading, the week and back, a day. Live since that evening: this month opens on the real screen with the real calendar; other months are not tried there.
 - Two quick turns the same way also read the month between them, because only Jarvis can name the one after. A turn waits 13 s; after that the old month is back.
 - The swipe works on the grid only. The reason of a refusal covers the lowest rows for 6 s.
