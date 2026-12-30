@@ -1,6 +1,6 @@
 # 02: The Activity page
 
-Status: ready-for-human (built and joined, not committed and not on the Pi; Darren looks at the pictures and the new menu)
+Status: ready-for-human (live since 2026-12-30 15:19, `aa8cd8a`, schema 13; Darren tries it and judges the new menu)
 Stories: US1, US3 (the first part of each)
 Blocked by: None
 Assignee: Claude (Rust: Sonnet agent, effort high. Screen: Opus agent, effort high)
@@ -57,3 +57,4 @@ Fixed here, so that both halves can be built at once. Unknown fields and values 
 - A question he cancels with a tap or `/stop` is not on the page: it was never archived (turn-reports P1). A stopped code question is there without its words.
 - The menu is now one block of small buttons at the bottom left, 76 x 60 px, with room for seven Panels. Board and Calendar left the bottom right corner.
 - Going to the Pi needs a backup first: schema 13. Marking the older code questions there may also mark a turn that was cut off.
+- Live 2026-12-30 15:19. On the Pi the page of 20 real answers came in 0.04 s the first time and 0.002 s after that. Going back needs `~/jarvis-2179945.bak`, `~/jarvis-ui-dist-2179945.bak` and `data/jarvis.sqlite3.bak-2026-12-30c` together.

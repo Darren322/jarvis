@@ -69,6 +69,7 @@ Looked at and not chosen: Langfuse (needs four services, among them ClickHouse a
 | F | "Why was that slow?" and the other questions, with a Panel of bars (the Panel by an Opus agent) | A, B, E |
 | G | Speaking up when something is broken | B; built as speaks-first 06 |
 | H | The Activity page, from what `/report` already stores (ticket 02) | None |
+| I | The backup on the Stats page and in his words (ticket 03) | Memory page |
 
 ## Words on the screen
 

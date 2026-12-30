@@ -158,3 +158,5 @@ Approved by Darren on 2026-12-30, to be built with the code map. His first quest
 5. Record `cached_input_tokens`, which Rig reads from OpenRouter and `record.rs` drops today.
 
 Change one thing at a time where the runs allow it, so that the gain of each is known.
+
+Where his own tasks, notes and plans are kept: `/mnt/photos/jarvis/files` on the 8 GB Pi, never in this public repo (Darren's yes, 2026-12-30). The board reads one folder (`JARVIS_BOARD_DIR`); showing his own tasks beside the tickets needs a second one, and what Jarvis answers a code question from must stay the published code only. OpenCloud, to have the folder on his phone, comes after a check of its arm64 image and its iPhone app.
