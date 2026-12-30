@@ -1,6 +1,6 @@
 # 01: A quick search
 
-Status: in-review (live and switched on since 2026-12-30 21:17, `7c44d17`; Darren tries it)
+Status: done (live since 2026-12-30; Darren: "ok looks good")
 Stories: US1, US3
 Blocked by: None
 Assignee: Claude (Sonnet agent)

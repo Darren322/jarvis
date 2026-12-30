@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: all tickets are built. 07 (the newest statement gets a place) and 08 (say the newer of two that disagree) passed on a copy of Darren's data and are deployed (`3a2341d`). 05 waits for his voice check, which he will do later. 09 (a name in a greeting) and 10 ("sir") are live since 2026-12-29 (`f0682ed`).
+Resume here: reopened on 2026-12-30: Darren finds the remembering "not too reliable". 12 to 15 are written and are the next work, 12 first. 01 to 11 are built and live; 05 waits for his voice check, 10 for him to hear "sir".
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -64,3 +64,39 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 ## Wanted: a Memory page
 
 Darren, 2026-12-30: "When i ask jarvis to show me smth like, memory stuff it remembers, then it shld tell me and also show me a list or smth? Then ill be able to interact w it delete/create. etc. I want more interacitivty with jarvis". No ticket yet; he has not confirmed the shape. Proposed: "What do you remember about me?" says how many facts and opens a list; a tap deletes one, with undo; a fact is added by voice ("remember that ..."), since the screen has no keyboard; facts he noted by himself are marked, as they are often misheard ("The user is wearing a coat" came from a misheard question that day).
+
+## Reopened on 2026-12-30: more reliable, like ChatGPT and Claude
+
+Darren: "maybe the jarvis remmbering way is not too reliable?" and "so how to make it more reliable like gpt/claude chat? is it model issue?". The night before, "anything I can do in Korea" had been noted as "The user can do anything in Korea."
+
+### Settled with him
+
+| ID | Decision |
+| --- | --- |
+| D20 | **The code first, then measure, then a bigger model** if it is still needed. |
+| D21 | **The opt-in, for deciding what is worth remembering only** (2026-12-30: "i think thats fine"): Jarvis may send the text of his conversations with Darren, names and personal details included, to a cloud model through OpenRouter, leaving out any conversation that mentions passwords, PINs, bank or card details. His facts list, calendar and voice are not in it, and neither is answering him: each needs a new yes. |
+| D22 | **Gemma goes on answering,** so all works offline. Without internet the conversations wait. |
+| D23 | **No real conversation is sent before** he has seen Gemma and the cloud model compared on made-up ones. |
+
+### Example sentences (proposed by Claude, he has not seen the table)
+
+| # | He says | Expected |
+| --- | --- | --- |
+| R1 | "anything I can do in Korea" (heard without "?") | No fact |
+| R2 | "Is my sister's birthday in May?" | No fact |
+| R3 | "My sister moved to Perth. Is it warm there?" | "The user's sister lives in Perth." |
+| R4 | "I might take up climbing" | No fact, or he asks "Shall I remember that?" |
+| R5 | "I liked that ramen place in Hapjeong"; days later "which ramen place was it?" | He finds it without "remember" |
+| R6 | "I work at the harbour now", with "The user works at the lighthouse" noted | The old fact is replaced, or he asks which is right |
+| R7 | "My card number is ..." | Nothing of that conversation leaves home |
+
+### Tickets
+
+| | Ticket | Needs |
+| --- | --- | --- |
+| 12 | [No facts from questions](issues/12-no-facts-from-questions.md) | Nothing |
+| 13 | [Look back without the word "remember"](issues/13-look-back-without-remember.md) | A grilling on when he may be wrong |
+| 14 | [A score for what he notes](issues/14-a-score-for-noting.md) | 12 |
+| 15 | [A cloud model that notes facts](issues/15-a-cloud-model-notes.md) | 14 |
+
+A fact that contradicts another (R6) and "Shall I remember that?" (R4) get their ticket once 14 shows how often they matter.

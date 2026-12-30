@@ -1,6 +1,6 @@
 # 03: Ask before searching when unsure
 
-Status: in-review (live since 2026-12-30 23:30, `a1cc55a`; Darren hears it)
+Status: ready-for-human (live since 2026-12-30 23:30, `a1cc55a`; Darren hears "Shall I search the web for it?" once)
 Stories: US1, US3
 Blocked by: None (01 is live)
 Traces to: W3, W10

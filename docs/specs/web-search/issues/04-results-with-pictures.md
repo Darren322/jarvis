@@ -1,6 +1,6 @@
 # 04: Search results with pictures
 
-Status: in-review (live since 2026-12-30 23:30, `a1cc55a`; Darren sees it)
+Status: done (live since 2026-12-30 23:30, `a1cc55a`; Darren: "ok looks good")
 Stories: US1
 Blocked by: none (03 changes `src/tools/web_search.rs` too; the coordinator joins them)
 Traces to: W2, W5, W6, W11

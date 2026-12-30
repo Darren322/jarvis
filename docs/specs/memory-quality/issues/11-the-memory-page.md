@@ -1,6 +1,6 @@
 # 11: The Memory page
 
-Status: ready-for-human (live since 2026-12-30, `2a809de`; Darren tries it)
+Status: done (live since 2026-12-30, `2a809de`; Darren deleted a wrong fact himself that evening)
 Blocked by: observability 02 (the same protocol, panel and menu files)
 Assignee: Claude (Rust: Sonnet agent, effort high. Screen: Opus agent, effort high)
 Owns (Rust): crates/orb-protocol/**, src/storage/**, src/features/{control,panel,conversation}/**, src/interfaces/**, src/app.rs, their tests

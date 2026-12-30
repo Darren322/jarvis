@@ -1,7 +1,7 @@
 # Searching the web
 
 Status: active
-Resume here: 01, 03 and 04 are live since 2026-12-30 23:30 (`a1cc55a`), tried on the Pi first. Left: Darren tries them by voice and by finger. An answer from the web starts after about 7 s.
+Resume here: 01 and 04 are done, 03 is live (2026-12-30 23:30, `a1cc55a`). Left: Darren hears the question of 03 once; 05 (a faster answer); 02 (research) is not written.
 
 ## Problem Statement
 
@@ -57,4 +57,5 @@ A sentence with a word about his past ("last time", "remember") searches his mem
 | 01 | [A quick search](issues/01-a-quick-search.md) | Nothing; W1 before it is switched on |
 | 03 | [Ask before searching when unsure](issues/03-ask-when-unsure.md) | 01 |
 | 04 | [Results with pictures](issues/04-results-with-pictures.md) | 01 |
+| 05 | [A faster answer from the web](issues/05-a-faster-answer.md) | 03 |
 | 02 | Research through OpenRouter, written on the screen. Not written: it needs its own opt-in, as the question and web text go to a cloud model | 01 |
