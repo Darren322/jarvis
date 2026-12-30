@@ -22,6 +22,7 @@ use crate::features::{
     state::AssistantState,
     timers::{TimerEvent, TimerLink},
     unasked::Telling,
+    wake_word::{CallRecording, Calls, NameHeard},
 };
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
@@ -37,7 +38,7 @@ mod warmup;
 
 use code_question::run_code_question;
 use idle::read_line_during_idle_work;
-use listen::{ListenEnd, ListenStop, NOT_CONFIGURED, listen};
+use listen::{CallEnd, ListenEnd, ListenStop, NOT_CONFIGURED, hear_call, listen};
 use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, speak_lines};
 use turn::{FILLER_LINES, PromptRequest, run_prompt};
 use warmup::WarmupTask;
@@ -46,6 +47,10 @@ use warmup::WarmupTask;
 /// conversation. Measured from the last recorded answer (see
 /// `ConversationSession::quiet_for`), and checked only when a prompt arrives.
 const QUIET_BEFORE_NEW_CONVERSATION: Duration = Duration::from_secs(30 * 60);
+/// With the microphone always open, how long after the listening sound a
+/// recording waits to begin, so that the end of the sound is not in it: the
+/// output's delay and one period of the recorder, with room to spare.
+const CUE_TAIL_WAIT: Duration = Duration::from_millis(300);
 
 type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>;
 
@@ -80,6 +85,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     startup_warmup: Option<CacheWarmup>,
     presenter: &mut P,
     listener: Option<&Listener>,
+    calls: Calls,
     panels: &PanelHandle,
     board: &Board,
     timers: Option<TimerLink>,
@@ -103,6 +109,7 @@ where
         startup_warmup,
         presenter,
         listener,
+        calls,
         panels,
         board,
         timers,
@@ -137,6 +144,7 @@ async fn run_input_loop_inner<R, S, P>(
     startup_warmup: Option<CacheWarmup>,
     presenter: &mut P,
     listener: Option<&Listener>,
+    mut calls: Calls,
     panels: &PanelHandle,
     board: &Board,
     mut timers: Option<TimerLink>,
@@ -195,10 +203,12 @@ where
                 }
             };
             // Typed input wins over a tap, both over an announcement, all over a
-            // timer event, and everything over what nobody asked for. The losers are
-            // safe to drop: a half-read line stays in `input`, idle work commits each
-            // vector on its own, an unread tap, announcement or timer event stays
-            // queued, and an unasked thing is chosen anew.
+            // timer event, then comes a call by name, and everything is over what
+            // nobody asked for. The losers are safe to drop: a half-read line stays
+            // in `input`, idle work commits each vector on its own, an unread tap,
+            // announcement or timer event stays queued, a call that loses is
+            // forgotten (the name is only listened for here), and an unasked thing
+            // is chosen anew.
             tokio::select! {
                 biased;
                 read = read => {
@@ -221,6 +231,7 @@ where
                         TimerReaction::Show(notice) => Wake::Shown(notice),
                     }
                 }
+                heard = calls.next() => Wake::Call(heard),
                 Some(telling) = next_unasked(&mut unprompted) => Wake::Unasked(telling),
             }
         };
@@ -302,26 +313,16 @@ where
                 }
                 presenter.input_received();
                 prompt_is_visible = false;
-                // The first tap of the morning hears the day first (speaks-first 03).
-                if let Some(unprompted) = unprompted.as_mut()
-                    && let Some(summary) = unprompted.morning_summary(board).await
-                {
-                    for warning in &summary.warnings {
-                        eprintln!("Warning: {warning}");
-                    }
-                    tell(
-                        summary.panel,
-                        &summary.line,
-                        panels,
-                        presenter,
-                        speech,
-                        &mut speech_available,
-                    )
-                    .await?;
-                    // A tap meanwhile would end the recording as soon as it began.
-                    // Typed input waits in the reader, and listening reads it.
-                    while taps.next().now_or_never().is_some() {}
-                }
+                morning_summary_first(
+                    &mut unprompted,
+                    board,
+                    panels,
+                    presenter,
+                    speech,
+                    &mut speech_available,
+                    &mut taps,
+                )
+                .await?;
                 match listener {
                     None => {
                         presenter.notice(NOT_CONFIGURED)?;
@@ -341,6 +342,50 @@ where
                         )
                         .await?;
                     }
+                }
+                idle_work_due = true;
+                continue;
+            }
+            Wake::Call(heard) => {
+                // Without voice input nothing listens for the name.
+                let Some(listener) = listener else {
+                    continue;
+                };
+                // End the open prompt line, then one log line a wake.
+                println!();
+                eprintln!("{heard}");
+                presenter.input_received();
+                prompt_is_visible = false;
+                state_awaiting_idle = false;
+                let recording = CallRecording::WithTheName;
+                let mut end =
+                    hear_call(listener, &mut input, &mut taps, presenter, recording).await?;
+                if matches!(end, CallEnd::AskForTheQuestion) {
+                    presenter.state(AssistantState::Listening)?;
+                    // Said first, so a question in the same breath is never
+                    // talked over: with one breath the summary waits.
+                    morning_summary_first(
+                        &mut unprompted,
+                        board,
+                        panels,
+                        presenter,
+                        speech,
+                        &mut speech_available,
+                        &mut taps,
+                    )
+                    .await?;
+                    sound_listening_cue(available(speech, speech_available), listener).await;
+                    let recording = CallRecording::Question;
+                    end = hear_call(listener, &mut input, &mut taps, presenter, recording).await?;
+                }
+                match end {
+                    CallEnd::Line { line, from_speech } => {
+                        state_awaiting_idle = from_speech;
+                        next_input = Some(line);
+                    }
+                    // The second recording never asks again.
+                    CallEnd::AskForTheQuestion | CallEnd::Rest => presenter.rest_quietly()?,
+                    CallEnd::Over => {}
                 }
                 idle_work_due = true;
                 continue;
@@ -887,6 +932,8 @@ enum Wake {
     Shown(Notice),
     /// Something nobody asked for (speaks-first).
     Unasked(Telling),
+    /// The name was said (wake-word).
+    Call(NameHeard),
 }
 
 /// The speech output, unless speech has been given up for this session.
@@ -898,11 +945,64 @@ fn available<S>(speech: &mut Option<S>, speech_available: bool) -> Option<&mut S
     }
 }
 
-/// Listens once and queues what the loop handles next.
-///
-/// The "speak now" cue plays out before the recorder starts, so the recording and
-/// the silence detector never hear it. Nothing interrupts that wait: a cue is at
-/// most 2 s long, and input typed or tapped meanwhile is read straight after.
+/// Before the first listen of the morning, by tap or by name, says what the day
+/// holds (speaks-first 03).
+async fn morning_summary_first<S, P>(
+    unprompted: &mut Option<Unprompted>,
+    board: &Board,
+    panels: &PanelHandle,
+    presenter: &mut P,
+    speech: &mut Option<S>,
+    speech_available: &mut bool,
+    taps: &mut Taps,
+) -> io::Result<()>
+where
+    S: SpeechControl,
+    P: AssistantPresenter,
+{
+    let Some(unprompted) = unprompted.as_mut() else {
+        return Ok(());
+    };
+    let Some(summary) = unprompted.morning_summary(board).await else {
+        return Ok(());
+    };
+    for warning in &summary.warnings {
+        eprintln!("Warning: {warning}");
+    }
+    tell(
+        summary.panel,
+        &summary.line,
+        panels,
+        presenter,
+        speech,
+        speech_available,
+    )
+    .await?;
+    // A tap meanwhile would end the recording as soon as it began. Typed input
+    // waits in the reader, and listening reads it.
+    while taps.next().now_or_never().is_some() {}
+    Ok(())
+}
+
+/// Plays the "speak now" cue out, so that a recording and the silence detector
+/// never hear it. With the microphone always open, a recording also begins with
+/// sound not yet read, so it waits `CUE_TAIL_WAIT` more. Nothing interrupts the
+/// wait: a cue is at most 2 s long, and input typed or tapped meanwhile is read
+/// straight after.
+async fn sound_listening_cue<S: SpeechControl>(speech: Option<&mut S>, listener: &Listener) {
+    let cue = speech.map_or(Duration::ZERO, S::play_listening_cue);
+    if cue.is_zero() {
+        return;
+    }
+    let tail = if listener.is_open() {
+        CUE_TAIL_WAIT
+    } else {
+        Duration::ZERO
+    };
+    tokio::time::sleep(cue + tail).await;
+}
+
+/// Listens once, after the "speak now" cue, and queues what the loop handles next.
 #[expect(
     clippy::too_many_arguments,
     reason = "the loop hands over the state it keeps between inputs"
@@ -924,12 +1024,11 @@ where
 {
     // `listen` reports its own states, starting with `Listening`.
     *state_awaiting_idle = false;
-    let cue = speech.map_or(Duration::ZERO, S::play_listening_cue);
-    if !cue.is_zero() {
-        tokio::time::sleep(cue).await;
-    }
+    sound_listening_cue(speech, listener).await;
     match listen(listener, input, taps, presenter, stop).await? {
         ListenEnd::Done => {}
+        // Only a call's recording is dropped for this, and `hear_call` takes it.
+        ListenEnd::NoSpeech => presenter.rest_quietly()?,
         ListenEnd::Heard(line) => {
             *state_awaiting_idle = true;
             *next_input = Some(line);

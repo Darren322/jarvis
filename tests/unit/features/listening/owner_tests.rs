@@ -651,3 +651,45 @@ async fn the_end_of_speech_stops_a_recording_that_reads_from_the_owner() {
     })
     .await;
 }
+
+/// The end-of-speech rule skips the first chunk of a recording from the past.
+#[tokio::test]
+async fn the_past_part_is_tapped_first_and_as_one_chunk() {
+    let (fake, recorder) = Fake::running(&format!(
+        "head -c 64000 /dev/zero\n{}\n{STREAM}",
+        wait_for_go()
+    ));
+    let mut observer = recorder.observe();
+
+    with_owner(&recorder, async {
+        hear(&mut observer, 64_000).await;
+        let mut tap = recorder.tap();
+        let recording = recorder.record_from(
+            Duration::from_secs(2),
+            async {
+                let past = tap.recv().await.expect("the tap stays open");
+                assert_eq!(past.len(), 64_000);
+                fake.go();
+                tapped(&mut tap, 2).await;
+            },
+            unobserved(),
+        );
+        recording.await.expect("the recording succeeds");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_microphone_is_open_exactly_while_the_owners_recorder_runs() {
+    let (_fake, recorder) = Fake::running(STREAM);
+    let mut observer = recorder.observe();
+    assert!(!recorder.is_open());
+
+    with_owner(&recorder, async {
+        hear(&mut observer, 2).await;
+        assert!(recorder.is_open());
+    })
+    .await;
+
+    assert!(!recorder.is_open());
+}

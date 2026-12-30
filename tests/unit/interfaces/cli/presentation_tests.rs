@@ -129,8 +129,12 @@ fn a_state_publishing_presenter_shows_the_state_and_publishes_it() {
     let mut observer = states.observe();
     let mut output = Vec::new();
     {
-        let mut presenter =
-            StatePublishing::new(TerminalPresenter::with_writer(&mut output), &states);
+        let sounds = StateFeed::new();
+        let mut presenter = StatePublishing::new(
+            TerminalPresenter::with_writer(&mut output),
+            &states,
+            &sounds,
+        );
         presenter.state(AssistantState::Thinking).unwrap();
         presenter.notice("a notice").unwrap();
     }
@@ -140,6 +144,65 @@ fn a_state_publishing_presenter_shows_the_state_and_publishes_it() {
         tokio_test_now(observer.next()),
         Some(AssistantState::Thinking)
     );
+}
+
+/// A call that came to nothing ends without the sound that an `Idle` with
+/// nothing spoken would play.
+#[test]
+fn a_quiet_rest_reaches_the_screen_and_the_terminal_but_not_the_sounds() {
+    let (screen, sounds) = (StateFeed::new(), StateFeed::new());
+    let (mut on_screen, mut sounded) = (screen.observe(), sounds.observe());
+    let mut output = Vec::new();
+    {
+        let mut presenter = StatePublishing::new(
+            TerminalPresenter::with_writer(&mut output),
+            &screen,
+            &sounds,
+        );
+        presenter.state(AssistantState::Listening).unwrap();
+        presenter.rest_quietly().unwrap();
+    }
+    assert!(String::from_utf8(output).unwrap().ends_with("[idle]\n"));
+    assert_eq!(
+        tokio_test_now(on_screen.next()),
+        Some(AssistantState::Listening)
+    );
+    assert_eq!(tokio_test_now(on_screen.next()), Some(AssistantState::Idle));
+    assert_eq!(
+        tokio_test_now(sounded.next()),
+        Some(AssistantState::Listening)
+    );
+    assert_eq!(tokio_test_now(sounded.next()), None);
+}
+
+#[test]
+fn rest_published_again_after_a_quiet_rest_still_makes_no_sound() {
+    let (screen, sounds) = (StateFeed::new(), StateFeed::new());
+    let mut sounded = sounds.observe();
+    let mut output = Vec::new();
+    let mut presenter = StatePublishing::new(
+        TerminalPresenter::with_writer(&mut output),
+        &screen,
+        &sounds,
+    );
+    presenter.state(AssistantState::Listening).unwrap();
+    presenter.rest_quietly().unwrap();
+    // As a line that only says something does, much later.
+    presenter.state(AssistantState::Idle).unwrap();
+    assert_eq!(
+        tokio_test_now(sounded.next()),
+        Some(AssistantState::Listening)
+    );
+    assert_eq!(tokio_test_now(sounded.next()), None);
+
+    // The next turn is heard to end as any other.
+    presenter.state(AssistantState::Thinking).unwrap();
+    presenter.state(AssistantState::Idle).unwrap();
+    assert_eq!(
+        tokio_test_now(sounded.next()),
+        Some(AssistantState::Thinking)
+    );
+    assert_eq!(tokio_test_now(sounded.next()), Some(AssistantState::Idle));
 }
 
 /// The value of a future that is ready on its first poll.

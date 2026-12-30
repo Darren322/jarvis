@@ -2,7 +2,10 @@ use orb_protocol::PanelName;
 
 use crate::storage::{FactId, MemoryId};
 
-use super::{CODE_USAGE, COMMANDS, Command, MemoryCommand, REMEMBER_USAGE, help_text, parse};
+use super::{
+    CODE_USAGE, COMMANDS, Command, MemoryCommand, REMEMBER_USAGE, after_the_name, from_the_name,
+    help_text, parse,
+};
 use crate::features::control::timer::TimerAnswer;
 
 const FACT_USAGE: &str =
@@ -352,5 +355,96 @@ fn only_the_whole_question_asks_whether_jarvis_is_online() {
             Command::Prompt(line.to_owned()),
             "{line}"
         );
+    }
+}
+
+#[test]
+fn a_call_that_is_only_the_name_says_nothing_else() {
+    let only_the_name = [
+        "Hey Jarvis.",
+        "Hey, Jarvis!",
+        "hey jarvis",
+        "  Hey Jarvis?  ",
+        "Jarvis",
+        "Jarvis.",
+        "Hey Jarvis, hey Jarvis.",
+        "Hey Jarvis... Jarvis?",
+        "Hey Jarvis…",
+        "Hey Jervis.",
+    ];
+    for transcript in only_the_name {
+        assert_eq!(after_the_name(transcript), None, "{transcript:?}");
+    }
+}
+
+#[test]
+fn the_name_in_front_of_a_call_is_taken_off_and_nothing_else_is() {
+    let cases = [
+        ("Hey Jarvis, what's the time?", "what's the time?"),
+        ("Hey Jarvis what's the time?", "what's the time?"),
+        ("Hey, Jarvis. What's the time?", "What's the time?"),
+        ("Jarvis, close it.", "close it."),
+        ("Hey Jarvis, hey Jarvis, yes.", "yes."),
+        ("Hey Jervis, show the stats.", "show the stats."),
+        // Said about him, not to him.
+        ("Jarvis is slow today.", "Jarvis is slow today."),
+        ("Jarvis's voice is loud.", "Jarvis's voice is loud."),
+        // Not a name that speech-to-text has been seen to give him.
+        ("Hey Travis, are you coming?", "Hey Travis, are you coming?"),
+        ("Hey Travis.", "Hey Travis."),
+        ("Hey there.", "Hey there."),
+        ("What's the time, Jarvis?", "What's the time, Jarvis?"),
+    ];
+    for (transcript, rest) in cases {
+        assert_eq!(after_the_name(transcript), Some(rest), "{transcript:?}");
+    }
+}
+
+/// What a tap hears and what a call hears must be the same command.
+#[test]
+fn a_command_said_in_one_breath_with_the_name_is_the_same_command() {
+    for said in ["close it.", "show the stats.", "yes.", "what can you do?"] {
+        let called = format!("Hey Jarvis, {said}");
+        let rest = after_the_name(&called).expect("something follows the name");
+        assert_eq!(parse(rest.to_owned()), parse(said.to_owned()), "{said}");
+    }
+}
+
+#[test]
+fn a_call_is_read_from_the_name_on_and_without_one_it_is_none() {
+    let cases = [
+        (
+            "Fine. Hey, Jarvis, close it.",
+            Some("Hey, Jarvis, close it."),
+        ),
+        ("Café… hey Jervis!", Some("hey Jervis!")),
+        (
+            " Hey Jarvis, say hey Jarvis.",
+            Some("Hey Jarvis, say hey Jarvis."),
+        ),
+        ("Jarvis, close it.", Some("Jarvis, close it.")),
+        ("Hey Travis, are you coming?", None),
+        ("They Jarvis it.", None),
+        ("Hey there, Jarvis is slow.", None),
+        ("Jarvis is slow today.", None),
+        ("", None),
+    ];
+    for (transcript, called) in cases {
+        assert_eq!(from_the_name(transcript), called, "{transcript:?}");
+    }
+}
+
+/// The first five are what the real server wrote for calls (2026-12-30).
+#[test]
+fn the_name_is_known_as_speech_to_text_spells_it() {
+    for name in ["Jarvis", "Javis", "Jivas", "Jovis", "Jabez", "Jervis"] {
+        let said = format!("Hey, {name}, what's the time?");
+        assert_eq!(after_the_name(&said), Some("what's the time?"), "{name}");
+    }
+    for other in [
+        "Travis", "James", "Jars", "Java", "Jarviss", "Janis", "Jarvis's",
+    ] {
+        let said = format!("Hey {other}, what's the time?");
+        assert_eq!(from_the_name(&said), None, "{other}");
     }
 }

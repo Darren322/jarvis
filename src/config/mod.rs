@@ -52,7 +52,6 @@ pub struct AppConfig {
     /// `None` when no trace viewer is named.
     pub telemetry: Option<TelemetryConfig>,
     /// `None` when no folder of wake word models is named.
-    #[expect(dead_code, reason = "wake-word 04 loads the detector from it")]
     pub wake_word: Option<WakeWordConfig>,
 }
 

@@ -17,6 +17,11 @@ pub(crate) trait AssistantPresenter {
     fn notice(&mut self, line: &str) -> io::Result<()>;
     /// Reports that the assistant moved to `state`. Called once per transition.
     fn state(&mut self, state: AssistantState) -> io::Result<()>;
+    /// `Idle`, reached with nothing to report: no sound marks it. A call that
+    /// came to nothing ends this way.
+    fn rest_quietly(&mut self) -> io::Result<()> {
+        self.state(AssistantState::Idle)
+    }
     fn input_received(&mut self);
 }
 
@@ -199,17 +204,26 @@ impl<W: Write> AssistantPresenter for TerminalPresenter<W> {
     }
 }
 
-/// A presenter that also publishes every state to a [`StateFeed`], so another
-/// front end (the orb) shows the same state the terminal does. Everything else
-/// goes straight to `inner`.
+/// A presenter that also publishes every state to two [`StateFeed`]s: one the
+/// screen follows, so that it shows the same state the terminal does, and one
+/// the state sounds follow, which is not told of a quiet rest, nor of `Idle`
+/// said again after one. Everything else goes straight to `inner`.
 pub(crate) struct StatePublishing<'a, P> {
     inner: P,
-    states: &'a StateFeed,
+    screen: &'a StateFeed,
+    sounds: &'a StateFeed,
+    /// The last rest was a quiet one, and nothing has happened since.
+    is_quietly_resting: bool,
 }
 
 impl<'a, P> StatePublishing<'a, P> {
-    pub(crate) fn new(inner: P, states: &'a StateFeed) -> Self {
-        Self { inner, states }
+    pub(crate) fn new(inner: P, screen: &'a StateFeed, sounds: &'a StateFeed) -> Self {
+        Self {
+            inner,
+            screen,
+            sounds,
+            is_quietly_resting: false,
+        }
     }
 }
 
@@ -237,8 +251,18 @@ impl<P: AssistantPresenter> AssistantPresenter for StatePublishing<'_, P> {
     fn state(&mut self, state: AssistantState) -> io::Result<()> {
         // Published first: a terminal that cannot be written to must not hide the
         // state from the other front end.
-        self.states.publish(state);
+        self.screen.publish(state);
+        self.is_quietly_resting &= state == AssistantState::Idle;
+        if !self.is_quietly_resting {
+            self.sounds.publish(state);
+        }
         self.inner.state(state)
+    }
+
+    fn rest_quietly(&mut self) -> io::Result<()> {
+        self.is_quietly_resting = true;
+        self.screen.publish(AssistantState::Idle);
+        self.inner.state(AssistantState::Idle)
     }
 
     fn input_received(&mut self) {

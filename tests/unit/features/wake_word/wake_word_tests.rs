@@ -346,3 +346,13 @@ async fn the_real_models_score_the_reference_clips_as_the_reference_does() {
     };
     println!("swapped: {}", error_chain(&error));
 }
+
+#[tokio::test]
+async fn a_wake_carries_the_score_that_woke_it() {
+    let (mut wake_word, _told) = detector(None);
+
+    wake_word.feed(frame(750));
+
+    let score = timeout(PATIENCE, wake_word.wake()).await.unwrap().unwrap();
+    assert!((score - 0.75).abs() < 1e-6, "{score}");
+}

@@ -158,13 +158,7 @@ impl Drop for Opened<'_> {
 #[derive(Clone, Debug)]
 pub(crate) enum Sound {
     /// The next sound, in whole samples.
-    Chunk(
-        #[cfg_attr(
-            not(test),
-            expect(dead_code, reason = "wake-word 04 feeds the detector with it")
-        )]
-        AudioChunk,
-    ),
+    Chunk(AudioChunk),
     /// The next chunk does not follow on from the last: the recorder ended, or
     /// this observer fell behind.
     Lost,
@@ -176,10 +170,6 @@ pub(crate) struct Observer(broadcast::Receiver<Sound>);
 impl Observer {
     /// The next sound; `None` once the recorder's `Recorder` is gone. Safe to
     /// drop at any `.await` without losing anything.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wake-word 04 feeds the detector with it")
-    )]
     pub(crate) async fn next(&mut self) -> Option<Sound> {
         match self.0.recv().await {
             Ok(sound) => Some(sound),
@@ -299,6 +289,11 @@ impl Recorder {
                 }
             }
         }
+    }
+
+    /// Whether the owner's recorder runs, so that a recording reads from it.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(*self.microphone.borrow(), Microphone::Open { .. })
     }
 
     /// A new observer of everything the owner hears from now on. It never slows

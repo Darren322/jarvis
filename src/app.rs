@@ -20,7 +20,7 @@ use crate::clients::{
 };
 use crate::config::{
     AppConfig, BoardConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig,
-    PanelConfig, TtsConfig,
+    PanelConfig, TtsConfig, WakeWordConfig,
 };
 use crate::error_chain::error_chain;
 use crate::features::{
@@ -43,6 +43,7 @@ use crate::features::{
         self, SystemClock, TimerEvent, TimerLink, TimersHandle, TimersInbox, ring_when_timers_end,
     },
     unasked::{self, Unasked},
+    wake_word::{self, CallService, Calls, WakeWord},
 };
 use crate::interfaces::cli::{
     input::{Announcements, Taps},
@@ -74,6 +75,8 @@ pub struct App {
     tts_config: OptionalTtsConfig,
     /// `None` when the speech-to-text settings are absent: `/listen` says so.
     listener: Option<Listener>,
+    /// `None` without `JARVIS_WAKE_WORD_DIR`: nothing keeps the microphone open.
+    wake_word_config: Option<WakeWordConfig>,
     orb_config: OrbConfig,
     cue_config: CueConfig,
     panel_config: PanelConfig,
@@ -172,6 +175,7 @@ impl App {
             archive_path: config.archive_path.clone(),
             tts_config: config.tts.clone(),
             listener,
+            wake_word_config: config.wake_word.clone(),
             orb_config: config.orb.clone(),
             cue_config: config.cues.clone(),
             panel_config: config.panel.clone(),
@@ -280,9 +284,11 @@ impl App {
             futures_util::future::join(orb.serve(feeds), meter).await.0
         };
 
-        // The cues follow the same states as the orb, through the speech output's
-        // device: without speech there is no device and so no cue.
-        let cue_states = states.observe();
+        // The cues follow the states the orb does, but for the quiet end of a call
+        // that came to nothing, and play through the speech output's device:
+        // without speech there is no device and so no cue.
+        let sounded_states = StateFeed::new();
+        let cue_states = sounded_states.observe();
         let cue_player = speech.as_ref().map(SpeechOutput::cue_player);
         // A timer that ends rings at once, whatever Jarvis is doing (timers D6);
         // its spoken reminder waits for idle in the REPL.
@@ -468,12 +474,23 @@ impl App {
             }
         };
 
+        // "Hey Jarvis" (wake-word): keeps the microphone open and tells the loop of
+        // each call. It gives up with one warning, and then the loop only hears taps.
+        let (calls, call_service) = self.wake_word_calls();
+        let listen_for_the_name = async {
+            if let Some((service, config, listener)) = call_service {
+                service.run(WakeWord::load(&config.dir), listener).await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+
         // Read before the loop borrows the session: the start of the first request,
         // sent ahead so the first question does not wait for a cold read.
         let startup_warmup = session.startup_warmup().await;
         let stdin = tokio::io::stdin();
         let mut input = BufReader::new(stdin);
-        let mut presenter = StatePublishing::new(TerminalPresenter::default(), &states);
+        let mut presenter =
+            StatePublishing::new(TerminalPresenter::default(), &states, &sounded_states);
         // The orb and the cues run beside the REPL in this task and end with it:
         // dropping `serve_orb` closes its connections and frees the port.
         tokio::select! {
@@ -488,6 +505,7 @@ impl App {
                 Some(startup_warmup),
                 &mut presenter,
                 self.listener.as_ref(),
+                calls,
                 &self.panels,
                 &board,
                 timer_link,
@@ -507,7 +525,22 @@ impl App {
             never = ring_timers => match never {},
             never = warn_of_events => match never {},
             never = check_internet => match never {},
+            never = listen_for_the_name => match never {},
         }
+    }
+
+    /// The loop's side of the wake word, and what has to run beside the loop for
+    /// calls to come. Neither, without the setting or without voice input.
+    fn wake_word_calls(&self) -> (Calls, Option<(CallService, &WakeWordConfig, &Listener)>) {
+        let Some(config) = &self.wake_word_config else {
+            return (Calls::none(), None);
+        };
+        let Some(listener) = &self.listener else {
+            eprintln!("Warning: \"Hey Jarvis\" is off: voice input is not configured");
+            return (Calls::none(), None);
+        };
+        let (calls, service) = wake_word::calls();
+        (calls, Some((service, config, listener)))
     }
 
     /// The speech output, with the state sounds it can play. The sounds are

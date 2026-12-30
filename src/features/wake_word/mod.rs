@@ -30,9 +30,18 @@ use self::{
 };
 use crate::features::listening::AudioChunk;
 
+mod call;
 mod frames;
 mod models;
 mod rule;
+mod service;
+
+pub(crate) use call::{CallRecording, Came, NextStep};
+pub(crate) use service::{CallService, Calls, NameHeard, calls};
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/wake_word/pretend.rs"]
+pub(crate) mod pretend;
 
 /// Chunks that may wait to be scored: 32 recorder reads, up to 4 s of sound.
 const QUEUED_CHUNKS: usize = 32;
@@ -69,6 +78,23 @@ trait ScoreFrames: Send + 'static {
     fn reset(&mut self);
 }
 
+/// What hears the name in the sound: `WakeWord`, or a scripted one in tests.
+pub(crate) trait Detector {
+    /// Hands over the next chunk of sound without waiting. If the detector is
+    /// too far behind to take it, the sound is lost and it begins afresh.
+    fn feed(&self, chunk: AudioChunk);
+
+    /// Forgets everything heard so far, a wake not yet taken included. For
+    /// sound that was lost and for after a pause.
+    fn begin_afresh(&self);
+
+    /// Waits for the name and gives its score. An error means no wake will ever
+    /// come; the cause is given once, then `Stopped`.
+    ///
+    /// Safe to drop in `select!`: a wake is taken only as this returns.
+    async fn wake(&mut self) -> Result<f32, WakeWordError>;
+}
+
 struct Sound {
     generation: u64,
     chunk: AudioChunk,
@@ -79,16 +105,12 @@ pub(crate) struct WakeWord {
     sound: mpsc::SyncSender<Sound>,
     /// Only this handle writes it.
     generation: Arc<AtomicU64>,
-    /// The generation of the latest wake.
-    wakes: watch::Receiver<Option<u64>>,
+    /// The generation and score of the latest wake.
+    wakes: watch::Receiver<Option<(u64, f32)>>,
     /// Why the thread gave up, if it did.
     failure: oneshot::Receiver<WakeWordError>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wake-word 04 loads the detector and feeds it")
-)]
 impl WakeWord {
     /// Loads the three model files in `dir` and starts listening to what is fed.
     pub(crate) async fn load(dir: &Path) -> Result<Self, WakeWordError> {
@@ -122,10 +144,10 @@ impl WakeWord {
             failure,
         })
     }
+}
 
-    /// Hands over the next chunk of sound without waiting. If the detector is
-    /// too far behind to take it, the sound is lost and it begins afresh.
-    pub(crate) fn feed(&self, chunk: AudioChunk) {
+impl Detector for WakeWord {
+    fn feed(&self, chunk: AudioChunk) {
         let sound = Sound {
             generation: self.generation.load(Ordering::Relaxed),
             chunk,
@@ -137,23 +159,19 @@ impl WakeWord {
         }
     }
 
-    /// Forgets everything heard so far, a wake not yet taken included. For
-    /// sound that was lost and for after a pause.
-    pub(crate) fn begin_afresh(&self) {
+    fn begin_afresh(&self) {
         // Relaxed: the number guards no other data, and the queue orders the
         // thread's read after this write for all sound fed after it.
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Waits for the name. An error means no wake will ever come; the cause is
-    /// given once, then `Stopped`.
-    ///
-    /// Safe to drop in `select!`: a wake is taken only as this returns.
-    pub(crate) async fn wake(&mut self) -> Result<(), WakeWordError> {
+    async fn wake(&mut self) -> Result<f32, WakeWordError> {
         while self.wakes.changed().await.is_ok() {
             let current = self.generation.load(Ordering::Relaxed);
-            if *self.wakes.borrow_and_update() == Some(current) {
-                return Ok(());
+            if let Some((generation, score)) = *self.wakes.borrow_and_update()
+                && generation == current
+            {
+                return Ok(score);
             }
         }
         Err(self.failure.try_recv().unwrap_or(WakeWordError::Stopped))
@@ -165,7 +183,7 @@ fn listen(
     mut models: impl ScoreFrames,
     queue: mpsc::Receiver<Sound>,
     current: &AtomicU64,
-    woke: &watch::Sender<Option<u64>>,
+    woke: &watch::Sender<Option<(u64, f32)>>,
 ) -> Result<(), WakeWordError> {
     let mut generation = 0;
     let mut frames = Frames::default();
@@ -182,8 +200,9 @@ fn listen(
             if sound.generation != current.load(Ordering::Relaxed) {
                 break;
             }
-            if rule.hear(models.score(&frame)?) {
-                woke.send_replace(Some(generation));
+            let score = models.score(&frame)?;
+            if rule.hear(score) {
+                woke.send_replace(Some((generation, score)));
             }
         }
     }

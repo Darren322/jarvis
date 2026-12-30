@@ -4,9 +4,11 @@
 //! file adds only what is the loop's own: Enter stops recording, `/stop` cancels,
 //! any other line cancels and runs as the next input, a tap sends what was heard,
 //! and every stage is shown through the presenter. A recording started by a tap
-//! also ends by itself when the speaker stops (`ListenStop::OnSilence`).
+//! also ends by itself when the speaker stops (`ListenStop::OnSilence`), and
+//! so do the recordings of a call (`ListenStop::Call`), which are dropped
+//! unheard when no speech starts in time.
 
-use std::io;
+use std::{future::pending, io};
 
 use tokio::{io::AsyncBufRead, sync::oneshot};
 
@@ -14,8 +16,9 @@ use crate::clients::speech_to_text::SpeechToTextError;
 use crate::error_chain::error_chain;
 use crate::features::{
     control::{self, Command, TapAction, tap_action},
-    listening::{Heard, ListenError, Listener, speech_ended},
+    listening::{Heard, ListenError, Listener, Speech, speech_ended, watch_speech},
     state::AssistantState,
+    wake_word::{CallRecording, Came, NextStep},
 };
 use crate::interfaces::cli::input::{
     InputLine, InputReader, InputRejection, Taps, read_input_line,
@@ -37,6 +40,8 @@ pub(super) enum ListenStop {
     /// The speaker falling silent: a recording started by a tap, where no keyboard
     /// may be in reach.
     OnSilence,
+    /// As `OnSilence`, for a recording the name started (wake-word 04).
+    Call(CallRecording),
 }
 
 /// What the loop does after listening.
@@ -48,6 +53,9 @@ pub(super) enum ListenEnd {
     Heard(InputLine),
     /// The user typed something else; handle it as the next input.
     Interrupted(InputLine),
+    /// A call's recording in which no speech started in time: dropped, nothing
+    /// transcribed, the state still `Listening`.
+    NoSpeech,
 }
 
 /// Records one utterance and returns what the loop should do with it.
@@ -73,31 +81,55 @@ where
     // also complete the stop future.
     let mut stop_sender = Some(stop_sender);
     // `[listening]` waits for the first audio, so nobody starts speaking before the
-    // microphone is capturing.
-    let mut recording_pending = true;
+    // microphone is capturing. After the name it is capturing already.
+    let is_capturing = stop == ListenStop::Call(CallRecording::WithTheName);
+    if is_capturing {
+        presenter.state(AssistantState::Listening)?;
+    }
+    let mut recording_pending = !is_capturing;
     let mut transcribing_pending = true;
     let mut is_transcribing = false;
+    let (no_speech_sender, mut no_speech_receiver) = oneshot::channel::<()>();
+    let mut no_speech_pending = true;
     // A fresh observer per recording, so the detector never hears an earlier one.
-    let silence = match stop {
-        ListenStop::OnSilence => Some(speech_ended(listener.tap())),
-        ListenStop::OnRequest => None,
-    };
-    let mut listening = Box::pin(listener.listen(
-        async {
-            match silence {
-                Some(silence) => tokio::select! {
-                    biased;
-                    _ = stop_receiver => {}
-                    () = silence => {}
-                },
-                None => {
-                    let _ = stop_receiver.await;
+    let chunks = (stop != ListenStop::OnRequest).then(|| listener.tap());
+    let silence = async move {
+        match (stop, chunks) {
+            (ListenStop::OnSilence, Some(chunks)) => speech_ended(chunks).await,
+            (ListenStop::Call(call), Some(chunks)) => {
+                let within = Some(call.speech_starts_within());
+                let heard = watch_speech(chunks, within, !call.past().is_zero()).await;
+                // The recording is dropped, not stopped: stopping would transcribe it.
+                if heard == Speech::NeverBegan {
+                    let _ = no_speech_sender.send(());
+                    pending::<()>().await;
                 }
             }
-        },
-        recording_sender,
-        transcribing_sender,
-    ));
+            (ListenStop::OnRequest, _) | (_, None) => pending().await,
+        }
+    };
+    let stopped = async {
+        tokio::select! {
+            biased;
+            _ = stop_receiver => {}
+            () = silence => {}
+        }
+    };
+    let mut listening = Box::pin(async {
+        match stop {
+            ListenStop::Call(call) => {
+                let past = call.past();
+                listener
+                    .listen_from(past, stopped, recording_sender, transcribing_sender)
+                    .await
+            }
+            ListenStop::OnRequest | ListenStop::OnSilence => {
+                listener
+                    .listen(stopped, recording_sender, transcribing_sender)
+                    .await
+            }
+        }
+    });
 
     let result = loop {
         tokio::select! {
@@ -158,20 +190,106 @@ where
                     presenter.state(AssistantState::Transcribing)?;
                 }
             }
+            // Once somebody asked for the recording to be sent, it is.
+            began = &mut no_speech_receiver, if no_speech_pending && stop_sender.is_some() => {
+                no_speech_pending = false;
+                if began.is_ok() {
+                    drop(listening);
+                    return Ok(ListenEnd::NoSpeech);
+                }
+            }
             result = &mut listening => break result,
         }
     };
 
     match result {
         Ok(Heard::Text(text)) => {
-            presenter.notice(&format!("You (voice)> {text}"))?;
+            // Of a call, only what was said to him is shown: see `hear_call`.
+            if !matches!(stop, ListenStop::Call(_)) {
+                show_heard(presenter, &text)?;
+            }
             return Ok(ListenEnd::Heard(InputLine::from_text(text)));
         }
-        Ok(Heard::DidntCatch) => presenter.notice(DIDNT_CATCH)?,
+        Ok(Heard::DidntCatch) => {
+            presenter.notice(DIDNT_CATCH)?;
+            // Woken with nothing said, he goes back quietly (W4).
+            if matches!(stop, ListenStop::Call(_)) {
+                presenter.rest_quietly()?;
+                return Ok(ListenEnd::Done);
+            }
+        }
         Err(error) => presenter.notice(&failure_message(&error))?,
     }
     presenter.state(AssistantState::Idle)?;
     Ok(ListenEnd::Done)
+}
+
+fn show_heard(presenter: &mut impl AssistantPresenter, text: &str) -> io::Result<()> {
+    presenter.notice(&format!("You (voice)> {text}"))
+}
+
+/// What one recording of a call leaves the loop to do.
+pub(super) enum CallEnd {
+    /// A line to handle. `from_speech` says that the state is still
+    /// `Transcribing`, as for any transcript.
+    Line {
+        line: InputLine,
+        from_speech: bool,
+    },
+    AskForTheQuestion,
+    /// Back to rest without a word.
+    Rest,
+    /// Cancelled or failed: it has been said and the state is `Idle`.
+    Over,
+}
+
+/// Records one of the two recordings of a call.
+pub(super) async fn hear_call<R, P>(
+    listener: &Listener,
+    input: &mut InputReader<R>,
+    taps: &mut Taps,
+    presenter: &mut P,
+    recording: CallRecording,
+) -> io::Result<CallEnd>
+where
+    R: AsyncBufRead + Unpin,
+    P: AssistantPresenter,
+{
+    let stop = ListenStop::Call(recording);
+    let end = listen(listener, input, taps, presenter, stop).await?;
+    let transcript;
+    let came = match end {
+        ListenEnd::Done => return Ok(CallEnd::Over),
+        ListenEnd::Interrupted(line) => {
+            return Ok(CallEnd::Line {
+                line,
+                from_speech: false,
+            });
+        }
+        ListenEnd::Heard(InputLine::Prompt(text)) => {
+            transcript = text;
+            Came::Transcript(&transcript)
+        }
+        // A transcript too long to be taken is rejected as a typed line would be.
+        ListenEnd::Heard(line) => {
+            return Ok(CallEnd::Line {
+                line,
+                from_speech: true,
+            });
+        }
+        ListenEnd::NoSpeech => Came::NoSpeech,
+    };
+    Ok(match recording.then(came) {
+        NextStep::Send(said) => {
+            show_heard(presenter, said)?;
+            CallEnd::Line {
+                line: InputLine::from_text(said.to_owned()),
+                from_speech: true,
+            }
+        }
+        NextStep::AskForTheQuestion => CallEnd::AskForTheQuestion,
+        NextStep::Rest => CallEnd::Rest,
+    })
 }
 
 /// Whether a typed line is the `/stop` command, as `control::parse` decides.

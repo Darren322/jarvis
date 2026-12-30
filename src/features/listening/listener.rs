@@ -48,22 +48,19 @@ impl Listener {
         self.recorder.tap()
     }
 
+    /// Whether the microphone is kept open right now; see [`Recorder::is_open`].
+    pub(crate) fn is_open(&self) -> bool {
+        self.recorder.is_open()
+    }
+
     /// Keeps the microphone open until `stop` completes; see
     /// [`Recorder::keep_open`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wake-word 04 runs the owner in app.rs")
-    )]
     pub(crate) async fn keep_open(&self, stop: impl Future<Output = ()>) {
         self.recorder.keep_open(stop).await;
     }
 
     /// A new observer of everything the open microphone hears; see
     /// [`Recorder::observe`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wake-word 04 feeds the detector with it")
-    )]
     pub(crate) fn observe(&self) -> Observer {
         self.recorder.observe()
     }
@@ -95,10 +92,6 @@ impl Listener {
 
     /// `listen`, for a recording that begins up to `past` ago; see
     /// [`Recorder::record_from`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "wake-word 04 records from the past after a wake")
-    )]
     pub(crate) async fn listen_from(
         &self,
         past: Duration,

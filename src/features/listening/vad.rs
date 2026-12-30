@@ -1,10 +1,12 @@
 //! Ends a recording when the speaker stops talking.
 //!
 //! `SpeechEnd` is the pure rule (speech confirmed, then enough silence);
-//! `speech_ended` feeds it with earshot's per-frame decisions on the recorder's
-//! audio tap, as a plain future that a caller passes as `stop`.
+//! `watch_speech` feeds it with earshot's per-frame decisions on the recorder's
+//! audio tap. It can also tell that speech did not start in time. `speech_ended`
+//! is the same without a time limit, as a plain future that a caller passes as
+//! `stop`.
 
-use std::future::pending;
+use std::{future::pending, mem, time::Duration};
 
 use earshot::Detector;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -67,22 +69,63 @@ impl SpeechEnd {
     }
 }
 
+/// The length of this many frames.
+fn frames_long(frames: u32) -> Duration {
+    Duration::from_millis(u64::from(FRAME_MILLISECONDS) * u64::from(frames))
+}
+
+/// Whether speech came too late: `onset` is when the speech under way started,
+/// or, with none under way, how much has been heard without any.
+fn is_too_late(onset: Duration, within: Duration) -> bool {
+    onset >= within
+}
+
+/// What the watched sound came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Speech {
+    /// Speech was heard, and then `SILENCE_LENGTH_MILLISECONDS` of silence.
+    Ended,
+    /// No speech started within the time given.
+    NeverBegan,
+}
+
 /// Completes once speech has been heard on the tap and then followed by
-/// `SILENCE_LENGTH_MILLISECONDS` of silence.
+/// `SILENCE_LENGTH_MILLISECONDS` of silence; see `watch_speech`. Pass it as
+/// `stop` to `Recorder::record`.
+pub(crate) async fn speech_ended(chunks: broadcast::Receiver<AudioChunk>) {
+    // Without a time limit it completes only as `Speech::Ended`.
+    watch_speech(chunks, None, false).await;
+}
+
+/// Listens to the tap until speech has ended, or, `within` given, until that
+/// much sound has passed with no speech started. Both are measured in sound
+/// heard, not on the clock.
 ///
-/// It never completes on silence alone, and never when the tap closes or lags:
-/// the recorder's own caps end those recordings. A lagged tap loses whole chunks,
-/// so the partial frame is dropped and framing stays sample-aligned. It owns only
-/// its receiver, detector and carry buffer, so it is safe to drop at any
-/// `.await`. Pass it as `stop` to `Recorder::record`.
-pub(crate) async fn speech_ended(mut chunks: broadcast::Receiver<AudioChunk>) {
+/// With `begins_with_past`, the first chunk is the past part of a recording (see
+/// `Recorder::record_from`): the detector hears it, so that speech going on
+/// across the join is known as speech, but nothing in it counts.
+///
+/// It never completes on silence alone without a limit, and never when the tap
+/// closes: the recorder's own caps end those recordings. A lagged tap loses
+/// whole chunks, so the partial frame is dropped and framing stays
+/// sample-aligned. It owns only its receiver, detector and carry buffer, so it
+/// is safe to drop at any `.await`.
+pub(crate) async fn watch_speech(
+    mut chunks: broadcast::Receiver<AudioChunk>,
+    within: Option<Duration>,
+    begins_with_past: bool,
+) -> Speech {
     let mut detector = Detector::default_boxed();
     let mut state = SpeechEnd::new();
     // Samples of the frame being filled; the rest of a chunk carries into the next.
     let mut frame: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES);
+    let mut is_past = begins_with_past;
+    // Frames that counted so far.
+    let mut heard_frames = 0u32;
     loop {
         match chunks.recv().await {
             Ok(chunk) => {
+                let counts = !mem::take(&mut is_past);
                 // An odd trailing byte cannot occur (chunks hold whole samples); it is ignored.
                 let (samples, _odd_trailing_byte) = chunk.as_chunks::<2>();
                 for bytes in samples {
@@ -94,12 +137,25 @@ pub(crate) async fn speech_ended(mut chunks: broadcast::Receiver<AudioChunk>) {
                     // measurement), so this runs inline, not in `spawn_blocking`.
                     let score = detector.predict_i16(&frame);
                     frame.clear();
+                    if !counts {
+                        continue;
+                    }
+                    heard_frames = heard_frames.saturating_add(1);
                     if state.push(score >= SPEECH_SCORE) {
-                        return;
+                        return Speech::Ended;
+                    }
+                    if let SpeechEnd::Waiting { speech_run } = state
+                        && let Some(within) = within
+                        && is_too_late(frames_long(heard_frames - speech_run), within)
+                    {
+                        return Speech::NeverBegan;
                     }
                 }
             }
-            Err(RecvError::Lagged(_)) => frame.clear(),
+            Err(RecvError::Lagged(_)) => {
+                frame.clear();
+                is_past = false;
+            }
             // The recording is over; ending here would be a stop without speech then silence.
             Err(RecvError::Closed) => return pending().await,
         }

@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -46,6 +46,7 @@ use crate::{
         memory::{MemoryService, RecallMode},
         morning_summary::Unprompted,
         state::AssistantState,
+        wake_word::Calls,
     },
     storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
 };
@@ -121,6 +122,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         None,
         &mut presenter,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -267,6 +269,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         None,
         &mut present_answer,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -394,6 +397,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         None,
         &mut present_answer,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -505,6 +509,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         None,
         &mut present_answer,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -564,6 +569,8 @@ enum Shown {
 struct Screen {
     shown: Rc<RefCell<Vec<Shown>>>,
     changed: Rc<Notify>,
+    /// How often it was told to rest with no sound.
+    quiet_rests: Rc<Cell<usize>>,
 }
 
 impl Screen {
@@ -600,6 +607,11 @@ impl AssistantPresenter for Screen {
     fn state(&mut self, state: AssistantState) -> std::io::Result<()> {
         self.show(Shown::State(state));
         Ok(())
+    }
+
+    fn rest_quietly(&mut self) -> std::io::Result<()> {
+        self.quiet_rests.set(self.quiet_rests.get() + 1);
+        self.state(AssistantState::Idle)
     }
 
     fn input_received(&mut self) {}
@@ -914,6 +926,7 @@ async fn run_with_unprompted<S: SpeechControl>(
         startup_warmup,
         &mut presenter,
         harness.listener.as_ref(),
+        Calls::none(),
         &harness.panels,
         &harness.board,
         timers,
@@ -1142,6 +1155,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             None,
             &mut presenter,
             harness.listener.as_ref(),
+            Calls::none(),
             &harness.panels,
             &harness.board,
             None,
@@ -1901,6 +1915,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         None,
         &mut presenter,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -1981,6 +1996,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         None,
         &mut presenter,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         None,
@@ -2128,6 +2144,7 @@ async fn run_with_cue_speech(
         None,
         &mut presenter,
         harness.listener.as_ref(),
+        Calls::none(),
         &harness.panels,
         &harness.board,
         None,
@@ -3150,6 +3167,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         None,
         &mut presenter,
         None,
+        Calls::none(),
         &panels,
         &NO_BOARD,
         Some(link),
@@ -3756,6 +3774,11 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
 
 #[path = "code_question_tests.rs"]
 mod code_question;
+
+// ---- calls by name (wake-word 04) -------------------------------------------------------
+
+#[path = "call_tests.rs"]
+mod call;
 
 const EVENT_LINE: &str = "You have something at two, sir.";
 

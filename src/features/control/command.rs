@@ -314,6 +314,75 @@ fn strip_spoken_prefixes(line: &str) -> &str {
     line
 }
 
+/// Whether speech-to-text may write his name so. On 30 calls it gave "Jarvis",
+/// "Javis", "Jivas", "Jovis" and "Jabez", and "Travis" for every "Travis"
+/// (2026-12-30); "James" is not it either.
+fn is_the_name(word: &str) -> bool {
+    let is_vowel = |letter: u8| b"aeiou".contains(&letter);
+    match word.to_ascii_lowercase().as_bytes() {
+        [b'j', first, b'r', middle, second, last] | [b'j', first, middle, second, last] => {
+            is_vowel(*first)
+                && matches!(middle, b'v' | b'b')
+                && is_vowel(*second)
+                && matches!(last, b's' | b'z')
+        }
+        _ => false,
+    }
+}
+
+/// `input` after his name, when it begins with it as a word of its own.
+fn strip_the_name(input: &str) -> Option<&str> {
+    let end = input
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(input.len());
+    let (word, rest) = input.split_at(end);
+    (is_the_name(word) && !rest.starts_with(['\'', '’', '-'])).then_some(rest)
+}
+
+/// What joins the name to the words around it.
+fn is_joining(character: char) -> bool {
+    character.is_whitespace() || is_punctuation(character) || character == '…'
+}
+
+/// `input` after one call by name at its start: "hey Jarvis", or "Jarvis" set off
+/// by punctuation, so that "Jarvis is slow today" is none.
+fn strip_call(input: &str) -> Option<&str> {
+    let after = match strip_whole_word(input, "hey") {
+        Some(after_hey) => strip_the_name(after_hey.trim_start_matches(is_joining))?,
+        None => strip_the_name(input).filter(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|c| is_punctuation(c) || c == '…')
+        })?,
+    };
+    Some(after.trim_start_matches(is_joining))
+}
+
+/// The transcript from the call by name on; `None` when it has none, so that the
+/// detector was wrong. Before a "hey Jarvis" there may be the end of what was said
+/// to somebody else, as the recording begins before the name.
+pub(crate) fn from_the_name(transcript: &str) -> Option<&str> {
+    let transcript = transcript.trim();
+    if strip_call(transcript).is_some() {
+        return Some(transcript);
+    }
+    transcript
+        .char_indices()
+        .filter(|&(at, _)| !transcript[..at].ends_with(char::is_alphanumeric))
+        .map(|(at, _)| &transcript[at..])
+        .find(|rest| strip_whole_word(rest, "hey").is_some() && strip_call(rest).is_some())
+}
+
+/// What is said besides the calls by name in front of it; `None` when that is
+/// nothing.
+pub(crate) fn after_the_name(transcript: &str) -> Option<&str> {
+    let mut rest = transcript.trim();
+    while let Some(after) = strip_call(rest) {
+        rest = after;
+    }
+    (!rest.is_empty()).then_some(rest)
+}
+
 /// The spoken requests to list the facts, after `request_core`-style clean-up. Anything
 /// longer ("what facts do you know about the moon") is left to the model.
 const LIST_FACTS_PHRASES: &[&str] = &[

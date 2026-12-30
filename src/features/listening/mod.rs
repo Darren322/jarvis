@@ -30,7 +30,7 @@ pub(crate) use listener::{Heard, ListenError, Listener};
 use owner::{Backoff, Claim, Held, Lent, Microphone, RECORDER_STALL_WAIT};
 pub(crate) use owner::{Observer, Sound};
 use ring::RecentSound;
-pub(crate) use vad::speech_ended;
+pub(crate) use vad::{Speech, speech_ended, watch_speech};
 
 const SAMPLE_RATE_HZ: u32 = 16_000;
 const CHANNELS: u32 = 1;
