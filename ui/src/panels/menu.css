@@ -50,9 +50,12 @@
   inset: -5px;
 }
 
-/* With no Panel the place of Home stays empty, so the others stay where they are. */
-.menu > .menu-button:first-child:not(.menu-home) {
-  grid-column: 2;
+/*
+ * Above an even number of Panels, Home has a row of its own: they are a whole
+ * block without it, and stay where they are when a Panel opens.
+ */
+.menu-home:nth-last-child(odd) {
+  grid-column: 1 / -1;
 }
 
 /* The Panel that shows: the bar and the fill of what is next in the calendar. */
