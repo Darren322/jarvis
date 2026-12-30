@@ -38,7 +38,7 @@ Darren, 2026-12-30: "I feel like jarvis and the ui shld know the existence of my
 
 ## Notes
 
-Darren, 2026-12-30: "and also the notes sync too". Understood as: the notes and plans Jarvis writes are plain text files in a `Notes` and a `Plans` folder of OpenCloud, so they are on his phone, and what he changes there Jarvis reads the next time. To confirm with him: not the iPhone's own Notes app, which OpenCloud does not reach.
+Darren, 2026-12-30: "and also the notes sync too". Understood as: the notes and plans Jarvis writes are plain text files in a `Notes` and a `Plans` folder of OpenCloud, so they are on his phone, and what he changes there Jarvis reads the next time. He means his Obsidian notes ("i mean for obsidian tho"): one vault, a folder of Markdown files, kept in OpenCloud. On the Mac the OpenCloud app can keep the folder in step. On the iPhone, whether Obsidian can use it is to be tested first: probably through the Remotely Save plugin over WebDAV, with an app token, as the simple login is off.
 
 - Jarvis reads a note again before he changes it, and never writes over a change made on the phone: he keeps both and says so.
 - What is in a note is not part of the yes for organizing: it stays at home.
