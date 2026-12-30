@@ -92,19 +92,26 @@ const NO_PLACE: &[&str] = &[
     "the", "a", "an", "case", "this", "that", "it", "general", "jarvis",
 ];
 
-/// How a question about what is good somewhere starts, besides [`PLACE_OPENERS`].
-const FUN_OPENERS: &[&str] = &["what's", "tell", "show", "is", "are"];
+/// How else it starts: "show me what to do in Korea", "is there anything fun in".
+const MORE_OPENERS: &[&str] = &["what's", "tell", "show", "is", "are"];
 const FUN: &[&str] = &["fun", "famous", "popular"];
 
 /// "What are some things I can do in Korea?", "tell me what's fun in Korea".
 fn asks_what_is_there(words: &[&str]) -> bool {
+    let words = REQUEST_LEADS
+        .iter()
+        .find_map(|lead| words.strip_prefix(*lead))
+        .unwrap_or(words);
     let does = words.windows(3).any(|three| {
         PLACE_VERBS.contains(&three[2])
             && matches!(
                 three[..2],
                 ["i" | "we", "can" | "could" | "should"]
                     | ["can" | "could" | "should", "i" | "we"]
-                    | ["things" | "places" | "anything" | "somewhere", "to"]
+                    | [
+                        "things" | "places" | "anything" | "somewhere" | "what" | "where",
+                        "to"
+                    ]
             )
     });
     let somewhere = words
@@ -113,7 +120,7 @@ fn asks_what_is_there(words: &[&str]) -> bool {
     let is_fun = words.iter().any(|word| FUN.contains(word));
     words.first().is_some_and(|first| {
         let opens = PLACE_OPENERS.contains(first);
-        (opens && does) || ((opens || FUN_OPENERS.contains(first)) && is_fun)
+        (opens || MORE_OPENERS.contains(first)) && (does || is_fun)
     }) && somewhere
 }
 

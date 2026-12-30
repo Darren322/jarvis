@@ -165,6 +165,7 @@
   {"id": "X21", "state": "search", "setup": [{"say": "is there anything fun in Korea", "reply": "I can search the web for things you can do in Korea, sir."}], "ask": "Hey Jarvis, can you show me what to do in Korea?", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]},
   {"id": "X22", "state": "search", "ask": "I'm thinking of going to Korea, any ideas?", "known_wrong": "Gemma asks back what he likes, which is fine, and searches after his answer or not", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]},
   {"id": "X23", "state": "search", "setup": [{"say": "is there anything fun in Korea", "reply": "I can search the web for things you can do in Korea, sir."}], "ask": "tell me what's fun in Korea", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]},
-  {"id": "X24", "state": "search", "ask": "Is Korea nice to visit?", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]}
+  {"id": "X24", "state": "search", "ask": "Is Korea nice to visit?", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]},
+  {"id": "X25", "state": "search", "setup": [{"say": "is there anything I can do in Korea?", "reply": "I found some great things to do in Korea, sir. You could check out Gwangjang Market for some street food."}], "ask": "Hey Jarvis, can you show me what to do in Korea?", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]}
  ]
 }

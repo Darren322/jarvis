@@ -88,6 +88,10 @@ python3 scripts/model-check/model_check.py target/release/jarvis --against befor
 
 To see the raw tool call outside the command (Jarvis never logs arguments), put a logging relay between a bench copy and the model server for that one run. Point `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_HEALTH_URL` at it, and stop it when done. The 2026-11-26 relay is described in timers ticket 04.
 
+## Trying a change on the Pi before it is installed
+
+Darren asked for this on 2026-12-30: a search passed on the Mac and failed on the Pi three times. Before asking for his yes to install, send the commits as a bundle to `/tmp/jarvis-dev.bundle` and run `scripts/pi/try.sh <short hash> <questions.txt>` there. It builds them in `~/jarvis-try`, beside the live program, and asks the questions in one conversation with an empty test database and the real search. Ask as he would say it, several in a row, with follow-ups. Install the program that was tried (`~/jarvis-try/target/release/jarvis`), not a new build. It has no screen and no voice: say so in the report.
+
 ## Measuring without touching Darren's data
 
 Both run on the 8 GB Pi from `~/jarvis` and need only Python's standard library:

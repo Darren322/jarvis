@@ -92,6 +92,9 @@ fn prices_opening_hours_and_news_need_the_web() {
         "tell me what's fun in Korea",
         "What's popular near Busan?",
         "Is there anything fun in Korea?",
+        "Hey Jarvis, is there anything I can do in Korea?",
+        "Hey Jarvis, can you show me what to do in Korea?",
+        "Show me where to eat near Busan",
     ] {
         assert!(needs_the_web(prompt), "{prompt}");
     }
@@ -109,6 +112,8 @@ fn prices_opening_hours_and_news_need_the_web() {
         "What can I do?",
         "I had fun in Korea",
         "Tell me something fun",
+        "Tell me what to do in the meeting",
+        "Show me what you can do",
         "Is my sister popular in Korea?",
         "What should I do in the meeting?",
         "What can I do for my mum in Korea?",
