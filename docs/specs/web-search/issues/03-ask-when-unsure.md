@@ -1,6 +1,6 @@
 # 03: Ask before searching when unsure
 
-Status: in-review (built and checked 2026-12-30; Darren hears it)
+Status: in-review (live since 2026-12-30 23:30, `a1cc55a`; Darren hears it)
 Stories: US1, US3
 Blocked by: None (01 is live)
 Traces to: W3, W10

@@ -1,6 +1,6 @@
 # 04: Search results with pictures
 
-Status: in-progress (built on 2026-12-30, not deployed; left: Google's real pictures and the drawing speed on the Pi, and Darren sees it)
+Status: in-review (live since 2026-12-30 23:30, `a1cc55a`; Darren sees it)
 Stories: US1
 Blocked by: none (03 changes `src/tools/web_search.rs` too; the coordinator joins them)
 Traces to: W2, W5, W6, W11
@@ -33,3 +33,4 @@ Darren, 2026-12-30, on the first results he saw: "the results screen seem underw
 - Layout: picture tiles, two in a row and four at once. Four were compared at 800 x 480. Cards with the words under the picture cut the second row; one large and three small made the type 15 px and broke beside the timers; a sideways strip enlarged Google's small pictures 1.5 times and needed a new gesture.
 - A result without a picture shows its text in the picture's place. One result is shown large at once; two, and the last of an odd number, fill a row.
 - The search's id is the time in milliseconds: Chromium shows an `<img>` it has seen at the same address again, so no two searches may share one.
+- 2026-12-30: tried on the Pi with real searches in a headless browser there (`scripts/pi/try_screen.py`): 8 of 8 real pictures twice, all there within 2.2 s of the question. Going back: `~/jarvis-eeb7891.bak` and `~/jarvis-ui-dist-eeb7891.bak`.

@@ -1,7 +1,7 @@
 # Searching the web
 
 Status: active
-Resume here: 01 and 03 are live since 2026-12-30. 04 (results with pictures) and a wording fix are built, not installed. Left: Darren sees the pictures and tries it by voice.
+Resume here: 01, 03 and 04 are live since 2026-12-30 23:30 (`a1cc55a`), tried on the Pi first. Left: Darren tries them by voice and by finger. An answer from the web starts after about 7 s.
 
 ## Problem Statement
 
