@@ -18,6 +18,7 @@ Run now: systemctl --user start jarvis-backup    Log: journalctl --user-unit jar
 
 To put a database back: stop Jarvis, copy the wanted file over
 ~/jarvis/data/jarvis.sqlite3 (remove its -wal and -shm files), start Jarvis.
+To put a file back: it is under users/ in the copy of the wanted day; upload it.
 """
 import argparse, datetime, os, re, shutil, sqlite3, subprocess, sys
 from pathlib import Path
@@ -25,6 +26,11 @@ from pathlib import Path
 KEPT = 30
 DATABASE_COPY = re.compile(r"jarvis-\d{4}-\d{2}-\d{2}\.sqlite3")
 FILES_COPY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# What OpenCloud (opencloud.sh) keeps beside Darren's files and makes again by
+# itself, and its bin: what he deleted is still in the older copies.
+NOT_COPIED = ["/indexes", "/uploads", "/users/*/.oc-tmp", "/users/*/.Trash"]
+# rsync's "some files vanished": deleted while it copied, which is no trouble.
+VANISHED = 24
 
 
 def copies(folder, name):
@@ -72,7 +78,10 @@ def copy_files(source, folder, day):
     # A file that did not change is shared with the last copy and takes no room.
     before = [copy for copy in copies(folder, FILES_COPY) if copy.name != day]
     shared = [f"--link-dest={before[-1]}"] if before else []
-    subprocess.run(["rsync", "-a", *shared, f"{source}/", f"{part}/"], check=True)
+    left_out = [f"--exclude={path}" for path in NOT_COPIED]
+    done = subprocess.run(["rsync", "-a", *left_out, *shared, f"{source}/", f"{part}/"])
+    if done.returncode != VANISHED:
+        done.check_returncode()
     target = folder / day
     if target.exists():
         shutil.rmtree(target)

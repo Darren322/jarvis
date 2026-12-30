@@ -5,8 +5,8 @@
 # Running it again keeps the files, the settings and the password, and takes the
 # new address.
 #
-# A trial: the files are in a folder of their own on the USB disk, not Jarvis's
-# private files; settings, index and password (`admin-password`) are in
+# The files are Darren's private folder on the USB disk, which backup.py copies
+# every night; settings, users and password (`admin-password`) are in
 # ~darrenrasp/opencloud on the SSD. It listens on this Pi alone. `tailscale serve`
 # gives it the address, for the devices in his Tailscale only:
 #   tailscale serve --bg https+insecure://127.0.0.1:9200
@@ -16,13 +16,13 @@
 #
 # To undo: tailscale serve reset; docker rm -f opencloud
 #          docker image rm opencloudeu/opencloud:9.1.2
-#          then remove ~darrenrasp/opencloud and, once looked at, $FILES
+#          then remove ~darrenrasp/opencloud. $FILES is his: it stays.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 URL=${1:?the https address}
 IMAGE=opencloudeu/opencloud:9.1.2
 DIR=/home/darrenrasp/opencloud
-FILES=/mnt/photos/jarvis/opencloud-test
+FILES=/mnt/photos/jarvis/files
 HOST=${URL#https://}
 mountpoint -q /mnt/photos || { echo "the USB disk is not mounted" >&2; exit 1; }
 
