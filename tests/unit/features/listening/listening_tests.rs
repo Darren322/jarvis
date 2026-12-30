@@ -119,6 +119,23 @@ async fn limits_match_the_spec_in_bytes() {
     assert_eq!(MIN_RECORDING_BYTES, 9_600);
 }
 
+#[test]
+fn a_past_is_whole_samples_of_at_most_two_seconds() {
+    let cases = [
+        (Duration::ZERO, 0),
+        (Duration::from_micros(62), 0),
+        (Duration::from_micros(63), 2),
+        (Duration::from_secs(1), 32_000),
+        (Duration::from_micros(1_999_938), 63_998),
+        (Duration::from_secs(2), 64_000),
+        (Duration::from_micros(2_000_063), 64_000),
+        (Duration::MAX, 64_000),
+    ];
+    for (past, bytes) in cases {
+        assert_eq!(past_bytes(past), bytes, "{past:?}");
+    }
+}
+
 #[tokio::test]
 async fn stopping_early_returns_what_was_read_and_ends_the_recorder() {
     let fixture = Fixture::new("stop");

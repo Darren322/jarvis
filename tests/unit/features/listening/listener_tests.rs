@@ -9,7 +9,7 @@ use wiremock::{
 };
 
 use super::*;
-use crate::config::SpeechToTextConfig;
+use crate::{config::SpeechToTextConfig, features::listening::Sound};
 
 /// For tests that do not look at the "recording started" signal.
 fn unobserved() -> oneshot::Sender<()> {
@@ -159,5 +159,52 @@ async fn a_server_failure_is_a_transcription_error() {
             ListenError::Transcription(SpeechToTextError::Server { .. })
         ),
         "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_listen_from_the_past_sends_what_the_open_microphone_already_heard() {
+    let server = server_answering(text_reply("what time is it")).await;
+    let (_dir, recorder) = fake_recorder("head -c 20000 /dev/zero\nexec sleep 30");
+    let listener = listener(recorder, &server);
+    let mut observer = listener.observe();
+    let (stop, stopped) = oneshot::channel::<()>();
+
+    let owner = listener.keep_open(async {
+        let _ = stopped.await;
+    });
+    let listens = async {
+        let mut bytes = 0;
+        while bytes < 20_000 {
+            match observer.next().await {
+                Some(Sound::Chunk(chunk)) => bytes += chunk.len(),
+                other => panic!("{other:?}"),
+            }
+        }
+        // The stop is already signalled, so only the past can give it sound.
+        let now = listener
+            .listen(std::future::ready(()), unobserved(), unobserved())
+            .await;
+        let past = listener
+            .listen_from(
+                Duration::from_secs(2),
+                std::future::ready(()),
+                unobserved(),
+                unobserved(),
+            )
+            .await;
+        let _ = stop.send(());
+        (now, past)
+    };
+    let ((), (now, past)) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(owner, listens)
+    })
+    .await
+    .expect("the listens should end");
+
+    assert_eq!(now.expect("listening succeeds"), Heard::DidntCatch);
+    assert_eq!(
+        past.expect("listening succeeds"),
+        Heard::Text("what time is it".to_owned())
     );
 }

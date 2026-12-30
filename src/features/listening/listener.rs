@@ -3,10 +3,12 @@
 //! Nothing here knows about the terminal. The caller decides when recording
 //! stops and what to show; this only turns a stop signal into text.
 
+use std::time::Duration;
+
 use thiserror::Error;
 use tokio::sync::{broadcast, oneshot};
 
-use super::{AudioChunk, CaptureError, Recorder};
+use super::{AudioChunk, CaptureError, Observer, Recorder, Recording};
 use crate::clients::speech_to_text::{SpeechToText, SpeechToTextError, Transcript};
 
 /// What a finished listen produced.
@@ -46,6 +48,26 @@ impl Listener {
         self.recorder.tap()
     }
 
+    /// Keeps the microphone open until `stop` completes; see
+    /// [`Recorder::keep_open`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "wake-word 04 runs the owner in app.rs")
+    )]
+    pub(crate) async fn keep_open(&self, stop: impl Future<Output = ()>) {
+        self.recorder.keep_open(stop).await;
+    }
+
+    /// A new observer of everything the open microphone hears; see
+    /// [`Recorder::observe`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "wake-word 04 feeds the detector with it")
+    )]
+    pub(crate) fn observe(&self) -> Observer {
+        self.recorder.observe()
+    }
+
     /// Probes the speech-to-text server once.
     pub(crate) async fn health_check(&self) -> Result<(), SpeechToTextError> {
         self.speech_to_text.health_check().await
@@ -57,16 +79,43 @@ impl Listener {
     /// is done and the request is about to start, so the caller can show that stage;
     /// it is dropped unsent when there is nothing to transcribe.
     ///
-    /// Safe to drop at any `.await`: dropping during recording kills the recorder,
-    /// and dropping during transcription only stops waiting for the server, which may
-    /// still be working. The audio lives in memory for the length of this call.
+    /// Safe to drop at any `.await`: dropping during recording kills the recorder
+    /// that the recording started (the owner's keeps running), and dropping during
+    /// transcription only stops waiting for the server, which may still be
+    /// working. The recording lives in memory for the length of this call.
     pub(crate) async fn listen(
         &self,
         stop: impl Future<Output = ()>,
         recording_started: oneshot::Sender<()>,
         transcribing: oneshot::Sender<()>,
     ) -> Result<Heard, ListenError> {
-        let recording = match self.recorder.record(stop, recording_started).await {
+        let recording = self.recorder.record(stop, recording_started);
+        self.transcribe(recording, transcribing).await
+    }
+
+    /// `listen`, for a recording that begins up to `past` ago; see
+    /// [`Recorder::record_from`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "wake-word 04 records from the past after a wake")
+    )]
+    pub(crate) async fn listen_from(
+        &self,
+        past: Duration,
+        stop: impl Future<Output = ()>,
+        recording_started: oneshot::Sender<()>,
+        transcribing: oneshot::Sender<()>,
+    ) -> Result<Heard, ListenError> {
+        let recording = self.recorder.record_from(past, stop, recording_started);
+        self.transcribe(recording, transcribing).await
+    }
+
+    async fn transcribe(
+        &self,
+        recording: impl Future<Output = Result<Recording, CaptureError>>,
+        transcribing: oneshot::Sender<()>,
+    ) -> Result<Heard, ListenError> {
+        let recording = match recording.await {
             Ok(recording) => recording,
             Err(CaptureError::TooShort { .. }) => return Ok(Heard::DidntCatch),
             Err(error) => return Err(error.into()),
