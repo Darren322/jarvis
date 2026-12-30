@@ -1344,6 +1344,34 @@ fn the_model_request_timeout_outlasts_every_deadline_that_relies_on_it() {
     assert!(backstop > super::RUN_DEADLINE);
 }
 
+#[tokio::test]
+async fn only_the_first_request_of_a_search_names_the_tool_and_the_label_goes() {
+    let turns = vec![
+        vec![
+            MockStreamEvent::tool_call("call_close", "close_panel", json!({})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        streamed_text("Jarvis: Try Busan.", Usage::new()),
+    ];
+    let (run, requests) = run_with_screen(
+        "Fun in Korea?",
+        ToolUse::Search,
+        Some(&ShownPanel::Stats),
+        &[],
+        turns,
+    )
+    .await;
+
+    let noted = "Fun in Korea?\n\n(Call web_search for this. It also shows the results on the \
+                 screen.)\n\n(On your screen now: the stats.)";
+    assert_eq!(messages(&requests[0]), [Message::user(noted)]);
+    assert_eq!(messages(&requests[1])[0], Message::user("Fun in Korea?"));
+    assert_eq!(run.response.output(), "Try Busan.");
+    let kept = run.response.messages().expect("the run's messages");
+    assert_eq!(kept[0], Message::user("Fun in Korea?"));
+    assert_eq!(kept.last(), Some(&Message::assistant("Try Busan.")));
+}
+
 /// One run with `screen` on the screen: the finished run and what the model was
 /// sent. The model is scripted to answer `turns`.
 async fn run_with_screen(

@@ -164,7 +164,7 @@ impl ConversationSession {
     /// after one promise in the conversation Gemma repeats it. The archive keeps
     /// the turn.
     pub(crate) fn drop_unsearched_exchange(&mut self, prompt: &str) {
-        self.history.drop_last_if_asked(prompt);
+        self.history.drop_last_if_asked(&Message::user(prompt));
     }
 
     /// When `recall_mode` is `Search`, retrieves bounded memory once and sends it as

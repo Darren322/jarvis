@@ -307,34 +307,14 @@ fn only_the_last_exchange_is_dropped_for_its_search_and_only_if_it_asked_that() 
     history.record_success(Some(&exchange(1)), &[], None, false);
     history.record_success(Some(&exchange(3)), &[], None, true);
 
-    history.drop_last_if_asked("question 1");
+    history.drop_last_if_asked(&user_message("question 1"));
     assert_eq!(history.stored_messages().len(), 6, "not the last one");
 
-    history.drop_last_if_asked("question 3");
+    history.drop_last_if_asked(&user_message("question 3"));
     assert_eq!(history.stored_messages(), exchange(1), "with its tool call");
     assert!(!history.holds_answer_not_to_recall());
 
-    history.drop_last_if_asked("question 1");
-    history.drop_last_if_asked("question 1");
+    history.drop_last_if_asked(&user_message("question 1"));
+    history.drop_last_if_asked(&user_message("question 1"));
     assert_eq!(history.stored_messages(), Vec::<Message>::new());
-}
-
-#[test]
-fn an_exchange_is_dropped_with_the_note_its_prompt_was_sent_with() {
-    for (sent, is_dropped) in [
-        ("question\n\n(Call web_search for this.)", true),
-        ("question and more", false),
-        ("another question", false),
-    ] {
-        let mut history = History::default();
-        let exchange = [
-            user_message(sent),
-            Message::assistant("I will look that up."),
-        ];
-        history.record_success(Some(&exchange), &[], None, false);
-
-        history.drop_last_if_asked("question");
-
-        assert_eq!(history.stored_messages().is_empty(), is_dropped, "{sent}");
-    }
 }

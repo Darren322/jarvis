@@ -1,4 +1,5 @@
 mod error;
+mod name_label;
 mod note_facts;
 mod policy;
 mod policy_hook;
@@ -31,6 +32,7 @@ use crate::tools::{
 };
 
 pub(crate) use error::AssistantError;
+use name_label::TurnText;
 pub(crate) use note_facts::FactExtractor;
 pub(crate) use run_report::{
     AssistantRun, AssistantRunError, CallUsage, ModelStage, RunReport, ToolStageOutcome,
@@ -52,7 +54,8 @@ const REMARK_NOTE: &str = "\n\n(Just chatting, no timer needed: reply with one s
 
 /// Follows a prompt that is to be searched for (`ToolUse::Search`). A forced call may
 /// be any tool, and llama.cpp ignores the name of one: for "can you show me what to do
-/// in Korea?" Gemma built a panel of her own (seen on the Pi on 2026-12-30).
+/// in Korea?" Gemma built a panel of her own (seen on the Pi on 2026-12-30). As the
+/// screen's note, it goes on the first request only and is not kept: the call is made.
 const SEARCH_NOTE: &str =
     "\n\n(Call web_search for this. It also shows the results on the screen.)";
 
@@ -154,8 +157,7 @@ impl ToolUse {
     fn prompt_for_model(self, prompt: &str) -> String {
         match self {
             Self::Remark => format!("{prompt}{REMARK_NOTE}"),
-            Self::Search => format!("{prompt}{SEARCH_NOTE}"),
-            Self::Offered | Self::Required | Self::Forbidden => prompt.to_owned(),
+            Self::Offered | Self::Search | Self::Required | Self::Forbidden => prompt.to_owned(),
         }
     }
 }
@@ -287,11 +289,15 @@ impl Assistant {
             Ok(Ok(mut response)) => {
                 // The next request will not hold these memories, so its history must
                 // not point to them. They already end the cached prompt before here.
-                // Nor may it say what was on the screen.
-                if (!documents.is_empty() || screen.is_some())
+                // Nor may it say what was on the screen, or ask for a search again.
+                if (!documents.is_empty() || screen.is_some() || tools == ToolUse::Search)
                     && let Some(asked) = response.messages.as_mut().and_then(|m| m.first_mut())
                 {
                     *asked = Message::user(tools.prompt_for_model(prompt));
+                }
+                name_label::remove_from_text(&mut response.output);
+                if let Some(messages) = response.messages.as_mut() {
+                    name_label::remove_from_messages(messages);
                 }
                 finalize_response(response, observer, started_at.elapsed())
             }
@@ -390,17 +396,18 @@ impl Assistant {
             1 => RECALL_NOTE_FOR_ONE,
             _ => RECALL_NOTE,
         };
-        let (prompt, later_prompt) = match screen {
-            Some(panel) => {
-                let without = Message::user(format!("{asked}{recall_note}"));
-                let note = screen_note(panel);
-                (
-                    format!("{asked}{note}{recall_note}"),
-                    Some((request_history.len(), without)),
-                )
-            }
-            None => (format!("{asked}{recall_note}"), None),
-        };
+        let mut first_note = String::new();
+        if tools == ToolUse::Search {
+            first_note.push_str(SEARCH_NOTE);
+        }
+        if let Some(panel) = screen {
+            first_note.push_str(&screen_note(panel));
+        }
+        let later_prompt = (!first_note.is_empty()).then(|| {
+            let without = Message::user(format!("{asked}{recall_note}"));
+            (request_history.len(), without)
+        });
+        let prompt = format!("{asked}{first_note}{recall_note}");
         self.agent
             .runner(prompt)
             .tool_context(context)
@@ -467,11 +474,15 @@ async fn consume_stream(
     deltas: mpsc::Sender<AssistantTextDelta>,
 ) -> Result<PromptResponse, AssistantError> {
     let mut final_response = None;
+    let mut turn_text = TurnText::default();
 
     while let Some(item) = stream.next().await {
         match item {
             Ok(MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Text(text))) => {
-                send_text_deltas(&deltas, &text.text).await?
+                if let Some(text) = turn_text.push(text.text) {
+                    send_text_deltas(&deltas, &text).await?;
+                }
+                continue;
             }
             Ok(MultiTurnStreamItem::FinalResponse(response)) => {
                 final_response = Some(response);
@@ -481,6 +492,10 @@ async fn consume_stream(
                 // provider metadata are structured events, not visible text.
             }
             Err(error) => return Err(AssistantError::Stream(error)),
+        }
+        // Anything but text ends what the turn says.
+        if let Some(text) = turn_text.end() {
+            send_text_deltas(&deltas, &text).await?;
         }
     }
 

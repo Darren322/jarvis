@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use rig_core::message::{Message, UserContent};
+use rig_core::message::Message;
 
 use crate::storage::SourceId;
 
@@ -52,32 +52,17 @@ pub(super) enum Recorded {
     Cleared(&'static str),
 }
 
-/// Whether `message` is `prompt`, alone or before a note in brackets.
-fn asks(message: &Message, prompt: &str) -> bool {
-    let Message::User { content } = message else {
-        return false;
-    };
-    let Some(UserContent::Text(text)) = content.first() else {
-        return false;
-    };
-    text.text
-        .strip_prefix(prompt)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with("\n\n("))
-}
-
 impl History {
     pub(super) fn clear(&mut self) {
         self.batches.clear();
     }
 
-    /// Drops the last whole batch, if `prompt` is what it asked, with or without the
-    /// notes that follow a prompt.
-    pub(super) fn drop_last_if_asked(&mut self, prompt: &str) {
+    /// Drops the last whole batch, if `prompt` is what it asked.
+    pub(super) fn drop_last_if_asked(&mut self, prompt: &Message) {
         if self
             .batches
             .back()
-            .and_then(|batch| batch.messages.first())
-            .is_some_and(|message| asks(message, prompt))
+            .is_some_and(|batch| batch.messages.first() == Some(prompt))
         {
             self.batches.pop_back();
         }
