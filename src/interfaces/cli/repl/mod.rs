@@ -66,7 +66,7 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// `board` is what "show the board" reads.
 /// `unprompted`, when given, is what Jarvis tells without being asked: while idle
 /// and after everything else (speaks-first S7), and the summary of the day at the
-/// first tap of the morning, before it listens (speaks-first 03).
+/// first tap or call of the day, before it listens (speaks-first 03).
 /// `code` answers questions about Jarvis's code, when a key switches that on.
 /// `internet` is what "are you online?" asks; `None` for a session that checks
 /// nothing.
@@ -963,7 +963,7 @@ fn available<S>(speech: &mut Option<S>, speech_available: bool) -> Option<&mut S
     }
 }
 
-/// Before the first listen of the morning, by tap or by name, says what the day
+/// Before the first listen of the day, by tap or by name, says what the day
 /// holds (speaks-first 03).
 async fn morning_summary_first<S, P>(
     unprompted: &mut Option<Unprompted>,

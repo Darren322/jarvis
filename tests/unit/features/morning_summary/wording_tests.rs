@@ -286,3 +286,53 @@ fn a_panel_names_8_events_and_counts_from_9_on() {
     assert_eq!(nine[6], "10:00 AM, Thing 6");
     assert_eq!(nine[7], "and 2 more");
 }
+
+/// The first tap can come late (Darren, 2026-12-30: "no matter what time").
+#[test]
+fn later_in_the_day_the_greeting_fits_and_only_what_is_left_is_told() {
+    let events = || vec![timed("Dentist", "10:00"), timed("Dinner", "19:00")];
+    let cases = [
+        (
+            "11:59",
+            events(),
+            "Good morning, sir. You have one thing today, at seven.",
+        ),
+        (
+            "12:00",
+            events(),
+            "Good afternoon, sir. You have one thing left today, at seven.",
+        ),
+        (
+            "17:59",
+            events(),
+            "Good afternoon, sir. You have one thing left today, at seven.",
+        ),
+        (
+            "18:00",
+            events(),
+            "Good evening, sir. You have one thing left today, at seven.",
+        ),
+        (
+            "19:30",
+            events(),
+            "Good evening, sir. You have one thing left today.",
+        ),
+        (
+            "20:30",
+            events(),
+            "Good evening, sir. Nothing more is planned today.",
+        ),
+        (
+            "12:20",
+            vec![],
+            "Good afternoon, sir. Nothing more is planned today.",
+        ),
+    ];
+    for (time, events, expected) in cases {
+        assert_eq!(
+            summary(Some(&read(events)), 0, &at(time)).0,
+            expected,
+            "{time}"
+        );
+    }
+}

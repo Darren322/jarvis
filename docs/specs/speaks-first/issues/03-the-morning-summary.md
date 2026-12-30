@@ -7,7 +7,7 @@ Assignee: Claude (Sonnet agent)
 Owns: src/features/morning_summary/**, src/features/event_warnings/**, src/features/unasked/**, src/features/mod.rs, src/interfaces/cli/repl/mod.rs, src/app.rs, their tests
 Traces to: S3, S5, S9, P4, P9
 
-**What to build:** at the first tap on the Orb between 8:00 and noon Jarvis says a summary of the day, and then listens as the tap asked.
+**What to build:** at the first tap or call of the day Jarvis says a summary of the day, and then listens as the tap asked.
 
 ## Rules
 - Once a day, also after a restart: it is recorded as said, with the key `summary:<date>`, before it is spoken. A day is a local day.
@@ -20,7 +20,7 @@ Traces to: S3, S5, S9, P4, P9
 
 ## Acceptance criteria
 - [x] P4: at 8:40 with two events, the summary, and then listening.
-- [x] 7:59 and 12:00 give none; 8:00 and 11:59 do.
+- [x] 3:59 gives none; 4:00, 12:20 and 23:59 do (until 2026-12-30: 8:00 to noon).
 - [x] A second tap the same day, and one after a restart, give none; the next day does.
 - [x] No events, one event, only all-day events, events already over, and no read today each give the right words.
 - [x] With speech off it is only shown, and the tap still listens.
@@ -33,3 +33,4 @@ Traces to: S3, S5, S9, P4, P9
   - A tap that interrupts an answer counts as the first tap; a tap during the summary is dropped; a tap before the first calendar read uses up the day's summary without events.
   - The board gets 500 ms. If it takes longer, that day's cards are left out with a warning.
   - Not proven here: the wiring with a real Google read, the 500 ms on the Pi, and that the voice has ended before the microphone opens.
+- 2026-12-30: Darren's first tap came at 12:20 and brought no summary, as built. He then chose "first tap/first speak no matter what time". From noon on the greeting is "Good afternoon" or, from 18:00, "Good evening", and it tells what is left. Before 4:00 there is none (Claude's choice).

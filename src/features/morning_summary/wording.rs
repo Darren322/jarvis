@@ -9,7 +9,9 @@ use orb_protocol::{BuiltPanel, MAX_LIST_ITEMS, MAX_PART_TEXT_CHARS, PanelPart};
 use crate::clients::google_calendar::{CalendarEvent, EventTime};
 use crate::features::event_warnings::{LastRead, SCREEN_TIME, in_words, shown_title, spoken};
 
-const GREETING: &str = "Good morning, sir.";
+/// From these local hours on it is no longer morning, and no longer afternoon.
+const AFTERNOON_FROM_HOUR: i8 = 12;
+const EVENING_FROM_HOUR: i8 = 18;
 const PANEL_TITLE: &str = "Today";
 /// `Wednesday 30 December`, over the day's events.
 const PANEL_DAY: &str = "%A %-d %B";
@@ -25,7 +27,7 @@ pub(super) fn summary(
     now: &Zoned,
 ) -> (String, Option<BuiltPanel>) {
     let left = read.and_then(|read| left_today(read, now));
-    let mut line = GREETING.to_owned();
+    let mut line = greeting(now).to_owned();
     if let Some(left) = &left {
         line.push(' ');
         line.push_str(&of_events(left, now));
@@ -36,6 +38,14 @@ pub(super) fn summary(
     }
     let panel = left.and_then(|left| panel(&left, now));
     (line, panel)
+}
+
+fn greeting(now: &Zoned) -> &'static str {
+    match now.hour() {
+        ..AFTERNOON_FROM_HOUR => "Good morning, sir.",
+        AFTERNOON_FROM_HOUR..EVENING_FROM_HOUR => "Good afternoon, sir.",
+        EVENING_FROM_HOUR.. => "Good evening, sir.",
+    }
 }
 
 /// The events of today that are not over, in order of start. `None` when the
@@ -67,10 +77,14 @@ fn left_today<'a>(read: &'a LastRead, now: &Zoned) -> Option<Vec<&'a CalendarEve
 }
 
 /// How many there are, and when the first of those still to begin does. With one
-/// already under way that is the next one, not the first.
+/// already under way that is the next one, not the first. After noon some may be
+/// over, so it speaks of what is left.
 fn of_events(left: &[&CalendarEvent], now: &Zoned) -> String {
+    let is_morning = now.hour() < AFTERNOON_FROM_HOUR;
+    let today = if is_morning { "today" } else { "left today" };
     let things = match left.len() {
-        0 => return "Nothing is planned today.".to_owned(),
+        0 if is_morning => return "Nothing is planned today.".to_owned(),
+        0 => return "Nothing more is planned today.".to_owned(),
         1 => "one thing".to_owned(),
         count => format!("{} things", in_words(count)),
     };
@@ -81,7 +95,7 @@ fn of_events(left: &[&CalendarEvent], now: &Zoned) -> String {
         })
     };
     let Some(next) = starts().filter(|&start| start > now.timestamp()).min() else {
-        return format!("You have {things} today.");
+        return format!("You have {things} {today}.");
     };
     let time = spoken(next.to_zoned(now.time_zone().clone()).time());
     let is_under_way = starts().any(|start| start <= now.timestamp());
@@ -90,7 +104,7 @@ fn of_events(left: &[&CalendarEvent], now: &Zoned) -> String {
         (1, false) => "",
         (_, false) => "the first ",
     };
-    format!("You have {things} today, {which}at {time}.")
+    format!("You have {things} {today}, {which}at {time}.")
 }
 
 fn of_cards(waiting: u32) -> String {

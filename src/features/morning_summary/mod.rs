@@ -1,5 +1,5 @@
-//! The first tap on the Orb between 8:00 and noon tells Darren what the day holds
-//! (speaks-first 03).
+//! The first tap or call of the day, whenever it comes, tells Darren what the day
+//! holds (speaks-first 03).
 //!
 //! It makes no request and runs no model (S5): the events are the last ones the
 //! event warnings read, and the cards are those of the work board. Once a day is
@@ -16,12 +16,11 @@ use tokio::{sync::watch, task::JoinError, time::timeout};
 use crate::error_chain::error_chain;
 use crate::features::board::{Board, BoardRead, UnreadReason};
 use crate::features::event_warnings::LastRead;
-use crate::features::unasked::{QUIET_UNTIL_HOUR, SayingKey, Unasked};
+use crate::features::unasked::{SayingKey, Unasked};
 
-/// The first local hour in which a tap brings the summary: when the quiet ends.
-const FROM_HOUR: i8 = QUIET_UNTIL_HOUR;
-/// From this local hour on a tap brings none.
-const UNTIL_HOUR: i8 = 12;
+/// The local hour in which a day begins. A tap after midnight and before it still
+/// belongs to the evening, and must not take the summary of the day to come.
+const DAY_BEGINS_HOUR: i8 = 4;
 /// The longest a tap waits for the board's files to be read.
 const BOARD_DEADLINE: Duration = Duration::from_millis(500);
 
@@ -59,13 +58,13 @@ enum BoardLeftOut {
 }
 
 impl Unprompted {
-    /// The summary this tap brings, or `None` outside the morning and once one
+    /// The summary this tap brings, or `None` before `DAY_BEGINS_HOUR` and once one
     /// was said today. It is noted as said before it is returned, so after a
     /// crash it may be lost but is never said twice. Dropped while the board is
     /// read, nothing is noted.
     pub(crate) async fn morning_summary(&mut self, board: &Board) -> Option<MorningSummary> {
         let now = self.unasked.now()?;
-        if !(FROM_HOUR..UNTIL_HOUR).contains(&now.hour()) {
+        if now.hour() < DAY_BEGINS_HOUR {
             return None;
         }
         let key = SayingKey(format!("summary:{}", now.date()));

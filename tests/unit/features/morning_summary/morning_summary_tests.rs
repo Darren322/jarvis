@@ -123,12 +123,13 @@ fn waiting_board(count: usize) -> (TempDir, Board) {
 }
 
 #[tokio::test]
-async fn a_tap_brings_the_summary_from_8_until_noon() {
+async fn a_tap_brings_the_summary_at_any_hour_of_the_day_which_begins_at_4() {
     for (time, is_due) in [
-        ("07:59:59", false),
-        ("08:00:00", true),
-        ("11:59:59", true),
-        ("12:00:00", false),
+        ("00:00:00", false),
+        ("03:59:59", false),
+        ("04:00:00", true),
+        ("12:20:00", true),
+        ("23:59:59", true),
     ] {
         let clock = SetClock::at(30, time);
         let mut unprompted = open(&clock, None, None).await;
@@ -177,6 +178,18 @@ async fn a_second_tap_gets_none_and_the_next_day_does() {
         unprompted.morning_summary(&no_board()).await.is_some(),
         "the next day"
     );
+}
+
+/// Up late, he still hears it in the morning.
+#[tokio::test]
+async fn a_tap_after_midnight_does_not_take_the_next_mornings_summary() {
+    let clock = SetClock::at(30, "20:00:00");
+    let mut unprompted = open(&clock, None, None).await;
+    assert!(unprompted.morning_summary(&no_board()).await.is_some());
+    clock.set(31, "00:30:00");
+    assert!(unprompted.morning_summary(&no_board()).await.is_none());
+    clock.set(31, "09:00:00");
+    assert!(unprompted.morning_summary(&no_board()).await.is_some());
 }
 
 #[tokio::test]

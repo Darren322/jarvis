@@ -30,7 +30,7 @@ pub(crate) const BETWEEN_SAYINGS: Duration = Duration::from_secs(10 * 60);
 
 /// The first hour of the day in which Jarvis may speak unasked: before it, from
 /// midnight on, he only shows (S4).
-pub(crate) const QUIET_UNTIL_HOUR: i8 = 8;
+const QUIET_UNTIL_HOUR: i8 = 8;
 
 /// How often the clock is read while nothing is due, so a thing is told at most
 /// this long after its time. Only memory is read.
