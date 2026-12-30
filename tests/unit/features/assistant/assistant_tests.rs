@@ -1345,7 +1345,7 @@ fn the_model_request_timeout_outlasts_every_deadline_that_relies_on_it() {
 }
 
 #[tokio::test]
-async fn only_the_first_request_of_a_search_names_the_tool_and_the_label_goes() {
+async fn both_requests_of_a_search_name_the_tool_and_the_label_goes() {
     let turns = vec![
         vec![
             MockStreamEvent::tool_call("call_close", "close_panel", json!({})),
@@ -1362,13 +1362,14 @@ async fn only_the_first_request_of_a_search_names_the_tool_and_the_label_goes() 
     )
     .await;
 
-    let noted = "Fun in Korea?\n\n(Call web_search for this. It also shows the results on the \
-                 screen.)\n\n(On your screen now: the stats.)";
-    assert_eq!(messages(&requests[0]), [Message::user(noted)]);
-    assert_eq!(messages(&requests[1])[0], Message::user("Fun in Korea?"));
+    let asked = "Fun in Korea?\n\n(Call web_search for this. It also shows the results on the \
+                 screen.)";
+    let first = format!("{asked}\n\n(On your screen now: the stats.)");
+    assert_eq!(messages(&requests[0]), [Message::user(first)]);
+    assert_eq!(messages(&requests[1])[0], Message::user(asked));
     assert_eq!(run.response.output(), "Try Busan.");
     let kept = run.response.messages().expect("the run's messages");
-    assert_eq!(kept[0], Message::user("Fun in Korea?"));
+    assert_eq!(kept[0], Message::user(asked));
     assert_eq!(kept.last(), Some(&Message::assistant("Try Busan.")));
 }
 

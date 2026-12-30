@@ -57,15 +57,16 @@ impl History {
         self.batches.clear();
     }
 
-    /// Drops the last whole batch, if `prompt` is what it asked.
-    pub(super) fn drop_last_if_asked(&mut self, prompt: &Message) {
-        if self
+    /// Drops the last whole batch, if `prompt` is what it asked, and says whether it did.
+    pub(super) fn drop_last_if_asked(&mut self, prompt: &Message) -> bool {
+        let asked_it = self
             .batches
             .back()
-            .is_some_and(|batch| batch.messages.first() == Some(prompt))
-        {
+            .is_some_and(|batch| batch.messages.first() == Some(prompt));
+        if asked_it {
             self.batches.pop_back();
         }
+        asked_it
     }
 
     /// Splits the stored messages before the last whole batch: `(earlier, latest)`.
