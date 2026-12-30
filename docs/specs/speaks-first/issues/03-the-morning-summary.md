@@ -1,6 +1,6 @@
 # 03: The morning summary
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30 01:06, `fbb818f`, at any hour since `2179945`; Darren hears the summary)
 Stories: US2
 Blocked by: None (01 and 02 are joined in the working tree)
 Assignee: Claude (Sonnet agent)

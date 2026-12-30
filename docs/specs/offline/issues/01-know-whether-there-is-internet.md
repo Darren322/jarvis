@@ -1,6 +1,6 @@
 # 01: Know whether there is internet
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30 01:06, `fbb818f`; Darren asks "Are you online?")
 Stories: US1, US2
 Blocked by: None
 Assignee: Claude (Sonnet agent)

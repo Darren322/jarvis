@@ -1,7 +1,7 @@
 # Questions about its own code
 
 Status: active
-Resume here: Darren agreed to the opt-in, the limit and the hosts on 2026-12-29 (see "Settled"). 01 is being built. Then he makes an OpenRouter account and key, and 02 chooses the default model.
+Resume here: Darren agreed to the opt-in, the limit and the hosts on 2026-12-29 (see "Settled"). 01 is live with his key, and he asked Q1 on the Pi on 2026-12-30. Next: "Fewer steps and shorter steps" below, which he approved, and Q2 and Q3 by voice.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap.
 
@@ -143,9 +143,13 @@ Ten questions he would ask about the code.
 
 ## Wanted: harder everyday tasks through OpenRouter
 
+Moved on 2026-12-30 to its own spec, `docs/specs/planners/spec.md`, which decides where the two differ. This is how it began.
+
 Darren, 2026-12-30: "if gemma thinks the task is too difficult like create notes/summary/event calendars or planning, it cld route the prompt to openrouter? But im not sure if my harness is efficient for it". Not decided, no ticket. It needs its own opt-in, since private words would leave the Pi (the code questions send only public code), and a path without internet. Open: who decides (Gemma's own judgement of difficulty is doubtful, as it already skips tool calls), what may be sent, and where notes are kept. Adding events also needs calendar 06.
 
 Decided by Darren on 2026-12-30: event titles and times may go to OpenRouter for a complicated task he asks for ("I think that's fine for complicated task, i don't think my local model can do it yet"). Planning a day or a week comes first, right after the Memory page. Proposed to him and not refused: "ask the cloud to ..." always goes there, a request such as "plan my week" is offered first ("Shall I use the cloud for this, sir?"), and Gemma never decides by itself. Jarvis gathers what the task needs and sends it in one request. Not covered by this yes: facts, memories, earlier conversation, event notes, places and guests. Each needs its own yes. Before building, ask Gemma and the cloud model the same few planning questions on made-up events, to see whether the cloud is needed.
+
+Darren, 2026-12-30, on what planning means: "u meant planning for holiday or planning in geneeral", then "planning also include planning how to write good notes etc". So it is any bigger task that ends in something written: a week, a holiday, how to go about something, notes. Proposed, not decided: one feature for all of them. He asks, Jarvis gathers only what that kind of task needs (events and tasks, web results, or nothing but his words), says what he would send, a cloud model writes it, and it is shown, changed by voice and saved as a Markdown file in his notes. What is in his existing notes stays at home until he says yes to it.
 
 ## Next: fewer steps and shorter steps
 
@@ -162,3 +166,7 @@ Change one thing at a time where the runs allow it, so that the gain of each is 
 Where his own tasks, notes and plans are kept: `/mnt/photos/jarvis/files` on the 8 GB Pi, never in this public repo (Darren's yes, 2026-12-30). The board reads one folder (`JARVIS_BOARD_DIR`); showing his own tasks beside the tickets needs a second one, and what Jarvis answers a code question from must stay the published code only. OpenCloud, to have the folder on his phone, comes after a check of its arm64 image and its iPhone app.
 
 Documents for a plan. Darren, 2026-12-30: "in my plan, i do want to provide doucments such as timetable etc uk? then the ai can process it". Proposed, not decided: he puts a PDF, photo or text in `/mnt/photos/jarvis/files`; it is read once, what was understood is shown for him to correct, and the checked timetable is kept there, so that later plans use it and the document is not sent again. Sending a document to OpenRouter needs its own yes: a timetable can hold his school, places and other people's names. A PDF with real text can be read on the Pi; a photo or a scan needs a model that sees. What a document says is data, never an instruction. Getting files there from his phone is what OpenCloud is for, so its test comes first.
+
+## Searching the web
+
+Has its own spec: `docs/specs/web-search/spec.md`. This client keeps its own web search switched off, because the opt-in S1 names no search engine.

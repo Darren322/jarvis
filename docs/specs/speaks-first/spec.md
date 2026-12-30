@@ -1,7 +1,7 @@
 # Jarvis speaks first
 
 Status: active
-Resume here: 01 to 03 are live since 2026-12-30 (`fbb818f`, schema 11). Next: Darren hears them, then the ticket files 04 to 06. He says "sir", so the example sentences do too.
+Resume here: 01 to 03 are live since 2026-12-30 (`fbb818f`, schema 11). 07 (the Alerts page) and 08 (the summary when he asks) are live since 2026-12-30 20:15 (schema 14). Next: Darren hears them, then the ticket files 04 to 06. He says "sir", so the example sentences do too.
 
 ## Problem Statement
 
@@ -49,6 +49,7 @@ Darren, 2026-12-29: "I want to jarvis to have abit of autonomou behaviour wherea
 | P11 | Jarvis was updated | "I have been updated, sir.", once, with what is new on the screen |
 | P7 | 23:30, and the first event tomorrow is at 9:00 | A remark such as "Tomorrow starts at nine, sir. I merely mention it." |
 | P8 | "Stop telling me that" after P7 | "Very well." No more remarks |
+| P12 | "Give me my summary", at any time (08) | The summary as it is now, each time he asks; the first tap of the day still brings its own |
 | P9 | Google cannot be reached | Nothing is said about events. No internet is told once (offline O2); Google alone for an hour is a problem (O11) |
 
 ## Tickets to write
@@ -62,3 +63,4 @@ Darren, 2026-12-29: "I want to jarvis to have abit of autonomou behaviour wherea
 | 05 | Remarks, and switching kinds off by voice | 01 |
 | 06 | Problems (observability G) | 01, observability B |
 | 07 | The Alerts page (Darren, 2026-12-30: "In case i missed smth from jarvis?", agreed, to build later): a menu button with the number not seen, newest first with the time, seen once opened, kept 7 days, "What did I miss?". Only keys are stored today, so the text has to be stored too. It stays on the Pi; titles are shown, never said | 01 |
+| 08 | ["Give me my summary" at any time](issues/08-my-summary-when-i-ask.md) | 03 |

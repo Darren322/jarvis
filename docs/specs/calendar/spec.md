@@ -1,7 +1,7 @@
 # Google Calendar
 
 Status: active
-Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Darren's own questions work (03). 07 (the ring) is live since `bbcfcb1`. 08 (the whole month) is live since 2026-12-29 (`4cbf525`). Left: he sees the Panels (04, 07, 08). For later: dates ("on January 5th") and adding events (06).
+Resume here: live on the real Jarvis since 2026-12-29 (`eb741d7`). Darren's own questions work (03). 07 (the ring) is live since `bbcfcb1`. 08 (the whole month) is live since 2026-12-29 (`4cbf525`). Left: he sees the Panels (04, 07, 08). 09 (months and dates by voice) is live since 2026-12-30 20:15; he tries it. For later: adding events (06).
 
 Drafted 2026-12-28, settled with Darren on 2026-12-29. Tickets are in `issues/`; their `Status:` lines are the progress record.
 
@@ -86,3 +86,7 @@ Ticket [08](issues/08-a-month-on-the-screen.md):
 - A swipe or an arrow goes to the next or the previous month, and a tap on a day lists its events.
 - Each month is read when it is opened, so Google gets only the dates looked at (Q2). Nothing is remembered (Q4).
 - It needs a new view in the protocol: a calendar Panel holds one week today. By voice, months stay out for now (05).
+
+## Further than next week by voice (wanted)
+
+Darren, 2026-12-30: "jarvis can't look further than 1 week in the calendar?" By voice the `calendar` tool knows days up to next week, `next_event`, and a search for one named event 60 days ahead; months are only on the screen (08). He said yes the same day: ticket [09](issues/09-months-and-dates-by-voice.md). It holds: "next month", a named month, and a date such as "January 5th", within the 24 months the screen allows. It changes what Gemma sees, so it needs the model check on the Pi.

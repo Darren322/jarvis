@@ -1,6 +1,6 @@
 # Turn reports
 
-Status: active
+Status: done
 Resume here: every ticket is done and deployed (`e4d8e1d`). First audio in `/report` was checked on the Pi on 2026-12-29. Nothing is left.
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 8. Tickets are in `issues/`; their `Status:` lines are the progress record.

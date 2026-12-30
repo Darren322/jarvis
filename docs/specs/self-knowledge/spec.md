@@ -1,6 +1,6 @@
 # Jarvis knows itself
 
-Status: active
+Status: done
 Resume here: 01 to 04 are done and live on the real Jarvis since 2026-12-29 (`eb741d7`).
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren settled Q1 to Q4 on 2026-12-29 ("lets do whatever u suggest, and yes to your qns to the tickets").

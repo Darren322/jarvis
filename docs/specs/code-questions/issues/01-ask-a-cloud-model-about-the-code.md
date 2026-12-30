@@ -1,6 +1,6 @@
 # 01: Ask a cloud model about the code
 
-Status: ready-for-human (Darren asks Q1 to Q3 after the update)
+Status: ready-for-human (live; Q1 worked for Darren on 2026-12-30, Q2 and Q3 are left)
 Stories: US1, US2
 Blocked by: None
 Assignee: Claude (Sonnet agent)

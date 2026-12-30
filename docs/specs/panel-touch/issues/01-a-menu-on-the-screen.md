@@ -1,6 +1,6 @@
 # 01: A menu on the screen
 
-Status: ready-for-human (Darren tries it on the real screen, after the update)
+Status: done (live since 2026-12-29, `bbcfcb1`; the sidebar of 02 replaced this menu, and is what Darren tries)
 Assignee: Claude (the coordinator for Rust, an Opus agent for `ui/`)
 Blocked by: work-board 02, calendar 07
 

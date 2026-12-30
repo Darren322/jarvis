@@ -1,7 +1,7 @@
 # Seeing what Jarvis does
 
 Status: active
-Resume here: 01 (the exporter) is live and off. 02, the Activity page, is being built since 2026-12-30: Darren asked for it first. Then the span for each turn (its notes are in the Comments of 01). Jaeger on the Pi (O2) is approved and not installed. O9 to O11 come after. G is ticket 06 of speaks-first.
+Resume here: 01 (the exporter) is live and off. 02 (the Activity page, `aa8cd8a`) and 03 (the backup on the Stats page, `2a809de`) are live since 2026-12-30. Next: the span for each turn (its notes are in the Comments of 01). Jaeger on the Pi (O2) is approved and not installed. O9 to O11 come after. G is ticket 06 of speaks-first.
 
 ## Problem Statement
 

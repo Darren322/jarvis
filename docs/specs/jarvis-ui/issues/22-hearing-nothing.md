@@ -1,6 +1,6 @@
 # 22: Hearing nothing is not a sentence
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30 01:06, `fbb818f`; Darren makes a silent recording)
 Stories: US1
 Blocked by: None
 Assignee: Claude (Sonnet agent)

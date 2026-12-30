@@ -1,6 +1,6 @@
 # 01: The one place that decides
 
-Status: in-review
+Status: done (live since 2026-12-30 01:06, `fbb818f`; it is heard through 02 and 03)
 Stories: US1, US2, US3, US4
 Blocked by: None
 Assignee: Claude (coordinator)

@@ -1,6 +1,6 @@
 # 01: The exporter and its allowed list
 
-Status: in-review
+Status: done (live since 2026-12-30 01:06, `fbb818f`, switched off; Jaeger and its cost are the next ticket of this spec)
 Stories: US1, US2
 Blocked by: None
 Assignee: Claude (Sonnet agent)

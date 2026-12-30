@@ -1,7 +1,7 @@
 # Jarvis changes itself
 
 Status: active
-Resume here: Darren chose the wording loop first (2026-12-29): L1, L3, L4 and L5 are settled. 01 is built and joined to `dev`; its first round on the Pi is next, then 02 adds GEPA (Darren wants it). L2 (questions from "that was wrong") and code changes by voice (A to D) still need a grilling: how the Pi reaches the Mac, and three changes he would ask for.
+Resume here: Darren chose the wording loop first (2026-12-29): L1, L3, L4 and L5 are settled. 01 and 02 (GEPA) are built. GEPA ran twice on the Pi on 2026-12-29 and found nothing wrong to work on: it needs harder questions, from what Darren heard go wrong. 03 (GEPA on the Pi) is not started. L2 (questions from "that was wrong") and code changes by voice (A to D) still need a grilling: how the Pi reaches the Mac, and three changes he would ask for.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. Darren agreed to planning it around Claude Code on the Mac (2026-12-29); the rest is a recommendation for the grilling. Ticket files are written after it, so the ticket table is only a proposed split.
 

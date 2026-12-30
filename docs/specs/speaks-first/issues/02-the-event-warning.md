@@ -1,6 +1,6 @@
 # 02: Read the calendar by itself, and warn of an event
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30 01:06, `fbb818f`; Darren hears a warning)
 Stories: US1
 Blocked by: 01 (only for the wiring)
 Assignee: Claude (Sonnet agent)
