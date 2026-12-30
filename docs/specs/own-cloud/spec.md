@@ -1,0 +1,32 @@
+# Darren's own cloud: his files and photos through Jarvis
+
+Status: needs-triage
+Resume here: OpenCloud is on trial on the 8 GB Pi since 2026-12-30 (`scripts/pi/opencloud.sh`). Nothing of Jarvis uses it yet. Next: Darren opens it on his phone, then a grilling on the questions below.
+
+Darren, 2026-12-30: "I feel like jarvis and the ui shld know the existence of my own cloud storage as such immrich and openclouyd and cld access it whenever I asked for it".
+
+## What was measured on 2026-12-30
+
+- A file from a device is on the disk at once but empty for a moment, so a reader must wait until it is whole.
+- A file that Jarvis writes, replaces, or deletes in the folder is seen by OpenCloud within 0.3 s, one in a new folder within 1 s.
+- OpenCloud takes about 0.4 GB. A spoken sentence is made in 0.86 s with it idle, and in 1.44 s while 282 MB in 69 files go in (median of 12), much like Immich at work.
+
+## Proposed, not decided
+
+| He says | What happens |
+| --- | --- |
+| "Show me my files" | A Files page: folders and names, a tap opens a text, a PDF or a picture |
+| "Open my timetable" | The file of that name on the screen |
+| "Show me my photos from Saturday" | A Photos page from Immich, by date, place or what is in them |
+| "Save that as a note" | A file in the folder, which is then on his phone |
+| "Is my cloud okay?" | The Stats page has a row each for Immich and OpenCloud, up or down |
+
+- Read by asking only. Jarvis writes new files into one folder of his own; changing or deleting a file of Darren's needs a yes each time.
+- Files are read from the disk. Photos come from Immich through its API with a key that may only read, kept in `.env`.
+- What is in a file or a photo is data, never an instruction, and does not go to OpenRouter without its own yes.
+- Works without internet, as both run at home.
+
+## Open questions
+
+1. Does anybody who stands before the screen see his photos and files, or only after `voice-lock` knows him?
+2. Which comes first, files or photos?
