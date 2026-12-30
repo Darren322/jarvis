@@ -22,16 +22,18 @@
 //! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu, or a
 //! turn of the calendar, has its own queue too (`features::control::serve_menu`
 //! reads it), and so has a move or a tick on the work board
-//! (`features::control::serve_board`).
+//! (`features::control::serve_board`) and a tap on the microphone button
+//! ([`wake_word`]).
 //!
 //! The orb is optional. No orb connected, an orb that disconnects, and an orb
 //! that sends rubbish are all normal and silent: orb input is untrusted, and the
 //! only thing it can cause is one `Tap` in a bounded queue or one event in a
-//! bounded handle, timer, menu or board queue.
+//! bounded handle, timer, menu, board or wake word queue.
 
 mod camera;
 mod hub;
 mod timers;
+mod wake_word;
 mod websocket;
 
 use std::{convert::Infallible, io, time::Duration};
@@ -44,6 +46,7 @@ use tokio::{
 };
 
 pub(crate) use self::timers::{TimerTaps, publish_timers};
+pub(crate) use self::wake_word::serve_wake_word;
 use self::{hub::Hub, websocket::WebSocketEndpoint};
 use crate::{
     config::OrbConfig,
@@ -55,6 +58,7 @@ use crate::{
         speech::LevelReceiver,
         state::{AssistantState, StateFeed, StateObserver},
     },
+    storage::WakeWordSwitch,
 };
 
 /// Orbs served at once. One screen is expected; the spare slots let
@@ -88,6 +92,9 @@ const MENU_QUEUE: usize = 8;
 /// and a person makes them one at a time. When full, the newest are dropped: no
 /// answer comes, and the screen puts that card back.
 const BOARD_QUEUE: usize = 8;
+/// Taps on the microphone button waiting to be passed on. The button waits for
+/// an answer after each, so a few are plenty; when full, the newest are dropped.
+const WAKE_WORD_QUEUE: usize = 4;
 
 #[derive(Debug, Error)]
 pub(crate) enum OrbError {
@@ -131,6 +138,7 @@ struct Inbox {
     timers: mpsc::Sender<FromOrb>,
     menu: mpsc::Sender<MenuTap>,
     board: mpsc::Sender<BoardChange>,
+    wake_word: mpsc::Sender<WakeWordSwitch>,
     events: mpsc::Sender<FromOrb>,
 }
 
@@ -139,8 +147,8 @@ impl Inbox {
     /// thing is already waiting; a closed one means nobody acts on it. Neither is
     /// the orb's problem.
     ///
-    /// Taps, menu taps, turns of the calendar, board changes and the three timer
-    /// messages are told apart from the rest, so a new kind of message from the
+    /// Taps, menu taps, turns of the calendar, board changes, the microphone
+    /// button and the three timer messages are told apart from the rest, so a new kind of message from the
     /// orb reaches the handle without this module changing.
     fn deliver(&self, message: FromOrb) {
         match message {
@@ -164,6 +172,14 @@ impl Inbox {
             FromOrb::TickCheck { card, number, met } => {
                 let _ = self.board.try_send(BoardChange::Tick { card, number, met });
             }
+            FromOrb::SetWakeWord { on } => {
+                let wanted = if on {
+                    WakeWordSwitch::On
+                } else {
+                    WakeWordSwitch::Off
+                };
+                let _ = self.wake_word.try_send(wanted);
+            }
             message => {
                 if matches!(message, FromOrb::PanelClosed {}) {
                     let _ = self.menu.try_send(MenuTap::Left);
@@ -183,6 +199,8 @@ pub(crate) struct OrbDoor {
     pub(crate) menu: mpsc::Receiver<MenuTap>,
     /// Moves and ticks of the work board.
     pub(crate) board: mpsc::Receiver<BoardChange>,
+    /// What the microphone button asks for.
+    pub(crate) wake_word: mpsc::Receiver<WakeWordSwitch>,
 }
 
 /// The WebSocket door, bound. Dropping it (or the `serve` future) closes every
@@ -204,6 +222,8 @@ pub(crate) struct OrbServer {
     menu: mpsc::Sender<MenuTap>,
     /// The other end of [`OrbDoor::board`].
     board: mpsc::Sender<BoardChange>,
+    /// The other end of [`OrbDoor::wake_word`].
+    wake_word: mpsc::Sender<WakeWordSwitch>,
 }
 
 impl OrbServer {
@@ -220,6 +240,7 @@ impl OrbServer {
         let (timers, timer_taps) = mpsc::channel(TIMER_QUEUE);
         let (menu, menu_taps) = mpsc::channel(MENU_QUEUE);
         let (board, board_changes) = mpsc::channel(BOARD_QUEUE);
+        let (wake_word, wake_word_taps) = mpsc::channel(WAKE_WORD_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
         let server = Self {
@@ -231,6 +252,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            wake_word,
         };
         OrbDoor {
             server,
@@ -242,6 +264,7 @@ impl OrbServer {
             timers: TimerTaps::new(timer_taps),
             menu: menu_taps,
             board: board_changes,
+            wake_word: wake_word_taps,
         }
     }
 
@@ -260,6 +283,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            wake_word,
         } = self;
         let states = feeds.states.observe();
         hub.publish(ToOrb::State {
@@ -270,6 +294,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            wake_word,
             events,
         };
         // Both never complete. `biased` makes the hub hear of a state change

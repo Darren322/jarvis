@@ -37,7 +37,9 @@ mod rule;
 mod service;
 
 pub(crate) use call::{CallRecording, Came, NextStep};
-pub(crate) use service::{CallService, Calls, NameHeard, calls};
+pub(crate) use service::{
+    Answer, CallService, Calls, NameHeard, SwitchHandle, Switched, WakeWordStatus, calls,
+};
 
 #[cfg(test)]
 #[path = "../../../tests/unit/features/wake_word/pretend.rs"]

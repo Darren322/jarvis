@@ -1,7 +1,7 @@
 use std::{net::SocketAddr, num::NonZeroU32, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use orb_protocol::{BoardCardId, BoardColumnName, CalendarMonth, MenuPanel};
+use orb_protocol::{BoardCardId, BoardColumnName, CalendarMonth, MenuPanel, WakeWordStatus};
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async, connect_async,
@@ -61,6 +61,7 @@ pub(super) async fn serving_with<T>(
         timers: mut timer_taps,
         menu: mut menu_taps,
         board: _board_changes,
+        wake_word: _wake_word_taps,
     } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
         states: &states,
@@ -579,6 +580,7 @@ struct Queues {
     timers: mpsc::Receiver<FromOrb>,
     menu: mpsc::Receiver<MenuTap>,
     board: mpsc::Receiver<BoardChange>,
+    wake_word: mpsc::Receiver<WakeWordSwitch>,
     events: mpsc::Receiver<FromOrb>,
 }
 
@@ -587,6 +589,7 @@ fn inbox() -> (Inbox, Queues) {
     let (timers, timer_queue) = mpsc::channel(TIMER_QUEUE);
     let (menu, menu_queue) = mpsc::channel(MENU_QUEUE);
     let (board, board_queue) = mpsc::channel(BOARD_QUEUE);
+    let (wake_word, wake_word_queue) = mpsc::channel(WAKE_WORD_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
         Inbox {
@@ -594,6 +597,7 @@ fn inbox() -> (Inbox, Queues) {
             timers,
             menu,
             board,
+            wake_word,
             events,
         },
         Queues {
@@ -601,6 +605,7 @@ fn inbox() -> (Inbox, Queues) {
             timers: timer_queue,
             menu: menu_queue,
             board: board_queue,
+            wake_word: wake_word_queue,
             events: event_queue,
         },
     )
@@ -751,4 +756,52 @@ async fn the_timer_queue_holds_this_many_messages_and_the_next_is_dropped_withou
         })
         .await;
     }
+}
+
+#[test]
+fn the_microphone_button_goes_to_its_own_queue_which_drops_the_newest_when_full() {
+    let (inbox, mut queues) = inbox();
+
+    // One more than fits; delivering never waits.
+    for on in [false, true, false, true, false] {
+        inbox.deliver(FromOrb::SetWakeWord { on });
+    }
+
+    let mut kept = Vec::new();
+    while let Ok(wanted) = queues.wake_word.try_recv() {
+        kept.push(wanted);
+    }
+    use WakeWordSwitch::{Off, On};
+    assert_eq!(kept, [Off, On, Off, On]);
+    assert!(queues.taps.try_recv().is_err() && queues.timers.try_recv().is_err());
+    assert!(queues.menu.try_recv().is_err() && queues.events.try_recv().is_err());
+    assert!(queues.board.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_client_is_told_after_the_timers_whether_he_listens_for_his_name() {
+    serving(async |served| {
+        let mut first = Browser::connect(served.address).await;
+        assert_eq!(first.read().await, state(OrbState::Idle));
+        let messages = [
+            ToOrb::WakeWord {
+                status: WakeWordStatus::On,
+            },
+            timer_list(&[1]),
+            ToOrb::WakeWord {
+                status: WakeWordStatus::Failed,
+            },
+        ];
+        for message in &messages {
+            served.handle.to_orb.send(message.clone()).await.unwrap();
+            assert_eq!(first.read().await, Read::Message(message.clone()));
+        }
+
+        let mut late = Browser::connect(served.address).await;
+        assert_eq!(late.read().await, state(OrbState::Idle));
+        assert_eq!(late.read().await, Read::Message(messages[1].clone()));
+        assert_eq!(late.read().await, Read::Message(messages[2].clone()));
+        assert_eq!(late.read().await, Read::Quiet);
+    })
+    .await;
 }

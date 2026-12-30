@@ -374,7 +374,8 @@ impl PanelInbox {
             | FromOrb::ConfirmTimer { .. }
             | FromOrb::RejectTimer { .. }
             | FromOrb::MoveCard { .. }
-            | FromOrb::TickCheck { .. } => {}
+            | FromOrb::TickCheck { .. }
+            | FromOrb::SetWakeWord { .. } => {}
         }
     }
 

@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 11;
+pub(super) const SCHEMA_VERSION: i64 = 12;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -65,6 +65,10 @@ const MIGRATE_V9_TO_V10: &str = include_str!("migrations/v10.sql");
 /// one row per key and way of telling, so nothing is said twice after a restart.
 const MIGRATE_V10_TO_V11: &str = include_str!("migrations/v11.sql");
 
+/// v12 keeps whether Darren wants Jarvis to listen for his name (wake-word 05),
+/// `wake_word_switch`: at most one row, and without it he does.
+const MIGRATE_V11_TO_V12: &str = include_str!("migrations/v12.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -117,6 +121,9 @@ pub(super) fn initialize(
     }
     if version < 11 {
         transaction.execute_batch(MIGRATE_V10_TO_V11)?;
+    }
+    if version < 12 {
+        transaction.execute_batch(MIGRATE_V11_TO_V12)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

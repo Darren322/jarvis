@@ -448,3 +448,62 @@ fn the_name_is_known_as_speech_to_text_spells_it() {
         assert_eq!(from_the_name(&said), None, "{other}");
     }
 }
+
+#[test]
+fn the_fixed_requests_switch_listening_for_the_name_with_the_usual_polite_words() {
+    use crate::storage::WakeWordSwitch::{Off, On};
+
+    let switches = [
+        ("/name on", On),
+        ("/name off", Off),
+        ("stop listening for your name", Off),
+        ("Stop listening for your name.", Off),
+        ("don't listen for your name", Off),
+        ("Don’t listen for your name, please.", Off),
+        ("do not listen for your name", Off),
+        ("Jarvis, stop listening for your name now.", Off),
+        (
+            "Hey, Jarvis, please stop listening for your name, Jarvis.",
+            Off,
+        ),
+        ("Can you stop listening for your name?", Off),
+        ("Could you please stop listening for your name?", Off),
+        ("listen for your name", On),
+        ("Start listening for your name!", On),
+        ("Okay, would you listen for your name again please?", On),
+    ];
+    for (line, switch) in switches {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::ListenForName(switch),
+            "{line}"
+        );
+    }
+
+    let ordinary = [
+        "stop listening",
+        "Stop listening to me.",
+        "don't listen",
+        "listen for my name",
+        "I told him to stop listening for your name",
+        "stop listening for your name when the TV is on",
+        "why did you stop listening for your name?",
+        "do you listen for your name?",
+        "when I say so, listen for your name",
+    ];
+    for line in ordinary {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+
+    for line in ["/name", "/name maybe", "/name on please"] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Usage("Use /name on or /name off."),
+            "{line}"
+        );
+    }
+}

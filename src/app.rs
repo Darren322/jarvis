@@ -50,7 +50,9 @@ use crate::interfaces::cli::{
     presentation::{StatePublishing, TerminalPresenter},
     repl::run_input_loop,
 };
-use crate::interfaces::orb::{OrbDoor, OrbFeeds, OrbServer, TAP_QUEUE, publish_timers};
+use crate::interfaces::orb::{
+    OrbDoor, OrbFeeds, OrbServer, TAP_QUEUE, publish_timers, serve_wake_word,
+};
 use crate::tools::{self, calendar::CalendarAccess, system_status_tool::AnswerReports};
 
 /// The ALSA recording program; tests substitute a fake script.
@@ -247,16 +249,18 @@ impl App {
         let states = StateFeed::new();
         let (mic_levels, mic_level) = watch::channel(0.0);
         let (tap_sender, tap_receiver) = mpsc::channel(TAP_QUEUE);
-        let (orb, orb_handle, timer_taps, menu_taps, board_changes) = match self.open_orb() {
-            Some(door) => (
-                Some(door.server),
-                Some(door.handle),
-                Some(door.timers),
-                Some(door.menu),
-                Some(door.board),
-            ),
-            None => (None, None, None, None, None),
-        };
+        let (orb, orb_handle, timer_taps, menu_taps, board_changes, wake_word_taps) =
+            match self.open_orb() {
+                Some(door) => (
+                    Some(door.server),
+                    Some(door.handle),
+                    Some(door.timers),
+                    Some(door.menu),
+                    Some(door.board),
+                    Some(door.wake_word),
+                ),
+                None => (None, None, None, None, None, None),
+            };
         // The terminal, the menu and the screen's changes work on one board.
         let board = Board::new(self.board_config.dir.clone(), session.board_repository());
         let taps = match orb {
@@ -321,6 +325,8 @@ impl App {
         let stats_to_orb = orb_handle.as_ref().map(|handle| handle.to_orb.clone());
         // The timers go only to an orb too: the screen's strip is where they show.
         let timers_to_orb = stats_to_orb.clone();
+        // The microphone button is on the screen.
+        let wake_word_to_orb = stats_to_orb.clone();
         // The camera films only for an orb: without a screen nobody would see it.
         let films_for_orb = orb_handle.is_some();
         let dashboard_timeout = self.panel_config.dashboard_timeout;
@@ -474,12 +480,31 @@ impl App {
             }
         };
 
-        // "Hey Jarvis" (wake-word): keeps the microphone open and tells the loop of
-        // each call. It gives up with one warning, and then the loop only hears taps.
+        // "Hey Jarvis" (wake-word): keeps the microphone open while that is wanted
+        // and tells the loop of each call. Off or not working, the loop only hears taps.
         let (calls, call_service) = self.wake_word_calls();
+        let screen_switch = calls.switch_handle();
+        let wake_word_repository = session.wake_word_repository();
         let listen_for_the_name = async {
             if let Some((service, config, listener)) = call_service {
-                service.run(WakeWord::load(&config.dir), listener).await;
+                service
+                    .run(
+                        async || WakeWord::load(&config.dir).await,
+                        listener,
+                        wake_word_repository,
+                        |line| eprintln!("{line}"),
+                    )
+                    .await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+        // The microphone button: without a wake word nothing is sent, so the screen
+        // shows none.
+        let serve_wake_word_screen = async {
+            if let (Some(taps), Some(switch), Some(to_orb)) =
+                (wake_word_taps, screen_switch, wake_word_to_orb)
+            {
+                serve_wake_word(taps, switch, to_orb).await;
             }
             std::future::pending::<std::convert::Infallible>().await
         };
@@ -526,6 +551,7 @@ impl App {
             never = warn_of_events => match never {},
             never = check_internet => match never {},
             never = listen_for_the_name => match never {},
+            never = serve_wake_word_screen => match never {},
         }
     }
 

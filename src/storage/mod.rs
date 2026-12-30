@@ -11,6 +11,7 @@ mod time;
 mod timers;
 mod turn_reports;
 mod unasked;
+mod wake_word;
 
 pub(crate) use archive::{ArchiveOutcome, ConversationArchive, MemoryEligibility};
 pub(crate) use board::{
@@ -29,3 +30,4 @@ pub(crate) use turn_reports::{
     SavedReport, ToolOutcome, ToolReport, TurnKind, TurnReport, TurnReportsRepository,
 };
 pub(crate) use unasked::{ToldHow, ToldRows, UnaskedRepository};
+pub(crate) use wake_word::{WakeWordRepository, WakeWordSwitch};

@@ -14,6 +14,7 @@ mod command;
 mod fact_match;
 mod memory;
 mod menu;
+mod name;
 mod online;
 mod panel;
 mod report;
@@ -28,6 +29,7 @@ pub(crate) use command::{Command, MemoryCommand, after_the_name, from_the_name, 
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;
 pub(crate) use menu::{MenuTap, serve_menu};
+pub(crate) use name::listen_for_name;
 pub(crate) use online::{CloudFeatures, online};
 pub(crate) use panel::{close_panel, show_panel, what_is_shown};
 pub(crate) use report::show_report;

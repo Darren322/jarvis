@@ -330,6 +330,9 @@ where
                         state_awaiting_idle = true;
                     }
                     Some(listener) => {
+                        // Switched off from the screen meanwhile, the microphone
+                        // closes after the recording.
+                        let _microphone = calls.hold_the_microphone();
                         listen_once(
                             listener,
                             available(speech, speech_available),
@@ -346,6 +349,8 @@ where
                 idle_work_due = true;
                 continue;
             }
+            // `heard` holds the microphone until this arm ends, after the call's
+            // recordings and before its line is handled.
             Wake::Call(heard) => {
                 // Without voice input nothing listens for the name.
                 let Some(listener) = listener else {
@@ -490,6 +495,7 @@ where
                         match listener {
                             None => presenter.notice(NOT_CONFIGURED)?,
                             Some(listener) => {
+                                let _microphone = calls.hold_the_microphone();
                                 listen_once(
                                     listener,
                                     available(speech, speech_available),
@@ -558,6 +564,17 @@ where
                             code_questions: code.is_ready(),
                         };
                         let answer = control::online(internet, configured).await;
+                        presenter.notice(answer.text())?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[answer.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
+                    Command::ListenForName(wanted) => {
+                        let answer = control::listen_for_name(&calls, wanted).await;
                         presenter.notice(answer.text())?;
                         if let Some(speech) = available(speech, speech_available) {
                             speak_lines(speech, &[answer.text()]).await;
@@ -846,6 +863,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Online
+        | Command::ListenForName(_)
         | Command::Help
         | Command::Report
         | Command::Code(_)

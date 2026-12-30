@@ -6,9 +6,10 @@
 use super::*;
 use crate::features::listening::{Observer, Sound};
 use crate::features::wake_word::{
-    self, WakeWordError,
+    self, SwitchHandle, WakeWordError, WakeWordStatus,
     pretend::{Asked, Log, MarkDetector, PretendMic, breakage, is_name_in_wav, name, quiet},
 };
+use crate::storage::WakeWordSwitch;
 
 /// Two seconds of speech.
 const SPEECH: &[u8] =
@@ -50,6 +51,8 @@ struct User<'a> {
     log: &'a Log,
     /// Everything the open microphone passes on.
     observer: Observer,
+    /// What the screen's button asks through, and reads.
+    switch: SwitchHandle,
 }
 
 impl User<'_> {
@@ -116,7 +119,9 @@ async fn run_calls<S: SpeechControl>(
     script: impl AsyncFnOnce(&mut User<'_>),
 ) -> (Vec<Shown>, usize) {
     let (calls, service) = wake_word::calls();
-    let (detector, log) = MarkDetector::new();
+    let log = Log::default();
+    let switch = calls.switch_handle().expect("there is a wake word");
+    let repository = harness.session.wake_word_repository();
     let (writer, reader) = tokio::io::duplex(8192);
     let mut input = BufReader::new(reader);
     let screen = Screen::default();
@@ -128,9 +133,10 @@ async fn run_calls<S: SpeechControl>(
     };
     let listener = harness.listener.as_ref().expect("a microphone");
     let observer = listener.observe();
+    let load = async || Ok::<_, WakeWordError>(MarkDetector::noting_in(&log));
     let serving = async {
         service
-            .run(async { Ok::<_, WakeWordError>(detector) }, listener)
+            .run(load, listener, repository, |line| eprintln!("{line}"))
             .await;
         std::future::pending::<()>().await;
     };
@@ -159,6 +165,7 @@ async fn run_calls<S: SpeechControl>(
             mic,
             log: &log,
             observer,
+            switch,
         };
         script(&mut user).await;
         driver.type_(b"/exit\n").await;
@@ -661,4 +668,229 @@ async fn in_two_breaths_the_day_is_told_before_the_question_is_heard() {
 
     assert_eq!(notices(&shown)[0], MORNING_LINE);
     assert_user_message_reached_model(&harness, QUESTION);
+}
+
+const STOP_LISTENING: &str = "Hey Jarvis, stop listening for your name.";
+const VERY_WELL: &str = "Very well, sir.";
+
+impl User<'_> {
+    async fn status_is(&self, status: WakeWordStatus) {
+        self.switch
+            .status()
+            .wait_for(|now| *now == Some(status))
+            .await
+            .expect("the service is alive");
+    }
+
+    /// Waits for the open microphone to have given its first sound.
+    async fn until_he_listens_for_his_name(&mut self) {
+        self.mic.play(&quiet(32)).await;
+        self.status_is(WakeWordStatus::On).await;
+    }
+}
+
+/// K6, and K7 with the wake word switched off; then the same after a restart.
+#[tokio::test]
+async fn told_to_stop_listening_for_his_name_he_stops_also_after_a_restart() {
+    let (mut harness, mut mic) = calling(&[STOP_LISTENING, QUESTION]).await;
+    let (tap, taps) = tap_queue();
+    let held = HeldSpeech::new();
+    held.release.add_permits(2);
+    let mut speech = Some(held.clone());
+
+    let (shown, _) = run_calls(
+        &mut harness,
+        &mut mic,
+        &mut speech,
+        taps,
+        None,
+        async |user| {
+            user.until_he_listens_for_his_name().await;
+            user.call().await;
+            user.say_something().await;
+            user.driver.wait_for_notice_containing(VERY_WELL).await;
+            user.status_is(WakeWordStatus::Off).await;
+            assert_eq!(user.mic.running(), 0, "no recorder runs at rest");
+            user.mic.unplug();
+
+            // A tap to talk works as before, with a recorder of its own.
+            tap.send(Tap).await.expect("the loop reads taps");
+            user.until_the_question_is_recorded(2).await;
+            user.say_something().await;
+            user.driver.wait_for(AssistantState::Thinking).await;
+            user.driver.wait_for(AssistantState::Idle).await;
+            assert_eq!(user.mic.running(), 0);
+        },
+    )
+    .await;
+
+    assert!(notices(&shown).contains(&VERY_WELL));
+    assert_eq!(held.said.lock().unwrap()[0], VERY_WELL);
+    assert_user_message_reached_model(&harness, QUESTION);
+
+    mic.unplug();
+    let starts = mic.starts();
+    harness.session =
+        ConversationSession::new(harness._archive_dir.path().join("conversation.sqlite3"));
+    assert!(harness.session.reset().await.is_ok());
+    run_calls(
+        &mut harness,
+        &mut mic,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        None,
+        async |user| {
+            user.status_is(WakeWordStatus::Off).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        },
+    )
+    .await;
+    assert_eq!(mic.starts(), starts, "nothing was opened");
+}
+
+#[tokio::test]
+async fn the_typed_switch_answers_what_came_of_it() {
+    let (mut harness, mut mic) = calling(&[]).await;
+
+    let (shown, _) = run_calls(
+        &mut harness,
+        &mut mic,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        None,
+        async |user| {
+            user.until_he_listens_for_his_name().await;
+            for line in ["/name on", "/name off", "/name off"] {
+                user.driver.type_(format!("{line}\n").as_bytes()).await;
+                user.driver.wait_for_notice_containing("sir").await;
+            }
+            user.mic.unplug();
+            user.driver.type_(b"listen for your name\n").await;
+            user.mic.play(&quiet(100)).await;
+            user.driver.wait_for_notice_containing("sir").await;
+            user.call().await;
+            user.driver.type_(b"/stop\n").await;
+            user.driver.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    let answers: Vec<&str> = notices(&shown)
+        .into_iter()
+        .filter(|line| line.ends_with("sir."))
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            "I am already listening for my name, sir.",
+            VERY_WELL,
+            "I had already stopped listening for my name, sir.",
+            "I am listening for my name, sir.",
+        ]
+    );
+    assert_eq!(harness.model.requests().len(), 0);
+}
+
+#[tokio::test]
+async fn switched_off_from_the_screen_during_a_call_the_call_goes_on_to_its_end() {
+    let (mut harness, mut mic) = calling(&[ONE_BREATH]).await;
+
+    run_calls(
+        &mut harness,
+        &mut mic,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        None,
+        async |user| {
+            user.until_he_listens_for_his_name().await;
+            user.call().await;
+            user.switch.ask(WakeWordSwitch::Off).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(*user.switch.status().borrow(), Some(WakeWordStatus::On));
+            assert_eq!(user.mic.running(), 1);
+
+            user.say_something().await;
+            user.driver.wait_for(AssistantState::Idle).await;
+            user.status_is(WakeWordStatus::Off).await;
+            assert_eq!(user.mic.running(), 0);
+        },
+    )
+    .await;
+
+    assert_user_message_reached_model(&harness, QUESTION);
+    assert_eq!(uploads(&harness).await.len(), 1);
+    assert_eq!(
+        mic.starts(),
+        1,
+        "the recording stayed with the one recorder"
+    );
+}
+
+/// A recording started by a tap, and one started by `/listen`.
+#[tokio::test]
+async fn switched_off_from_the_screen_during_a_recording_it_is_not_cut_short() {
+    for is_tap in [true, false] {
+        let (mut harness, mut mic) = calling(&[QUESTION]).await;
+        let (tap, taps) = tap_queue();
+
+        run_calls(
+            &mut harness,
+            &mut mic,
+            &mut None::<FailingSpeech>,
+            taps,
+            None,
+            async |user| {
+                user.until_he_listens_for_his_name().await;
+                if is_tap {
+                    tap.send(Tap).await.expect("the loop reads taps");
+                } else {
+                    user.driver.type_(b"/listen\n").await;
+                }
+                user.until_the_question_is_recorded(1).await;
+                user.switch.ask(WakeWordSwitch::Off).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                assert_eq!(user.mic.running(), 1, "tap: {is_tap}");
+                assert_eq!(uploads_so_far(&user.driver.screen), 0);
+
+                user.mic.play(SPEECH).await;
+                if is_tap {
+                    user.mic.play(&quiet(1_500)).await;
+                } else {
+                    user.driver.type_(b"\n").await;
+                }
+                user.driver.wait_for(AssistantState::Idle).await;
+                user.status_is(WakeWordStatus::Off).await;
+                assert_eq!(user.mic.running(), 0, "tap: {is_tap}");
+            },
+        )
+        .await;
+
+        assert_user_message_reached_model(&harness, QUESTION);
+        assert_eq!(mic.starts(), 1, "tap: {is_tap}");
+    }
+}
+
+/// How often a recording was sent to be transcribed, as the screen shows it.
+fn uploads_so_far(screen: &Screen) -> usize {
+    states(&screen.shown.borrow())
+        .iter()
+        .filter(|&&state| state == AssistantState::Transcribing)
+        .count()
+}
+
+#[tokio::test]
+async fn without_the_wake_word_he_says_it_is_not_set_up() {
+    let (mut harness, mic) = calling(&[]).await;
+
+    let shown = run_script(&mut harness, async |user| {
+        user.type_(b"stop listening for your name\n").await;
+        user.wait_for_notice_containing("set up").await;
+    })
+    .await;
+
+    assert_eq!(
+        notices(&shown),
+        ["Listening for my name is not set up, sir."]
+    );
+    assert_eq!(mic.starts(), 0);
 }

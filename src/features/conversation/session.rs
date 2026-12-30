@@ -15,7 +15,7 @@ use crate::storage::{
     ArchiveOutcome, BoardRepository, ConversationArchive, FactsRepository, MemoryEligibility,
     MemoryRepository, MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository,
     ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
-    UnaskedRepository,
+    UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::calendar::CalendarTool;
 
@@ -132,6 +132,13 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::unasked_repository)
+    }
+
+    /// Whether to listen for the name is kept here (wake-word 05).
+    pub(crate) fn wake_word_repository(&self) -> Option<WakeWordRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::wake_word_repository)
     }
 
     /// How each turn went, for `/report` (turn-reports 03).

@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 12);
+    assert_eq!(SCHEMA_VERSION + 1, 13);
 }
 
 #[test]
@@ -895,4 +895,57 @@ fn migrates_v10_to_v11_keeping_every_row_and_adding_what_was_told() {
             .is_err(),
         "how it was told is constrained"
     );
+}
+
+#[test]
+fn migrates_v11_to_v12_keeping_every_row_and_adding_an_empty_wake_word_switch() {
+    let mut connection = v9_database();
+    connection
+        .execute_batch(super::MIGRATE_V9_TO_V10)
+        .expect("v10 schema builds");
+    connection
+        .execute_batch(super::MIGRATE_V10_TO_V11)
+        .expect("v11 schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO unasked_told (key, how, at_unix_ms) VALUES ('event/1', 'said', 650);
+             INSERT INTO board_moves (card, place, file_said)
+             VALUES ('calendar/06-adding', 'doing', 'todo');
+             INSERT INTO timers (label, ends_at_unix_ms, created_at_unix_ms, state)
+             VALUES ('Tea', 700, 600, 'running');",
+        )
+        .expect("rows of version 11");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 11);
+    let tables = [
+        "SELECT * FROM unasked_told",
+        "SELECT * FROM board_moves",
+        "SELECT * FROM timers",
+        "SELECT * FROM turns",
+        "SELECT * FROM memories",
+        "SELECT * FROM facts",
+        "SELECT * FROM turn_reports",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    assert!(before.iter().all(|table| !table.is_empty()));
+
+    assert!(matches!(
+        initialize(&mut connection, 800).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    assert_eq!(
+        count(&connection, "SELECT COUNT(*) FROM wake_word_switch"),
+        0
+    );
+    let insert = |id: i64, is_on: i64| {
+        connection.execute(
+            "INSERT INTO wake_word_switch (id, is_on) VALUES (?1, ?2)",
+            [id, is_on],
+        )
+    };
+    assert!(insert(2, 1).is_err(), "there is one row");
+    assert!(insert(1, 2).is_err(), "it is on or off");
+    assert!(insert(1, 0).is_ok());
 }

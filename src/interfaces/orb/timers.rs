@@ -92,7 +92,8 @@ fn timer_tap(message: FromOrb) -> Option<TimerTap> {
         | FromOrb::OpenPanel { .. }
         | FromOrb::OpenMonth { .. }
         | FromOrb::MoveCard { .. }
-        | FromOrb::TickCheck { .. } => None,
+        | FromOrb::TickCheck { .. }
+        | FromOrb::SetWakeWord { .. } => None,
     }
 }
 

@@ -102,6 +102,23 @@ impl PretendMic {
         )
     }
 
+    /// How many of the recorders started are still there, a killed one that
+    /// nobody waited for included.
+    pub(crate) fn running(&self) -> usize {
+        fs::read_to_string(self.path(".starts"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|pid| {
+                std::process::Command::new("kill")
+                    .args(["-0", pid])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .expect("kill should run")
+                    .success()
+            })
+            .count()
+    }
+
     /// How often a recorder was started.
     pub(crate) fn starts(&self) -> usize {
         fs::read_to_string(self.path(".starts"))
@@ -167,16 +184,15 @@ pub(crate) struct MarkDetector {
 }
 
 impl MarkDetector {
-    pub(crate) fn new() -> (Self, Log) {
+    /// A detector as loaded once more: it goes on with the same log.
+    pub(crate) fn noting_in(log: &Log) -> Self {
         let (woke, wakes) = watch::channel(None);
-        let log = Log::default();
-        let detector = Self {
+        Self {
             generation: AtomicU64::new(0),
             woke,
             wakes,
-            log: Arc::clone(&log),
-        };
-        (detector, log)
+            log: Arc::clone(log),
+        }
     }
 
     fn note(&self, asked: Asked) {

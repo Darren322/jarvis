@@ -1,7 +1,7 @@
 use orb_protocol::PanelName;
 
 use super::{fact_match::words, timer::TimerAnswer};
-use crate::storage::{FactId, MemoryId};
+use crate::storage::{FactId, MemoryId, WakeWordSwitch};
 
 /// What one line of user input asks for. Parsed the same way whether it was
 /// typed or (later) transcribed from speech.
@@ -34,6 +34,9 @@ pub(crate) enum Command {
     /// "are you online" and its fixed variants: a check of the internet, then a
     /// fixed answer. No model call.
     Online,
+    /// `/name on`, `/name off`, "stop listening for your name" and their fixed
+    /// variants: switch "Hey Jarvis" (wake-word W5). No model call.
+    ListenForName(WakeWordSwitch),
     /// `/code <question>`: ask a cloud model about Jarvis's code. A spoken
     /// question that names the code is a `Prompt`, which the interface sends the
     /// same way (see `asks_about_the_code`).
@@ -110,6 +113,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("what can you do",  "hear it in two sentences, with the full list on the screen"),
     ("what's on the screen", "hear which panel is on the screen"),
     ("are you online",   "hear whether there is internet, and what must wait without it"),
+    ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
     ("/stop",            "stop speaking"),
@@ -144,6 +148,9 @@ pub(crate) fn parse(input: String) -> Command {
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/code" => return Command::Usage(CODE_USAGE),
         "/code-model" => return Command::CodeModel(None),
+        "/name" => return Command::Usage(NAME_USAGE),
+        "/name on" => return Command::ListenForName(WakeWordSwitch::On),
+        "/name off" => return Command::ListenForName(WakeWordSwitch::Off),
         "/memories" => return Command::Memory(MemoryCommand::List(None)),
         "/forget" => return Command::Usage(FORGET_USAGE),
         "/memory facts" => return Command::Memory(MemoryCommand::Facts),
@@ -177,6 +184,9 @@ pub(crate) fn parse(input: String) -> Command {
     if is_online_question(trimmed) {
         return Command::Online;
     }
+    if let Some(switch) = switched_by_phrase(trimmed) {
+        return Command::ListenForName(switch);
+    }
 
     if is_list_facts_phrase(trimmed) {
         return Command::Memory(MemoryCommand::Facts);
@@ -199,6 +209,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if let Some(question) = trimmed.strip_prefix("/code ") {
         return Command::Code(question.trim().to_owned());
+    }
+    if trimmed.starts_with("/name ") {
+        return Command::Usage(NAME_USAGE);
     }
     if let Some(name) = trimmed.strip_prefix("/code-model ") {
         return Command::CodeModel(Some(name.trim().to_owned()));
@@ -245,6 +258,8 @@ const FORGET_USAGE: &str = "Use /forget followed by a numeric memory ID.";
 /// `/forget <id>`; facts have their own numbers, from `/memory facts`.
 const FORGET_FACT_USAGE: &str =
     "Use /memory forget followed by a fact number from /memory facts. (Memories use /forget <id>.)";
+
+const NAME_USAGE: &str = "Use /name on or /name off.";
 
 const CODE_USAGE: &str = "Use /code followed by your question about my code.";
 
@@ -609,6 +624,31 @@ const ONLINE_PHRASES: &[&str] = &[
     "is there internet",
     "is the internet working",
 ];
+
+/// The whole requests to stop listening for the name. "Stop listening" alone is
+/// none of them: it may be about a recording or the music.
+const NAME_OFF_PHRASES: &[&str] = &[
+    "stop listening for your name",
+    "don't listen for your name",
+    "do not listen for your name",
+];
+
+/// The whole requests to listen for the name.
+const NAME_ON_PHRASES: &[&str] = &["listen for your name", "start listening for your name"];
+
+/// Whether the whole line switches listening for the name, with the usual polite
+/// words ("Jarvis, could you please stop listening for your name?").
+fn switched_by_phrase(trimmed: &str) -> Option<WakeWordSwitch> {
+    let core = question_core(trimmed);
+    let request = strip_request_prefixes(&core);
+    if NAME_OFF_PHRASES.contains(&request) {
+        Some(WakeWordSwitch::Off)
+    } else if NAME_ON_PHRASES.contains(&request) {
+        Some(WakeWordSwitch::On)
+    } else {
+        None
+    }
+}
 
 /// Words that may stand before and after one of these questions.
 const BEFORE_A_QUESTION: &[&str] = &["hey", "hi", "jarvis", "okay", "ok", "so", "please"];

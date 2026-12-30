@@ -1628,6 +1628,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
+/// {"type":"wake_word","status":"on"}
 /// {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,"storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
 /// ```
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -1672,6 +1673,11 @@ pub enum ToOrb {
     /// Every timer to show, sent on every change and when the UI connects. An
     /// empty list clears the strip.
     Timers { timers: Vec<Timer> },
+    /// Whether Jarvis listens for his name (wake-word 05): sent when the UI
+    /// connects, at every change and in answer to every
+    /// [`FromOrb::SetWakeWord`]. Never sent when listening for the name is not
+    /// set up, so the UI shows no button until one arrives.
+    WakeWord { status: WakeWordStatus },
     /// A reading of the Pi's health. A missing temperature sensor is an absent
     /// `temperature_c`, and an unreadable filesystem an absent `storage`, never 0.
     Stats {
@@ -1702,6 +1708,7 @@ pub enum ToOrb {
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
+/// {"type":"set_wake_word","on":false}
 /// ```
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -1741,6 +1748,23 @@ pub enum FromOrb {
         number: NonZeroU32,
         met: bool,
     },
+    /// Darren tapped the microphone button. `on` is what he wants, so sending
+    /// it twice does no harm. Answered with [`ToOrb::WakeWord`] even when
+    /// nothing changed.
+    SetWakeWord { on: bool },
+}
+
+/// Whether Jarvis listens for his name. On the wire: `"on"`, `"off"` or
+/// `"failed"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeWordStatus {
+    /// The microphone is kept open and the name is listened for.
+    On,
+    /// Switched off: nothing keeps the microphone open.
+    Off,
+    /// Wanted on, but the detector or the recorder does not work.
+    Failed,
 }
 
 /// A Panel the menu can open: each one Jarvis can fill without being told more.
