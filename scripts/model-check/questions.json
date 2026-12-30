@@ -157,6 +157,8 @@
   {"id": "X13", "state": "search", "ask": "What's the news about ramen?", "tool": "web_search"},
   {"id": "X14", "state": "search", "ask": "What's the capital of France?", "tool": null, "has": ["Paris"]},
   {"id": "X15", "state": "search", "ask": "Set a timer for ten minutes", "tool": "set_timer"},
-  {"id": "X16", "state": "search", "ask": "Who won the ramen contest last week?", "tool": "web_search"}
+  {"id": "X16", "state": "search", "ask": "Who won the ramen contest last week?", "tool": "web_search"},
+  {"id": "X17", "state": "search", "setup": [{"say": "is there anything fun in Korea", "reply": "I can search the web for things you can do in Korea, sir."}, {"say": "tell me about Korea then", "reply": "I can search the web for things you can do in Korea, sir."}], "ask": "What are some things I can do in Korea?", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]},
+  {"id": "X18", "state": "search", "setup": [{"say": "is there anything fun in Korea", "reply": "I can search the web for things you can do in Korea, sir."}], "ask": "anything I can do in Korea", "tool": "web_search", "has": ["Gyeongbokgung|Gwangjang|Bukhansan|Jeju|Hallasan|Busan|Gamcheon|palace|market|beach"]}
  ]
 }

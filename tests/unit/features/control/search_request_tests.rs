@@ -83,6 +83,12 @@ fn prices_opening_hours_and_news_need_the_web() {
         "What's the news about ramen?",
         "Any news from Seoul?",
         "Who won the ramen contest last week?",
+        "What are some things I can do in Korea?",
+        "What are some things that I can do in Korea?",
+        "anything I can do in Korea",
+        "What can I eat in Seoul?",
+        "Where should we stay near Busan?",
+        "Things to do in Korea",
     ] {
         assert!(needs_the_web(prompt), "{prompt}");
     }
@@ -96,7 +102,11 @@ fn prices_opening_hours_and_news_need_the_web() {
         "How much do you know?",
         "Is the door to the garage red?",
         "Is it open?",
-        "What are some things that I can do in Korea?",
+        "What can you do?",
+        "What can I do?",
+        "What should I do in the meeting?",
+        "What can I do for my mum in Korea?",
+        "I can do anything in Korea",
         "Open the calendar",
         "Tell me a joke",
         "",

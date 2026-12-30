@@ -3830,8 +3830,8 @@ fn calendar_only(calendar: bool) -> OptionalTools {
     }
 }
 
-/// Web search 01, E1 to E5: asking for a search in so many words forces a call,
-/// only with the tool and never when the run searches memory.
+/// Web search 01, E1 to E5: asking for a search in so many words, or what there is
+/// to do somewhere, forces a call, only with the tool and never when the run searches memory.
 #[test]
 fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
     let searching = RecallMode::Search(Speaker::Darren);
@@ -3858,7 +3858,7 @@ fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
     for (prompt, expected) in [
         (
             "What are some things that I can do in Korea?",
-            ToolUse::Offered,
+            ToolUse::Required,
         ),
         ("What's the capital of France?", ToolUse::Offered),
         ("What's on my calendar today?", ToolUse::Required),

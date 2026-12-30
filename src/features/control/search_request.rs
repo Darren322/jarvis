@@ -71,7 +71,49 @@ const NO_PRICE: &[&str] = &[
     "plus", "minus", "times", "percent", "you", "jarvis", "pi", "that", "this", "it",
 ];
 
-/// Whether `prompt` asks for a price, for opening hours, news or a winner, which only
+/// How a question about what there is somewhere starts.
+const PLACE_OPENERS: &[&str] = &[
+    "what",
+    "where",
+    "which",
+    "any",
+    "anything",
+    "things",
+    "places",
+    "recommend",
+    "best",
+];
+/// What one does somewhere.
+const PLACE_VERBS: &[&str] = &[
+    "do", "see", "visit", "eat", "go", "stay", "buy", "try", "drink",
+];
+/// After "in", these are no place: "in the meeting", "in case".
+const NO_PLACE: &[&str] = &[
+    "the", "a", "an", "case", "this", "that", "it", "general", "jarvis",
+];
+
+/// "What are some things I can do in Korea?", "anything to see near Busan".
+fn asks_what_is_there(words: &[&str]) -> bool {
+    let does = words.windows(3).any(|three| {
+        PLACE_VERBS.contains(&three[2])
+            && matches!(
+                three[..2],
+                ["i" | "we", "can" | "could" | "should"]
+                    | ["can" | "could" | "should", "i" | "we"]
+                    | ["things" | "places" | "anything" | "somewhere", "to"]
+            )
+    });
+    let somewhere = words
+        .windows(2)
+        .any(|pair| matches!(pair[0], "in" | "near" | "around") && !NO_PLACE.contains(&pair[1]));
+    words
+        .first()
+        .is_some_and(|first| PLACE_OPENERS.contains(first))
+        && does
+        && somewhere
+}
+
+/// Whether `prompt` asks what there is to do somewhere, for a price, for opening hours, news or a winner, which only
 /// the web knows. Gemma promised to look them up and called nothing (measured on the
 /// real model on 2026-12-30), so the caller forces a call, under the same
 /// conditions as for [`asks_to_search`].
@@ -87,6 +129,9 @@ pub(crate) fn needs_the_web(prompt: &str) -> bool {
             .position(|word| !QUESTION_OPENERS.contains(word))
             .unwrap_or(words.len());
         let is_open = |word: &&str| matches!(*word, "open" | "closed");
+        if asks_what_is_there(&words[start..]) {
+            return true;
+        }
         match &words[start..] {
             ["how", "much", "is" | "are" | "does" | "do", rest @ ..] => {
                 !rest.is_empty() && !rest.iter().any(|word| NO_PRICE.contains(word))
