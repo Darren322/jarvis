@@ -23,7 +23,6 @@ URL=${1:?the https address}
 IMAGE=opencloudeu/opencloud:9.1.2
 DIR=/home/darrenrasp/opencloud
 FILES=/mnt/photos/jarvis/opencloud-test
-ADDRESS=$(tailscale ip -4)
 HOST=${URL#https://}
 mountpoint -q /mnt/photos || { echo "the USB disk is not mounted" >&2; exit 1; }
 
@@ -41,12 +40,14 @@ if [ ! -e "$DIR/config/opencloud.yaml" ]; then
   docker run --rm "${VOLUMES[@]}" -e IDM_ADMIN_PASSWORD "$IMAGE" init --insecure true > /dev/null
 fi
 docker rm -f opencloud > /dev/null 2>&1 || true
-# The address must work from inside too: the login asks itself there. The watch
-# is what makes it notice files that Jarvis writes.
+# The address must work from inside too, as the login asks itself there, and a
+# container cannot reach this Pi's own Tailscale address. So inside, the name is
+# the container itself, on the port of https. The watch is what makes it notice
+# files that Jarvis writes.
 docker run -d --name opencloud --restart unless-stopped \
   --cpus 1 --cpu-shares 128 --oom-score-adj 950 \
-  -p 127.0.0.1:9200:9200 --add-host "$HOST:$ADDRESS" "${VOLUMES[@]}" \
-  -e OC_URL="$URL" -e OC_INSECURE=true -e PROXY_HTTP_ADDR=0.0.0.0:9200 \
+  -p 127.0.0.1:9200:443 --add-host "$HOST:127.0.0.1" "${VOLUMES[@]}" \
+  -e OC_URL="$URL" -e OC_INSECURE=true -e PROXY_HTTP_ADDR=0.0.0.0:443 \
   -e STORAGE_USERS_POSIX_ROOT=/files -e STORAGE_USERS_POSIX_WATCH_FS=true \
   -e STORAGE_USERS_ID_CACHE_STORE=nats-js-kv \
   ${OPENCLOUD_TEST_LOGIN:+-e PROXY_ENABLE_BASIC_AUTH=true} \
