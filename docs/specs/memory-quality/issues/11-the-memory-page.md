@@ -1,6 +1,6 @@
 # 11: The Memory page
 
-Status: ready-for-human (built and joined, not committed and not on the Pi)
+Status: ready-for-human (live since 2026-12-30, `2a809de`; Darren tries it)
 Blocked by: observability 02 (the same protocol, panel and menu files)
 Assignee: Claude (Rust: Sonnet agent, effort high. Screen: Opus agent, effort high)
 Owns (Rust): crates/orb-protocol/**, src/storage/**, src/features/{control,panel,conversation}/**, src/interfaces/**, src/app.rs, their tests
@@ -53,3 +53,4 @@ From the screen: `{"type":"forget_fact","id":16}`, `{"type":"restore_fact","id":
 - Only a tap can be undone, not a delete by voice. A finger's tap deletes nothing for 0.4 s after the rows have moved, so a double tap does not take the next fact too.
 - Left: with a screen, `/memory facts` opens the page and no longer prints the numbers that `/memory forget <number>` needs. When "forget ..." matches more than one, the answer still points there.
 - Left: a list that is on its way when he closes the page can open it again. The board has the same gap.
+- Live 2026-12-30: his 7 real facts came in 0.04 s. Going back needs `~/jarvis-aa8cd8a.bak` and `~/jarvis-ui-dist-aa8cd8a.bak`; the schema did not change (13).
