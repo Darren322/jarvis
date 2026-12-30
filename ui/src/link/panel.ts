@@ -5,13 +5,14 @@
 
 import { applyBoard, type BoardView, openBoard } from './board';
 import type { MonthView } from './month';
-import type { BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
+import type { ActivityPanel, BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, Stats } from './protocol';
 
 /**
  * No Panel, the stats Dashboard with its latest reading (`null` until the first
  * one arrives), the camera (its picture comes from `/camera`, not from here),
  * a built Panel with its parts and the latest reading its gauges show, the
- * calendar with its events or with a whole month, or the board with its cards and the changes Jarvis has not answered.
+ * calendar with its events or with a whole month, the board with its cards and the changes Jarvis has not answered,
+ * or his latest answers.
  */
 export type PanelView =
   | { readonly kind: 'none' }
@@ -20,7 +21,8 @@ export type PanelView =
   | { readonly kind: 'built'; readonly panel: BuiltPanel; readonly reading: Stats | null }
   | { readonly kind: 'calendar'; readonly panel: CalendarPanel }
   | { readonly kind: 'month'; readonly view: MonthView }
-  | { readonly kind: 'board'; readonly view: BoardView };
+  | { readonly kind: 'board'; readonly view: BoardView }
+  | { readonly kind: 'activity'; readonly panel: ActivityPanel };
 
 export const NO_PANEL: PanelView = { kind: 'none' };
 
@@ -38,7 +40,7 @@ function opened(panel: NamedPanel): PanelView {
  * The Panel after one message. ShowPanel opens with no reading, so a reopened
  * Dashboard never shows an old one; showing the Panel already open changes
  * nothing. ShowBuiltPanel always opens its own parts, with no reading, and
- * ShowCalendar its own events. ShowBoard opens its cards, or updates the board
+ * ShowCalendar its own events, and ShowActivity its own answers. ShowBoard opens its cards, or updates the board
  * that shows.
  * HidePanel closes it. A reading counts only while the Dashboard or a built
  * Panel shows. Returns `view` itself when nothing changes.
@@ -56,6 +58,8 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
         kind: 'board',
         view: view.kind === 'board' ? applyBoard(view.view, { type: 'sent', panel: message.panel }) : openBoard(message.panel),
       };
+    case 'show_activity':
+      return { kind: 'activity', panel: message.panel };
     case 'hide_panel':
       return NO_PANEL;
     case 'stats':
@@ -69,6 +73,7 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
         case 'calendar':
         case 'month':
         case 'board':
+        case 'activity':
           return view;
       }
   }

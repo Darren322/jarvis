@@ -4,9 +4,12 @@
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use rig_core::completion::Usage;
+
+use crate::storage::{CodeRunReport, CodeRunTokens};
 
 /// Shared by the run and whoever waits for it, so it survives a run that is
 /// dropped half way.
@@ -26,6 +29,17 @@ struct Entries {
     output_tokens: u64,
     read: BTreeSet<String>,
     matched: BTreeSet<String>,
+}
+
+impl Entries {
+    /// `None` unless every request was counted: a sum that misses one would read
+    /// as the whole cost.
+    fn tokens(&self) -> Option<CodeRunTokens> {
+        (self.steps > 0 && self.counted == self.steps).then_some(CodeRunTokens {
+            input: self.input_tokens,
+            output: self.output_tokens,
+        })
+    }
 }
 
 impl RunRecord {
@@ -68,6 +82,18 @@ impl RunRecord {
         self.entries().matched.insert(path.to_owned());
     }
 
+    /// What is kept of the question, which took `elapsed`.
+    pub(crate) fn report(&self, elapsed: Duration) -> CodeRunReport {
+        let entries = self.entries();
+        CodeRunReport {
+            model: entries.model.clone(),
+            requests: u64::try_from(entries.steps).unwrap_or(u64::MAX),
+            tokens: entries.tokens(),
+            files: entries.read.iter().cloned().collect(),
+            elapsed,
+        }
+    }
+
     /// Whether any request was made.
     pub(crate) fn sent_anything(&self) -> bool {
         self.entries().steps > 0
@@ -80,14 +106,9 @@ impl RunRecord {
             1 => "1 step".to_owned(),
             steps => format!("{steps} steps"),
         };
-        // A sum that misses a request would read as the whole cost.
-        let tokens = if entries.steps > 0 && entries.counted == entries.steps {
-            format!(
-                "{} tokens in and {} out",
-                entries.input_tokens, entries.output_tokens
-            )
-        } else {
-            "tokens unavailable".to_owned()
+        let tokens = match entries.tokens() {
+            Some(tokens) => format!("{} tokens in and {} out", tokens.input, tokens.output),
+            None => "tokens unavailable".to_owned(),
         };
         let published = match &entries.published {
             Some((commit, date)) => format!("published code {commit} of {date}"),

@@ -3,7 +3,7 @@ import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/pane
 import { openMonth } from '../../src/link/month';
 import { DECEMBER } from './months';
 import { openBoard } from '../../src/link/board';
-import type { BoardPanel, BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
+import type { ActivityPanel, BoardPanel, BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
   cpuPercent: 12.5,
@@ -134,6 +134,23 @@ test.each([
   ['a built Panel replaces the board', BOARD, build(GAUGES), BUILT_WAITING],
   ['the calendar replaces the board', BOARD, showCalendar('Today'), TODAY],
   ['HidePanel closes the board', BOARD, HIDE, NO_PANEL],
+] as const)('%s', (_, before, message, after) => {
+  expect(applyPanelMessage(before, message)).toEqual(after);
+});
+
+const activity = (answers: number): ActivityPanel => ({ today: { answers, failed: 0, averageMs: null }, answers: [] });
+const showActivity = (answers: number) => ({ type: 'show_activity', panel: activity(answers) }) as const;
+const ACTIVITY: PanelView = { kind: 'activity', panel: activity(1) };
+
+test.each([
+  ['ShowActivity opens the answers', NO_PANEL, showActivity(1), ACTIVITY],
+  ['the answers replace the Dashboard', { kind: 'stats', reading: FIRST }, showActivity(1), ACTIVITY],
+  ['the answers replace the board', BOARD, showActivity(1), ACTIVITY],
+  ['newer answers replace the ones that show', ACTIVITY, showActivity(2), { kind: 'activity', panel: activity(2) }],
+  ['a reading while the answers show is dropped', ACTIVITY, reading(FIRST), ACTIVITY],
+  ['the board replaces the answers', ACTIVITY, showBoard('Files of today'), BOARD],
+  ['the Dashboard replaces the answers', ACTIVITY, SHOW, WAITING],
+  ['HidePanel closes the answers', ACTIVITY, HIDE, NO_PANEL],
 ] as const)('%s', (_, before, message, after) => {
   expect(applyPanelMessage(before, message)).toEqual(after);
 });

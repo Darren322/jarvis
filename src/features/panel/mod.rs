@@ -1,10 +1,11 @@
 //! The panel on the orb screen: which one shows, and when it goes away.
 //!
 //! One panel shows at a time. Whatever asks for one (the `show_panel`,
-//! `build_panel` and `calendar` tools, the "show the board" phrase) or closes it
-//! (the "close it" phrase) uses a [`PanelHandle`]; the [`PanelInbox`] owns the
-//! state, sends `ShowPanel`, `ShowBuiltPanel`, `ShowCalendar`, `ShowMonth`,
-//! `ShowBoard` and `HidePanel` through the orb handle, hears `PanelClosed` and
+//! `build_panel` and `calendar` tools, the "show the board" and "show the
+//! activity" phrases) or closes it (the "close it" phrase) uses a
+//! [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
+//! `ShowBuiltPanel`, `ShowCalendar`, `ShowMonth`, `ShowBoard`, `ShowActivity`
+//! and `HidePanel` through the orb handle, hears `PanelClosed` and
 //! `PanelTouched` from the orb and hides a panel whose time is up. A touch starts
 //! that time again.
 //!
@@ -25,8 +26,8 @@
 use std::{convert::Infallible, future, time::Duration};
 
 use orb_protocol::{
-    BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel, FromOrb, MonthPanel,
-    PanelName, ToOrb,
+    ActivityPanel, BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel, FromOrb,
+    MonthPanel, PanelName, ToOrb,
 };
 use thiserror::Error;
 use tokio::{
@@ -47,13 +48,14 @@ const REQUEST_QUEUE: usize = 4;
 
 /// How long `panel` stays up, if it times out at all. A built Panel (G6), the
 /// calendar and the board time out like the stats one; the camera returns
-/// `None`: it stays until closed (jarvis-ui D8).
+/// `None`: it stays until closed (jarvis-ui D8), and so does the activity page,
+/// which is read at leisure (observability 02).
 pub(crate) fn timeout_for(panel: PanelName, dashboard_timeout: Duration) -> Option<Duration> {
     match panel {
         PanelName::Stats | PanelName::Built | PanelName::Calendar | PanelName::Board => {
             Some(dashboard_timeout)
         }
-        PanelName::Camera => None,
+        PanelName::Camera | PanelName::Activity => None,
     }
 }
 
@@ -77,6 +79,10 @@ pub(crate) enum PanelError {
     /// The board opens with its cards (`show_board`), never by name.
     #[error("the board is shown with its cards, not by name")]
     BoardByName,
+    /// The activity page opens with its answers (`show_activity`), never by
+    /// name.
+    #[error("the activity page is shown with its answers, not by name")]
+    ActivityByName,
 }
 
 /// The most of a panel's title that [`ShownPanel::described`] repeats.
@@ -97,6 +103,8 @@ pub(crate) enum ShownPanel {
     },
     /// The work board.
     Board,
+    /// The activity page.
+    Activity,
 }
 
 impl ShownPanel {
@@ -107,6 +115,20 @@ impl ShownPanel {
             Self::Built { .. } => PanelName::Built,
             Self::Calendar { .. } => PanelName::Calendar,
             Self::Board => PanelName::Board,
+            Self::Activity => PanelName::Activity,
+        }
+    }
+
+    /// Whether a model run is told that this panel shows. It is not told of the
+    /// activity page: nothing it sees changed with that page (observability 02).
+    pub(crate) const fn is_told_to_the_model(&self) -> bool {
+        match self {
+            Self::Stats
+            | Self::Camera
+            | Self::Built { .. }
+            | Self::Calendar { .. }
+            | Self::Board => true,
+            Self::Activity => false,
         }
     }
 
@@ -125,6 +147,7 @@ impl ShownPanel {
                 title => format!("the calendar, {title}"),
             },
             Self::Board => "the work board".to_owned(),
+            Self::Activity => "the activity page".to_owned(),
         }
     }
 }
@@ -176,9 +199,10 @@ pub(crate) struct PanelHandle {
 
 impl PanelHandle {
     /// Shows `panel`, replacing the one already shown. The built Panel, the
-    /// calendar and the board have no content to show by name, so asking for one
-    /// is [`PanelError::BuiltByName`], [`PanelError::CalendarByName`] or
-    /// [`PanelError::BoardByName`].
+    /// calendar, the board and the activity page have no content to show by name,
+    /// so asking for one is [`PanelError::BuiltByName`],
+    /// [`PanelError::CalendarByName`], [`PanelError::BoardByName`] or
+    /// [`PanelError::ActivityByName`].
     pub(crate) async fn show(&self, panel: PanelName) -> Result<Showing, PanelError> {
         let shown = match panel {
             PanelName::Stats => ShownPanel::Stats,
@@ -186,6 +210,7 @@ impl PanelHandle {
             PanelName::Built => return Err(PanelError::BuiltByName),
             PanelName::Calendar => return Err(PanelError::CalendarByName),
             PanelName::Board => return Err(PanelError::BoardByName),
+            PanelName::Activity => return Err(PanelError::ActivityByName),
         };
         self.open(shown, ToOrb::ShowPanel { panel }).await
     }
@@ -253,6 +278,16 @@ impl PanelHandle {
     /// Shows `board`, replacing the panel already shown, with the stats timeout.
     pub(crate) async fn show_board(&self, board: BoardPanel) -> Result<Showing, PanelError> {
         self.open(ShownPanel::Board, ToOrb::ShowBoard(board)).await
+    }
+
+    /// Shows the activity page, replacing the panel already shown, until it is
+    /// closed.
+    pub(crate) async fn show_activity(
+        &self,
+        activity: ActivityPanel,
+    ) -> Result<Showing, PanelError> {
+        self.open(ShownPanel::Activity, ToOrb::ShowActivity(activity))
+            .await
     }
 
     /// Sends the board anew to the screen that shows it. It never opens it, and

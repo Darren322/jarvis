@@ -1,10 +1,22 @@
 /**
- * Fixed Stats readings, a built Panel, calendars, boards and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards, answers and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
 
-import type { BoardCard, BoardColumn, BoardPanel, BuiltPanel, CalendarEvent, CalendarPanel, Stats, StorageSpace, Timer } from '../link/protocol';
+import type {
+  ActivityPanel,
+  Answer,
+  BoardCard,
+  BoardColumn,
+  BoardPanel,
+  BuiltPanel,
+  CalendarEvent,
+  CalendarPanel,
+  Stats,
+  StorageSpace,
+  Timer,
+} from '../link/protocol';
 
 /** About what `free -h` calls 7.9 GiB: the 8 GB Pi's total RAM. */
 const PI_RAM_TOTAL_BYTES = 8_464_105_472;
@@ -305,6 +317,177 @@ export const BOARDS: Readonly<Record<string, BoardPanel>> = {
     done: column(Array.from({ length: 12 }, (_, index) => longestCard(index % 2 === 0)), 4_294_967_295),
     bin: column(Array.from({ length: 2 }, () => longestCard(false)), 4_294_967_295),
   },
+};
+
+const FRIDAY: Answer = {
+  id: 491,
+  day: 'Today',
+  time: '2:31 PM',
+  kind: 'question',
+  outcome: 'answered',
+  asked: 'What do I have on Friday?',
+  replied: 'You have two events on Friday, sir.\nNew Year\'s Day is all day, and lunch with Mum is from 12 to 3 PM.',
+  totalMs: 8727,
+  firstSoundMs: 9100,
+  steps: [
+    { kind: 'model', ms: 1200 },
+    { kind: 'tool', name: 'Calendar', ms: 5000, outcome: 'done' },
+    { kind: 'model', ms: 2000 },
+  ],
+  code: null,
+};
+const answer = (changes: Partial<Answer>): Answer => ({ ...FRIDAY, ...changes });
+
+const CODE = answer({
+  id: 490,
+  time: '2:28 PM',
+  kind: 'code',
+  asked: 'How do your timers survive a restart?',
+  replied: 'Each timer is a row in my database, sir. When I start, I read the running ones and wait for each again. One that ended while I was off is announced at once.',
+  totalMs: 21_000,
+  firstSoundMs: null,
+  steps: [],
+  code: {
+    model: 'deepseek',
+    requests: 6,
+    inputTokens: 45_185,
+    outputTokens: 1053,
+    files: ['src/features/timers/mod.rs', 'src/storage/timers.rs', 'src/tools/timers/set_timer.rs'],
+    moreFiles: 0,
+  },
+});
+const REMINDER = answer({
+  id: 489,
+  time: '1:00 PM',
+  kind: 'reminder',
+  asked: null,
+  replied: 'Time to do work, sir.',
+  totalMs: 1340,
+  firstSoundMs: 1720,
+  steps: [{ kind: 'model', ms: 1290 }],
+});
+const FAILURE = answer({
+  id: 488,
+  time: '12:47 PM',
+  outcome: 'failed',
+  asked: "What's on this weekend?",
+  replied: null,
+  totalMs: 14_350,
+  firstSoundMs: null,
+  steps: [
+    { kind: 'model', ms: 1410 },
+    { kind: 'tool', name: 'Calendar', ms: 12_010, outcome: 'failed' },
+  ],
+});
+const STOPPED = answer({
+  id: 487,
+  time: '12:15 PM',
+  outcome: 'stopped',
+  asked: 'Tell me everything you know about the history of Penang',
+  replied: null,
+  totalMs: 3120,
+  firstSoundMs: null,
+  steps: [{ kind: 'model', ms: null }],
+});
+const CODE_OLD = answer({ ...CODE, id: 412, day: 'Yesterday', time: '9:12 PM', asked: 'Which file reads the calendar?', replied: 'That is src/tools/calendar.', totalMs: null, code: null });
+/** No question of Darren and no reply: a conversation he had forgotten. */
+const FORGOTTEN = answer({ id: 411, day: 'Yesterday', time: '8:55 PM', asked: null, replied: null, totalMs: 2210, firstSoundMs: 2600, steps: [{ kind: 'model', ms: 2180 }] });
+const UNMEASURED = answer({
+  id: 410,
+  day: 'Yesterday',
+  time: '8:40 PM',
+  asked: 'What did I say about the boiler?',
+  replied: 'You said it needs a service in January, sir.',
+  totalMs: null,
+  firstSoundMs: null,
+  steps: [{ kind: 'memory', ms: null }, { kind: 'model', ms: 1980 }, { kind: 'tool', name: 'Memory search', ms: null, outcome: 'done' }, { kind: 'model', ms: null }],
+});
+/** A step of 2 ms beside one of a minute. */
+const EXTREME = answer({
+  time: '12:59 PM',
+  asked: 'Is the Pi warm?',
+  replied: 'It is 55 degrees, sir.',
+  totalMs: 63_400,
+  firstSoundMs: 64_020,
+  steps: [
+    { kind: 'model', ms: 60_170 },
+    { kind: 'tool', name: 'Pi status', ms: 2, outcome: 'done' },
+    { kind: 'model', ms: 3200 },
+  ],
+});
+const LONG_QUESTION = words('I would like to know what is on this week, which of it is with the children, and whether there is a free evening for badminton. ', 499);
+const LONG_REPLY = words(
+  'On Monday you have the school run and the weekly planning, sir.\n\n- Tuesday: dentist at 3 PM, then swimming.\n- Wednesday is free after 5 PM.\n<b>Thursday</b> is the film night at the house of Sam. ',
+  999,
+);
+const OLDER = answer({ id: 300, day: 'Monday 28 December', time: '7:50 AM', asked: 'What time is it?', replied: 'It is ten to eight, sir.', totalMs: 1310, firstSoundMs: 1700, steps: [{ kind: 'model', ms: 1300 }] });
+/** Every text and count at its limit, and as many steps as there can be. */
+const LONGEST = answer({
+  day: 'Wednesday 30 September 2026, last week..',
+  time: 'Wednesday 12:59 PM, in the afternoon....',
+  outcome: 'failed',
+  asked: `${LONG_QUESTION}…`,
+  replied: `${LONG_REPLY}…`,
+  totalMs: 659_000,
+  firstSoundMs: 661_000,
+  steps: [
+    { kind: 'model', ms: 61_000 },
+    { kind: 'tool', name: 'Everything that is known of the calendar', ms: 299_000, outcome: 'not_finished' },
+    { kind: 'model', ms: 59_999 },
+    { kind: 'tool', name: 'Calendar', ms: 1200, outcome: 'refused' },
+    { kind: 'tool', name: 'Pi status', ms: 0, outcome: 'failed' },
+    { kind: 'model', ms: 9000 },
+  ],
+});
+const CODE_LONGEST = answer({
+  ...CODE,
+  outcome: 'stopped',
+  asked: `${LONG_QUESTION}…`,
+  replied: null,
+  code: {
+    model: words('deepseek/deepseek-v4-pro-with-reasoning:', 40),
+    requests: 12,
+    inputTokens: 1_045_185,
+    outputTokens: null,
+    files: Array.from({ length: 12 }, (_, index) => (index === 3 ? words('crates/a-very-long-folder-name/', 120) : `tests/unit/features/speech/supertonic_worker/worker_${index}_tests.rs`)),
+    moreFiles: 7,
+  },
+});
+
+const latest = (answers: readonly Answer[], today: Partial<ActivityPanel['today']> = {}): ActivityPanel => ({
+  today: { answers: 12, failed: 1, averageMs: 3400, ...today },
+  answers,
+});
+
+const MORE_QUESTIONS = ['What time is it?', 'Set a timer for 20 minutes for the pasta', 'How warm is it in here?', 'Are you online?', 'Remind me to call Mum when I am back from the shop tomorrow'];
+
+/** Each set of answers by its `activity` URL parameter. */
+export const ACTIVITIES: Readonly<Record<string, ActivityPanel>> = {
+  many: latest([
+    FRIDAY,
+    CODE,
+    REMINDER,
+    FAILURE,
+    STOPPED,
+    CODE_OLD,
+    FORGOTTEN,
+    UNMEASURED,
+    ...Array.from({ length: 12 }, (_, index) =>
+      answer({ id: 400 - index, day: index < 6 ? 'Yesterday' : 'Monday 28 December', time: `${11 - (index % 6)}:05 AM`, asked: MORE_QUESTIONS[index % 5] ?? '', totalMs: 1310 + 470 * index }),
+    ),
+  ]),
+  one: latest([FRIDAY], { answers: 1, failed: 0, averageMs: 8727 }),
+  none: latest([], { answers: 0, failed: 0, averageMs: null }),
+  failure: latest([FAILURE, OLDER], { averageMs: null }),
+  stopped: latest([STOPPED, OLDER]),
+  code: latest([CODE, REMINDER, OLDER]),
+  'code-longest': latest([CODE_LONGEST, REMINDER, OLDER]),
+  'code-old': latest([CODE_OLD, OLDER], { answers: 0, failed: 0, averageMs: null }),
+  reminder: latest([REMINDER, OLDER]),
+  forgotten: latest([FORGOTTEN, OLDER]),
+  unmeasured: latest([UNMEASURED, OLDER]),
+  extreme: latest([EXTREME, OLDER]),
+  longest: latest([LONGEST, LONGEST, CODE_LONGEST], { answers: 4_294_967_295, failed: 4_294_967_295, averageMs: 659_000 }),
 };
 
 const MINUTE_MS = 60_000;

@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -32,8 +32,10 @@
  * - `board`: the board's cards, one of `BOARDS` in `fixtures.ts`: `few` (default, with 80 done), `empty`,
  *   `full` (12 cards in each column, and more not sent) or `longest`. A pretend
  *   Jarvis (`pretendJarvis.ts`) answers what is done with them.
+ * - `activity`: the latest answers, one of `ACTIVITIES` in `fixtures.ts`: `many` (default: 20), `one`, `none`, `failure`,
+ *   `stopped`, `code`, `code-longest`, `code-old`, `reminder`, `forgotten`, `unmeasured`, `extreme` or `longest`.
  * - `answers`: how each of the two does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
- * - `busy`: `board`, `calendar`, `stats` or `camera`: the menu waits for that Panel.
+ * - `busy`: `board`, `calendar`, `stats`, `camera` or `activity`: the menu waits for that Panel.
  *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
  * - `wake`: the button of the wake word: `on`, `off`, `failed` or `away` (use that with `state=offline`); by default
  *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board or a month the pretend
@@ -56,7 +58,7 @@ import { createOrbRenderer } from '../orb/drawing';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
-import { BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
+import { ACTIVITIES, BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
 import { isAnswers, PretendJarvis, withWakeWord } from './pretendJarvis';
 
@@ -106,7 +108,7 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
@@ -127,6 +129,7 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     stats,
     builtPanel: panel === 'built' ? BUILT_PANEL : null,
     calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
+    activityPanel: panel === 'activity' ? (ACTIVITIES[params.get('activity') ?? 'many'] ?? null) : null,
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
     openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),

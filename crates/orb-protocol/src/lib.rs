@@ -244,6 +244,81 @@ const WIDEST_BOARD_LINE_BYTES: usize = r#"{"type":"show_board","as_of":"#.len()
     + widest_column(MAX_BOARD_CARDS)
     + "}".len();
 
+/// The most answers the activity page lists (observability 02).
+pub const MAX_ACTIVITY_ANSWERS: usize = 20;
+/// The most steps of one answer.
+pub const MAX_ACTIVITY_STEPS: usize = 6;
+/// The most files of one code question that are named; the rest are counted.
+pub const MAX_ACTIVITY_FILES: usize = 12;
+/// The most characters of what was asked.
+pub const MAX_ACTIVITY_ASKED_CHARS: usize = 500;
+/// The most characters of what was replied.
+pub const MAX_ACTIVITY_REPLIED_CHARS: usize = 1_000;
+/// The most characters in an answer's day or time, a tool's name or a model's.
+pub const MAX_ACTIVITY_LABEL_CHARS: usize = 40;
+/// The most characters in the path of a file.
+pub const MAX_ACTIVITY_FILE_CHARS: usize = 120;
+
+/// The digits of the widest time, token count or id of the activity page.
+const WIDEST_AMOUNT_BYTES: usize = u64::MAX.ilog10() as usize + 1;
+
+/// The widest step: a tool with the longest name and outcome.
+const WIDEST_ACTIVITY_STEP_BYTES: usize = r#"{"kind":"tool","name":"#.len()
+    + widest_string(MAX_ACTIVITY_LABEL_CHARS)
+    + r#","ms":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","outcome":"not_finished"}"#.len();
+
+/// The widest record of what a code question sent.
+const WIDEST_ACTIVITY_CODE_BYTES: usize = r#"{"model":"#.len()
+    + widest_string(MAX_ACTIVITY_LABEL_CHARS)
+    + r#","requests":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","input_tokens":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","output_tokens":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","files":["#.len()
+    + MAX_ACTIVITY_FILES * widest_string(MAX_ACTIVITY_FILE_CHARS)
+    + (MAX_ACTIVITY_FILES - 1)
+    + r#"],"more_files":"#.len()
+    + WIDEST_COUNT_BYTES
+    + "}".len();
+
+/// The widest answer: a code question, which alone carries what was sent.
+const WIDEST_ACTIVITY_ANSWER_BYTES: usize = r#"{"id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","day":"#.len()
+    + widest_string(MAX_ACTIVITY_LABEL_CHARS)
+    + r#","time":"#.len()
+    + widest_string(MAX_ACTIVITY_LABEL_CHARS)
+    + r#","kind":"code","outcome":"answered","asked":"#.len()
+    + widest_string(MAX_ACTIVITY_ASKED_CHARS)
+    + r#","replied":"#.len()
+    + widest_string(MAX_ACTIVITY_REPLIED_CHARS)
+    + r#","total_ms":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","first_sound_ms":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","steps":["#.len()
+    + MAX_ACTIVITY_STEPS * WIDEST_ACTIVITY_STEP_BYTES
+    + (MAX_ACTIVITY_STEPS - 1)
+    + r#"],"code":"#.len()
+    + WIDEST_ACTIVITY_CODE_BYTES
+    + "}".len();
+
+/// The bytes of the widest [`ToOrb::ShowActivity`].
+const WIDEST_ACTIVITY_LINE_BYTES: usize = r#"{"type":"show_activity","today":{"answers":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","failed":"#.len()
+    + WIDEST_COUNT_BYTES
+    + r#","average_ms":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#"},"answers":["#.len()
+    + MAX_ACTIVITY_ANSWERS * WIDEST_ACTIVITY_ANSWER_BYTES
+    + (MAX_ACTIVITY_ANSWERS - 1)
+    + "]}".len();
+
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
 const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","title":"#.len()
@@ -255,8 +330,8 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
-/// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`] and
-/// [`ToOrb::Timers`] the limits allow. A bound by construction; tests build each
+/// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`],
+/// [`ToOrb::ShowActivity`] and [`ToOrb::Timers`] the limits allow. A bound by construction; tests build each
 /// line and check the largest equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
     WIDEST_BOARD_LINE_BYTES,
@@ -264,7 +339,10 @@ pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
         WIDEST_BUILT_PANEL_LINE_BYTES,
         wider(
             WIDEST_MONTH_LINE_BYTES,
-            wider(WIDEST_CALENDAR_LINE_BYTES, WIDEST_TIMERS_BYTES),
+            wider(
+                WIDEST_CALENDAR_LINE_BYTES,
+                wider(WIDEST_ACTIVITY_LINE_BYTES, WIDEST_TIMERS_BYTES),
+            ),
         ),
     ),
 );
@@ -402,7 +480,7 @@ impl From<CpuPercent> for f32 {
 }
 
 /// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
-/// `"calendar"` or `"board"`.
+/// `"calendar"`, `"board"` or `"activity"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -424,6 +502,11 @@ pub enum PanelName {
     /// which carries its cards, and like `Built` never by name.
     #[serde(skip_deserializing)]
     Board,
+    /// The latest answers ([`ActivityPanel`]). It opens with
+    /// [`ToOrb::ShowActivity`], which carries them, and like `Built` never by
+    /// name.
+    #[serde(skip_deserializing)]
+    Activity,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -1473,6 +1556,339 @@ impl TryFrom<UncheckedBoardPanel> for BoardPanel {
     }
 }
 
+/// Who an answer of the activity page was for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    /// Darren asked the model at home.
+    Question,
+    /// Jarvis spoke up for a timer.
+    Reminder,
+    /// A question about the code, asked of a cloud model.
+    Code,
+}
+
+/// How an answer ended.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityOutcome {
+    Answered,
+    Failed,
+    /// Cut off or cancelled.
+    Stopped,
+}
+
+/// How a tool call ended.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityToolOutcome {
+    Done,
+    Failed,
+    /// It was not run.
+    Refused,
+    NotFinished,
+}
+
+/// One step of an answer, in the order they happened. `ms` is absent when the
+/// step was not timed. On the wire: `{"kind":"model","ms":1200}`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ActivityStep {
+    /// A search of old conversations.
+    Memory {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        ms: Option<u64>,
+    },
+    /// One call of the model.
+    Model {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        ms: Option<u64>,
+    },
+    Tool {
+        /// A word for the tool that Darren knows, never its id.
+        name: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        ms: Option<u64>,
+        outcome: ActivityToolOutcome,
+    },
+}
+
+/// What a code question sent.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityCode {
+    pub model: String,
+    /// Requests made to the cloud.
+    pub requests: u32,
+    /// Absent unless the provider counted every request.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub input_tokens: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub output_tokens: Option<u64>,
+    /// The first files that were read, of the published repository.
+    pub files: Vec<String>,
+    /// How many were read besides those.
+    pub more_files: u32,
+}
+
+/// One answer. What was said is for the screen of this Pi alone: it must not be
+/// logged, traced or sent anywhere else.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityAnswer {
+    /// Tells the answers of one page apart.
+    pub id: u64,
+    pub day: String,
+    pub time: String,
+    pub kind: ActivityKind,
+    pub outcome: ActivityOutcome,
+    /// What Darren said. Absent for a reminder and a forgotten conversation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub asked: Option<String>,
+    /// What Jarvis answered. Absent with no answer and for a forgotten
+    /// conversation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub replied: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub total_ms: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub first_sound_ms: Option<u64>,
+    pub steps: Vec<ActivityStep>,
+    /// Only on a code question, and not on one asked before this was kept.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub code: Option<ActivityCode>,
+}
+
+/// Today's answers, also those the page does not list.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityToday {
+    pub answers: u32,
+    pub failed: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub average_ms: Option<u64>,
+}
+
+/// The activity page, within every limit by construction, newest answer first.
+/// Decoding checks the limits too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedActivityPanel")]
+pub struct ActivityPanel {
+    today: ActivityToday,
+    answers: Vec<ActivityAnswer>,
+}
+
+/// A page as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedActivityPanel {
+    today: ActivityToday,
+    answers: Vec<ActivityAnswer>,
+}
+
+/// The first limit a page breaks. Answers, steps and files count from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum ActivityPanelError {
+    #[error("{failed} failed is more than the {answers} answers of today")]
+    MoreFailedThanAnswers { failed: u32, answers: u32 },
+    #[error("a page has at most {MAX_ACTIVITY_ANSWERS} answers, not {answers}")]
+    TooManyAnswers { answers: usize },
+    #[error(
+        "answer {answer}: a day or a time has at most {MAX_ACTIVITY_LABEL_CHARS} characters, not {chars}"
+    )]
+    WhenTooLong { answer: usize, chars: usize },
+    #[error(
+        "answer {answer}: what was asked has at most {MAX_ACTIVITY_ASKED_CHARS} characters, not {chars}"
+    )]
+    AskedTooLong { answer: usize, chars: usize },
+    #[error(
+        "answer {answer}: what was replied has at most {MAX_ACTIVITY_REPLIED_CHARS} characters, not {chars}"
+    )]
+    RepliedTooLong { answer: usize, chars: usize },
+    #[error("answer {answer}: an answer has at most {MAX_ACTIVITY_STEPS} steps, not {steps}")]
+    TooManySteps { answer: usize, steps: usize },
+    #[error(
+        "answer {answer}, step {step}: a tool's name has at most {MAX_ACTIVITY_LABEL_CHARS} characters, not {chars}"
+    )]
+    ToolNameTooLong {
+        answer: usize,
+        step: usize,
+        chars: usize,
+    },
+    #[error("answer {answer}: only a code question says what it sent")]
+    CodeOnAnotherKind { answer: usize },
+    #[error(
+        "answer {answer}: a model's name has at most {MAX_ACTIVITY_LABEL_CHARS} characters, not {chars}"
+    )]
+    ModelTooLong { answer: usize, chars: usize },
+    #[error("answer {answer}: at most {MAX_ACTIVITY_FILES} files are named, not {files}")]
+    TooManyFiles { answer: usize, files: usize },
+    #[error(
+        "answer {answer}, file {file}: a path has at most {MAX_ACTIVITY_FILE_CHARS} characters, not {chars}"
+    )]
+    FileTooLong {
+        answer: usize,
+        file: usize,
+        chars: usize,
+    },
+}
+
+/// Checks one answer, numbered `answer` from 1.
+fn check_answer(answer: usize, content: &ActivityAnswer) -> Result<(), ActivityPanelError> {
+    for when in [&content.day, &content.time] {
+        if let Some(chars) = over_limit(when, MAX_ACTIVITY_LABEL_CHARS) {
+            return Err(ActivityPanelError::WhenTooLong { answer, chars });
+        }
+    }
+    if let Some(chars) = content
+        .asked
+        .as_deref()
+        .and_then(|asked| over_limit(asked, MAX_ACTIVITY_ASKED_CHARS))
+    {
+        return Err(ActivityPanelError::AskedTooLong { answer, chars });
+    }
+    if let Some(chars) = content
+        .replied
+        .as_deref()
+        .and_then(|replied| over_limit(replied, MAX_ACTIVITY_REPLIED_CHARS))
+    {
+        return Err(ActivityPanelError::RepliedTooLong { answer, chars });
+    }
+    let steps = content.steps.len();
+    if steps > MAX_ACTIVITY_STEPS {
+        return Err(ActivityPanelError::TooManySteps { answer, steps });
+    }
+    for (index, step) in content.steps.iter().enumerate() {
+        let ActivityStep::Tool { name, .. } = step else {
+            continue;
+        };
+        if let Some(chars) = over_limit(name, MAX_ACTIVITY_LABEL_CHARS) {
+            return Err(ActivityPanelError::ToolNameTooLong {
+                answer,
+                step: index + 1,
+                chars,
+            });
+        }
+    }
+    let Some(code) = &content.code else {
+        return Ok(());
+    };
+    if content.kind != ActivityKind::Code {
+        return Err(ActivityPanelError::CodeOnAnotherKind { answer });
+    }
+    if let Some(chars) = over_limit(&code.model, MAX_ACTIVITY_LABEL_CHARS) {
+        return Err(ActivityPanelError::ModelTooLong { answer, chars });
+    }
+    let files = code.files.len();
+    if files > MAX_ACTIVITY_FILES {
+        return Err(ActivityPanelError::TooManyFiles { answer, files });
+    }
+    for (index, file) in code.files.iter().enumerate() {
+        if let Some(chars) = over_limit(file, MAX_ACTIVITY_FILE_CHARS) {
+            return Err(ActivityPanelError::FileTooLong {
+                answer,
+                file: index + 1,
+                chars,
+            });
+        }
+    }
+    Ok(())
+}
+
+impl ActivityPanel {
+    /// Checks every limit, today first and then each answer in order, and
+    /// returns the first one broken.
+    pub fn new(
+        today: ActivityToday,
+        answers: Vec<ActivityAnswer>,
+    ) -> Result<Self, ActivityPanelError> {
+        if today.failed > today.answers {
+            return Err(ActivityPanelError::MoreFailedThanAnswers {
+                failed: today.failed,
+                answers: today.answers,
+            });
+        }
+        if answers.len() > MAX_ACTIVITY_ANSWERS {
+            return Err(ActivityPanelError::TooManyAnswers {
+                answers: answers.len(),
+            });
+        }
+        for (index, answer) in answers.iter().enumerate() {
+            check_answer(index + 1, answer)?;
+        }
+        Ok(Self { today, answers })
+    }
+
+    pub fn today(&self) -> ActivityToday {
+        self.today
+    }
+
+    pub fn answers(&self) -> &[ActivityAnswer] {
+        &self.answers
+    }
+}
+
+impl TryFrom<UncheckedActivityPanel> for ActivityPanel {
+    type Error = ActivityPanelError;
+
+    fn try_from(unchecked: UncheckedActivityPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.today, unchecked.answers)
+    }
+}
+
+/// A value that may be left out, but not sent as `null`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 /// Whether a service answered its last health check. On the wire: `"up"` or `"down"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1626,6 +2042,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"month_refused","month":"2027-01","reason":"I can't reach your calendar."}
 /// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
 /// {"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}
+/// {"type":"show_activity","today":{"answers":1,"failed":0,"average_ms":3400},"answers":[{"id":491,"day":"Today","time":"2:31 PM","kind":"question","outcome":"answered","asked":"What time is it?","replied":"Half past two, sir.","total_ms":3400,"steps":[{"kind":"model","ms":1200}]}]}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"wake_word","status":"on"}
@@ -1639,8 +2056,8 @@ pub enum ToOrb {
     /// Sent about 30 times a second while there is something to hear.
     Level { level: Level, source: LevelSource },
     /// Opens a panel over the orb. Never `PanelName::Built`,
-    /// `PanelName::Calendar` or `PanelName::Board`: those open with the message
-    /// that carries their content.
+    /// `PanelName::Calendar`, `PanelName::Board` or `PanelName::Activity`: those
+    /// open with the message that carries their content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
@@ -1668,6 +2085,9 @@ pub enum ToOrb {
         #[serde(deserialize_with = "refusal_reason::<_, MAX_BOARD_REASON_CHARS>")]
         reason: String,
     },
+    /// Opens the activity page over the orb, replacing any panel, with the
+    /// answers as they were when it was asked for. `HidePanel` closes it.
+    ShowActivity(ActivityPanel),
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An
@@ -1704,6 +2124,7 @@ pub enum ToOrb {
 /// {"type":"panel_touched"}
 /// {"type":"open_panel","panel":"calendar"}
 /// {"type":"open_panel","panel":"calendar_week"}
+/// {"type":"open_panel","panel":"activity"}
 /// {"type":"open_month","month":"2027-01"}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
@@ -1778,6 +2199,8 @@ pub enum MenuPanel {
     /// The ring of the coming week (calendar 07).
     CalendarWeek,
     Board,
+    /// The latest answers and their steps (observability 02).
+    Activity,
 }
 
 fn refusal_reason<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(

@@ -680,6 +680,37 @@ describe('the board Panel', () => {
   });
 });
 
+describe('the activity Panel', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const activityPanel = () => container.querySelector<HTMLElement>('section[aria-label="Activity"]');
+  const answer = (id: number, asked: string) => ({ id, day: 'Today', time: '1:00 PM', kind: 'question', outcome: 'answered', asked, steps: [] });
+  const show = (...asked: string[]) =>
+    JSON.stringify({ type: 'show_activity', today: { answers: 2, failed: 0 }, answers: asked.map((words, index) => answer(index, words)) });
+  const chosen = () => activityPanel()?.querySelector('button[aria-current]')?.textContent;
+
+  test('it opens over another Panel, and another opens over it', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_STATS);
+    await receive(show('One?'));
+    expect([panel(), activityPanel() !== null, orbBox()]).toEqual([null, true, CORNER]);
+    await receive(SHOW_BOARD);
+    expect([activityPanel(), boardPanel() !== null]).toEqual([null, true]);
+  });
+
+  test('a timer keeps the chosen answer; answers sent anew start at the newest', async () => {
+    const { receive } = await mountScreen();
+    await receive(show('Newest?', 'Older?'));
+    expect(chosen()).toContain('Newest?');
+    await act(async () => activityPanel()?.querySelectorAll<HTMLElement>('li button')[1]?.click());
+    await receive('{"type":"timers","timers":[{"id":1,"ends_at_ms":1763830800000,"state":"running"}]}');
+    expect(chosen()).toContain('Older?');
+    await receive(show('Newest?', 'Older?'));
+    expect(chosen()).toContain('Newest?');
+  });
+});
+
 describe('the ring of days', () => {
   let ringFrames: ManualFrames;
   let now: number;

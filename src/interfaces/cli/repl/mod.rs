@@ -529,6 +529,22 @@ where
                         }
                         idle_work_due = true;
                     }
+                    Command::ShowActivity => {
+                        let activity = session.activity_repository();
+                        let shown = control::show_activity(panels, activity.as_ref()).await;
+                        if let Some(warning) = shown.warning() {
+                            eprintln!("Warning: {warning}");
+                        }
+                        let said = shown.said();
+                        presenter.notice(said.text())?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[said.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
                     Command::Abilities => {
                         let switched_on = SwitchedOn {
                             calendar: assistant.has_calendar(),
@@ -860,6 +876,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Close
         | Command::Show(_)
         | Command::ShowBoard
+        | Command::ShowActivity
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Online

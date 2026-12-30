@@ -1,6 +1,8 @@
+mod activity;
 mod archive;
 mod board;
 mod chunking;
+mod code_runs;
 mod error;
 mod facts;
 mod memory_repository;
@@ -13,11 +15,15 @@ mod turn_reports;
 mod unasked;
 mod wake_word;
 
+pub(crate) use activity::{
+    Activity, ActivityRepository, Ending, PastAnswer, PastAnswerId, PastRun, TodayAnswers,
+};
 pub(crate) use archive::{ArchiveOutcome, ConversationArchive, MemoryEligibility};
 pub(crate) use board::{
     BoardEdit, BoardRepository, FinishedRows, KeptChanges, KeptMove, KeptPlace, KeptTick, MoveId,
     TickId,
 };
+pub(crate) use code_runs::{CodeRunReport, CodeRunTokens};
 pub(crate) use error::StorageError;
 pub(crate) use facts::{
     FACT_LINE_OVERHEAD_BYTES, Fact, FactError, FactId, FactOrigin, FactsRepository, MAX_FACT_BYTES,

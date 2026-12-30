@@ -40,7 +40,10 @@ impl StatsVisibility {
     pub(crate) fn of_panel(shown: Option<PanelName>) -> Self {
         match shown {
             Some(PanelName::Stats | PanelName::Built) => Self::Shown,
-            Some(PanelName::Camera | PanelName::Calendar | PanelName::Board) | None => Self::Hidden,
+            Some(
+                PanelName::Camera | PanelName::Calendar | PanelName::Board | PanelName::Activity,
+            )
+            | None => Self::Hidden,
         }
     }
 }

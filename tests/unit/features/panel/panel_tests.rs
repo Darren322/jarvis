@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use orb_protocol::{
-    BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay, CalendarEvent, CalendarMonth,
-    CalendarPanel, CalendarView, FromOrb, GaugeSource, MonthDay, MonthPanel, PanelName, PanelPart,
-    ToOrb,
+    ActivityPanel, ActivityToday, BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay,
+    CalendarEvent, CalendarMonth, CalendarPanel, CalendarView, FromOrb, GaugeSource, MonthDay,
+    MonthPanel, PanelName, PanelPart, ToOrb,
 };
 use tokio::{
     sync::{
@@ -650,7 +650,9 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
             PanelName::Built => rig.show_built().await,
             PanelName::Calendar => rig.show_calendar().await,
             PanelName::Board => rig.show_board().await,
-            PanelName::Camera => unreachable!("it has no time to start again"),
+            PanelName::Camera | PanelName::Activity => {
+                unreachable!("it has no time to start again")
+            }
         }
         tokio::time::advance(TOUCHED_TIMEOUT - ONE_MILLISECOND).await;
         settle().await;
@@ -1125,4 +1127,67 @@ async fn a_panel_shown_for_a_time_stays_that_long_and_the_next_one_has_its_own()
     settle().await;
     assert_eq!(rig.panels.shown(), None);
     rig.task.abort();
+}
+
+fn an_activity_page() -> ActivityPanel {
+    let today = ActivityToday {
+        answers: 0,
+        failed: 0,
+        average_ms: None,
+    };
+    ActivityPanel::new(today, Vec::new()).expect("an empty page is one")
+}
+
+/// Observability 02: it is read at leisure, so only closing it ends it.
+#[tokio::test(start_paused = true)]
+async fn the_activity_page_stays_until_it_is_closed() {
+    let mut rig = start();
+
+    let showing = rig.panels.show_activity(an_activity_page()).await;
+    assert!(matches!(showing, Ok(Showing::OnScreen)));
+    settle().await;
+    assert_eq!(
+        rig.shown_to_orb.try_recv(),
+        Ok(ToOrb::ShowActivity(an_activity_page()))
+    );
+    rig.touch().await;
+    tokio::time::advance(OVER_AN_HOUR).await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), Some(PanelName::Activity));
+    assert_eq!(rig.panels.on_screen(), Some(ShownPanel::Activity));
+    rig.nothing_sent();
+    assert!(rig.panels.close().await.is_ok());
+    settle().await;
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+}
+
+#[tokio::test]
+async fn the_activity_page_cannot_be_shown_by_name() {
+    let rig = start();
+
+    let shown = rig.panels.show(PanelName::Activity).await;
+
+    assert!(matches!(shown, Err(PanelError::ActivityByName)));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+/// Observability 02: nothing the model sees changed with the page.
+#[test]
+fn a_model_run_is_told_of_every_panel_but_the_activity_page() {
+    let told = [
+        ShownPanel::Stats,
+        ShownPanel::Camera,
+        ShownPanel::Built {
+            title: String::new(),
+        },
+        ShownPanel::Calendar {
+            title: String::new(),
+        },
+        ShownPanel::Board,
+    ];
+
+    assert!(told.iter().all(ShownPanel::is_told_to_the_model));
+    assert!(!ShownPanel::Activity.is_told_to_the_model());
+    assert_eq!(ShownPanel::Activity.described(), "the activity page");
 }

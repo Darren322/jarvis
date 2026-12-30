@@ -270,14 +270,33 @@ pub(super) fn insert(
 
 fn latest_answer(connection: &SqliteConnection) -> rusqlite::Result<Option<SavedReport>> {
     let sql = format!(
-        "SELECT r.turn_id, r.kind, r.total_ms, r.searched_memory, r.tool_name,
-                r.tool_outcome, r.tool_ms, r.first_audio_ms, t.created_at_unix_ms
-         FROM turn_reports r JOIN turns t ON t.id = r.turn_id
+        "SELECT r.turn_id FROM turn_reports r JOIN turns t ON t.id = r.turn_id
          WHERE {ANSWERED_PROMPT}
          ORDER BY r.turn_id DESC LIMIT 1"
     );
+    match connection
+        .query_row(&sql, [], |row| row.get(0))
+        .optional()?
+    {
+        Some(turn) => saved_report(connection, TurnId(turn)),
+        None => Ok(None),
+    }
+}
+
+/// The report of `turn`, stages and all; `None` when it has none.
+pub(super) fn saved_report(
+    connection: &SqliteConnection,
+    turn: TurnId,
+) -> rusqlite::Result<Option<SavedReport>> {
     let Some(mut saved) = connection
-        .query_row(&sql, [], report_without_stages)
+        .query_row(
+            "SELECT r.turn_id, r.kind, r.total_ms, r.searched_memory, r.tool_name,
+                    r.tool_outcome, r.tool_ms, r.first_audio_ms, t.created_at_unix_ms
+             FROM turn_reports r JOIN turns t ON t.id = r.turn_id
+             WHERE r.turn_id = ?1",
+            [turn.0],
+            report_without_stages,
+        )
         .optional()?
     else {
         return Ok(None);
@@ -406,12 +425,12 @@ fn report_without_stages(row: &Row<'_>) -> rusqlite::Result<SavedReport> {
 }
 
 /// A number as SQLite can hold it.
-fn saturated(value: u64) -> i64 {
+pub(super) fn saturated(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 /// A duration as whole milliseconds.
-fn millis(duration: Duration) -> i64 {
+pub(super) fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
@@ -419,13 +438,13 @@ fn non_negative(column: usize, value: i64) -> rusqlite::Result<u64> {
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
 }
 
-fn unsigned(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<u64>> {
+pub(super) fn unsigned(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<u64>> {
     row.get::<_, Option<i64>>(column)?
         .map(|value| non_negative(column, value))
         .transpose()
 }
 
-fn duration(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Duration>> {
+pub(super) fn duration(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Duration>> {
     Ok(unsigned(row, column)?.map(Duration::from_millis))
 }
 

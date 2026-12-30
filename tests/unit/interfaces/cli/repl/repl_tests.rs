@@ -4187,3 +4187,49 @@ async fn a_typed_listen_brings_no_morning_summary() {
 
     assert_eq!(notices(&shown)[..2], [NOT_CONFIGURED, MORNING_LINE]);
 }
+
+/// Observability 02: the phrase and the command open the page with no model call,
+/// and answer in one short sentence.
+#[tokio::test]
+async fn show_the_activity_and_slash_activity_open_the_page_without_the_model() {
+    let mut harness = harness().await;
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, mut screen) = mpsc::channel(8);
+    let (_events, from_orb) = mpsc::channel(8);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
+    tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    harness.panels = panels;
+
+    let shown = run_with(&mut harness, &mut None, async |user| {
+        for line in [&b"show the activity\n"[..], b"/activity\n"] {
+            user.type_(line).await;
+            user.wait_for_notice_containing("Showing the activity.")
+                .await;
+        }
+    })
+    .await;
+
+    assert_eq!(
+        notices(&shown)
+            .iter()
+            .filter(|line| **line == "Showing the activity.")
+            .count(),
+        2
+    );
+    assert!(harness.model.requests().is_empty());
+    assert_eq!(archived_turns(&harness), 0);
+    for _ in 0..2 {
+        assert!(matches!(
+            screen.recv().await,
+            Some(orb_protocol::ToOrb::ShowActivity(_))
+        ));
+    }
+}

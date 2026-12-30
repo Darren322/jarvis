@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 12;
+pub(super) const SCHEMA_VERSION: i64 = 13;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -69,6 +69,14 @@ const MIGRATE_V10_TO_V11: &str = include_str!("migrations/v11.sql");
 /// `wake_word_switch`: at most one row, and without it he does.
 const MIGRATE_V11_TO_V12: &str = include_str!("migrations/v12.sql");
 
+/// v13 keeps what each code question sent (observability 02): `code_runs`, one row
+/// per question, and `code_run_files`, one per file read. A stopped question has
+/// no turn. The code questions already archived get a row that says only that they
+/// were ones: the turns without a report after the first with one (a turn whose
+/// run was cut off is one too, and cannot be told apart). No CHECK: a row must
+/// never fail on its own and cost Darren the turn.
+const MIGRATE_V12_TO_V13: &str = include_str!("migrations/v13.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -124,6 +132,9 @@ pub(super) fn initialize(
     }
     if version < 12 {
         transaction.execute_batch(MIGRATE_V11_TO_V12)?;
+    }
+    if version < 13 {
+        transaction.execute_batch(MIGRATE_V12_TO_V13)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

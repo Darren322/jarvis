@@ -66,7 +66,11 @@ export const TIMER_STRIP_BOX = {
   maxHeight: `calc(100vh - ${2 * TIMER_STRIP_INSET}px)`,
 } as const;
 
-/** The menu's box, as distances from the window's edges in CSS pixels: the free column under the corner Orb. */
+/**
+ * The menu's box, as distances from the window's edges in CSS pixels: the free column
+ * under the corner Orb, the same with and without a Panel. The timer strip never reaches it, nor does the face of the
+ * full-size Orb.
+ */
 export const MENU_BOX = {
   left: CORNER_ORB_INSET,
   top: CORNER_ORB_INSET + CORNER_ORB_SIDE + ORB_PANEL_GAP,
@@ -81,24 +85,6 @@ export const MENU_BOX = {
  * this much of its square's corner is clear of its face.
  */
 export const WAKE_WORD_BOX = { left: 0, top: 0, width: 52, height: 52 } as const;
-
-/** The most timers the strip shows, in any state, and still ends above two buttons in the bottom right corner. */
-export const MAX_TIMERS_ABOVE_MENU = 3;
-
-/**
- * How the menu's buttons stand:
- * - `column`: all of them under the corner Orb, beside a Panel;
- * - `corners`: two in each bottom corner, clear of the full-size Orb;
- * - `side`: all in the left corner, when the timer strip reaches the right one.
- */
-export type MenuShape = 'column' | 'corners' | 'side';
-
-export function menuShape(panel: PanelName | null, timers: number): MenuShape {
-  if (panel !== null) {
-    return 'column';
-  }
-  return timers > MAX_TIMERS_ABOVE_MENU ? 'side' : 'corners';
-}
 
 const ORIGIN: OrbPosition = { left: 0, top: 0 };
 const CORNER_POSITION: OrbPosition = { left: CORNER_ORB_INSET, top: CORNER_ORB_INSET };

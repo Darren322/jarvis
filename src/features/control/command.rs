@@ -25,6 +25,9 @@ pub(crate) enum Command {
     /// "show the board" and its fixed variants: the work board, read from the
     /// ticket files. No model call.
     ShowBoard,
+    /// "show the activity", its fixed variants and `/activity`: the latest
+    /// answers and where the time went. No model call.
+    ShowActivity,
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
@@ -110,6 +113,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
     ("show the board",   "put the tickets on the screen as a board (\"what's on the board\" works too)"),
+    ("/activity",        "show my latest answers and where the time went (\"show the activity\" works too)"),
     ("what can you do",  "hear it in two sentences, with the full list on the screen"),
     ("what's on the screen", "hear which panel is on the screen"),
     ("are you online",   "hear whether there is internet, and what must wait without it"),
@@ -144,6 +148,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/reset" => return Command::Reset,
         "/help" => return Command::Help,
         "/report" => return Command::Report,
+        "/activity" => return Command::ShowActivity,
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/code" => return Command::Usage(CODE_USAGE),
@@ -174,6 +179,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_board_request(trimmed) {
         return Command::ShowBoard;
+    }
+    if is_activity_request(trimmed) {
+        return Command::ShowActivity;
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
@@ -588,6 +596,28 @@ const BOARD_QUESTIONS: &[&str] = &["what on the board", "what is on the board"];
 fn is_board_request(trimmed: &str) -> bool {
     SHOW_BOARD_PHRASES.contains(&request_core(trimmed).as_str())
         || BOARD_QUESTIONS.contains(&question_core(trimmed).as_str())
+}
+
+/// The requests for the activity page that skip the model, after `request_core`.
+const SHOW_ACTIVITY_PHRASES: &[&str] = &[
+    "show the activity",
+    "show me the activity",
+    "show your activity",
+    "open the activity",
+    "show activity",
+    "show me activity",
+    "show my activity",
+    "show me my activity",
+    "show me your activity",
+    "open activity",
+    "show the activity page",
+    "show me the activity page",
+    "open the activity page",
+];
+
+/// Whether the whole line asks to see the activity page.
+fn is_activity_request(trimmed: &str) -> bool {
+    SHOW_ACTIVITY_PHRASES.contains(&request_core(trimmed).as_str())
 }
 
 /// The whole questions that ask what Jarvis can do.

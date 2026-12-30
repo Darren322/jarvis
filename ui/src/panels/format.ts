@@ -1,5 +1,5 @@
 /**
- * How the Dashboard writes a Stats reading, and the calendar a month. Pure
+ * How the Dashboard writes a Stats reading, the calendar a month and the activity a time. Pure
  * functions only, so each rule is tested once in a table.
  *
  * A value is a `Readout`: the figure, drawn large, and the unit after it, drawn
@@ -89,6 +89,40 @@ export function formatStorage(space: StorageSpace | null): Readout {
     figure: formatStorageGb(storageUsedBytes(space)),
     unit: ` / ${formatStorageGb(space.totalBytes)} GB`,
   };
+}
+
+/** Shown for a time or a count of an answer that was not observed. Never 0. */
+export const NOT_MEASURED = 'not measured';
+
+const MS_PER_S = 1000;
+const S_PER_MIN = 60;
+
+/** How long something of an answer took: `850` reads "850 ms", `8727` "8.7 s" and `65000` "1 min 5 s". */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) {
+    return NOT_MEASURED;
+  }
+  if (ms < 1) {
+    return 'under 1\u00a0ms';
+  }
+  if (ms < MS_PER_S) {
+    return `${ms}\u00a0ms`;
+  }
+  // Rounded first: 59,960 ms is a minute, not "60.0 s".
+  const tenths = Math.round(ms / (MS_PER_S / 10));
+  if (tenths < S_PER_MIN * 10) {
+    return `${(tenths / 10).toFixed(1)}\u00a0s`;
+  }
+  const whole = Math.round(ms / MS_PER_S);
+  const left = whole % S_PER_MIN;
+  return `${Math.floor(whole / S_PER_MIN)}\u00a0min${left === 0 ? '' : ` ${left}\u00a0s`}`;
+}
+
+const COUNT = new Intl.NumberFormat('en-US');
+
+/** How many: `45185` reads "45,185". */
+export function formatCount(count: number | null): string {
+  return count === null ? NOT_MEASURED : COUNT.format(count);
 }
 
 /** A service's health as a word, so it never relies on colour alone. */

@@ -25,7 +25,7 @@ use crate::features::board::BoardChange;
 use crate::features::control::serve_board;
 use crate::features::panel::{PANEL_TIMEOUT, PanelHandle, Showing, channel};
 use crate::interfaces::orb::OrbHandle;
-use crate::storage::ConversationArchive;
+use crate::storage::{ActivityRepository, ConversationArchive};
 use crate::tools::calendar::CalendarFailure;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -44,6 +44,14 @@ impl Menu {
     }
 
     fn over(calendar: Option<CalendarAccess>, board: Board) -> Self {
+        Self::with_activity(calendar, board, None)
+    }
+
+    fn with_activity(
+        calendar: Option<CalendarAccess>,
+        board: Board,
+        activity: Option<ActivityRepository>,
+    ) -> Self {
         let (panels, inbox) = channel();
         let (to_orb, shown) = mpsc::channel(16);
         let (events, from_orb) = mpsc::channel(16);
@@ -61,7 +69,15 @@ impl Menu {
         let (say, said) = mpsc::channel(4);
         let menu_panels = panels.clone();
         tokio::spawn(async move {
-            serve_menu(tap_queue, &menu_panels, calendar.as_ref(), &board, say).await;
+            serve_menu(
+                tap_queue,
+                &menu_panels,
+                calendar.as_ref(),
+                &board,
+                activity.as_ref(),
+                say,
+            )
+            .await;
         });
         Self {
             panels,
@@ -483,4 +499,28 @@ async fn a_turn_without_a_calendar_is_refused_on_the_screen_only() {
         }
     );
     assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn the_activity_opens_from_the_archive_and_nothing_is_said() {
+    let files = TempDir::new().expect("a directory");
+    let archive = ConversationArchive::open(files.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let board = Board::new(files.path().to_owned(), None);
+    let mut menu = Menu::with_activity(None, board, Some(archive.activity_repository()));
+
+    menu.tap(MenuTap::Open(MenuPanel::Activity)).await;
+
+    assert!(matches!(menu.shown().await, ToOrb::ShowActivity(_)));
+    assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_activity_that_cannot_be_read_is_said() {
+    let mut menu = Menu::new(None, &one_ticket());
+
+    menu.tap(MenuTap::Open(MenuPanel::Activity)).await;
+
+    assert_eq!(menu.said().await.text(), "I cannot read the activity.");
 }

@@ -10,12 +10,12 @@ use crate::features::assistant::{
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
 use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_message};
-use crate::features::panel::PanelHandle;
+use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
-    ArchiveOutcome, BoardRepository, ConversationArchive, FactsRepository, MemoryEligibility,
-    MemoryRepository, MemorySaveState, ModelStageReport, SourceId, StorageError, TimersRepository,
-    ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
-    UnaskedRepository, WakeWordRepository,
+    ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
+    FactsRepository, MemoryEligibility, MemoryRepository, MemorySaveState, ModelStageReport,
+    SourceId, StorageError, TimersRepository, ToolOutcome, ToolReport, TurnId, TurnKind,
+    TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::calendar::CalendarTool;
 
@@ -148,6 +148,13 @@ impl ConversationSession {
             .map(ConversationArchive::turn_reports_repository)
     }
 
+    /// What the activity page reads (observability 02).
+    pub(crate) fn activity_repository(&self) -> Option<ActivityRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::activity_repository)
+    }
+
     pub(crate) fn clear_history(&mut self) {
         self.history.clear();
     }
@@ -188,7 +195,7 @@ impl ConversationSession {
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
         // Read last, after the slow reads, so that it is true when it is sent.
-        let screen = panels.on_screen();
+        let screen = panels.on_screen().filter(ShownPanel::is_told_to_the_model);
 
         // LEARNING: These Documents are request context, not Message history.
         // The assistant sends them as one message between the earlier history and
@@ -366,12 +373,14 @@ impl ConversationSession {
     /// conversation as the question and its answer alone, but is no memory
     /// (code-questions S7). While it is in the conversation a later answer can
     /// repeat it, so only Darren's words are saved then, as after a calendar
-    /// answer. It has no report: `/report` is about the model at home. A turn
-    /// with no answer is archived only.
+    /// answer. It has no report: `/report` is about the model at home. What it
+    /// `sent` is saved with it (observability 02). A turn with no answer is
+    /// archived only.
     pub(crate) async fn record_cloud_turn(
         &mut self,
         prompt: &str,
         outcome: ArchiveOutcome,
+        sent: CodeRunReport,
     ) -> CloudTurn {
         let answer = match &outcome {
             ArchiveOutcome::Completed(answer) => Some(answer.clone()),
@@ -380,10 +389,7 @@ impl ConversationSession {
             | ArchiveOutcome::InvalidResponse => None,
         };
         let archive_error = match self.archive.as_ref() {
-            Some(archive) => archive
-                .append_turn(prompt, outcome, MemoryEligibility::ArchiveOnly, &[], None)
-                .await
-                .err(),
+            Some(archive) => archive.append_code_turn(prompt, outcome, sent).await.err(),
             None => None,
         };
         let mut turn = CloudTurn {
@@ -408,6 +414,18 @@ impl ConversationSession {
         }
         self.last_answer_at = Some(Instant::now());
         turn
+    }
+
+    /// Keeps what a stopped question about the code `sent`. It is no turn: nothing
+    /// was answered, and the conversation holds nothing of it.
+    pub(crate) async fn record_stopped_code_question(
+        &self,
+        sent: CodeRunReport,
+    ) -> Result<(), StorageError> {
+        if let Some(archive) = self.archive.as_ref() {
+            archive.save_stopped_code_run(sent).await?;
+        }
+        Ok(())
     }
 
     /// Saves a safe, non-eligible outcome when terminal output fails mid-stream. It

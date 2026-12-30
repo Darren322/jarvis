@@ -196,6 +196,20 @@ describe('the Panel', () => {
     expect([link.shownPanel, link.builtPanel, link.stats]).toEqual(['stats', null, null]);
   });
 
+  test('the answers reach the Panel, until another Panel opens, and end the wait for them', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    link.openPanel('activity');
+    socket.receive('{"type":"show_activity","today":{"answers":0,"failed":0},"answers":[]}');
+    expect([link.shownPanel, link.openingPanel, link.activityPanel]).toEqual([
+      'activity',
+      null,
+      { today: { answers: 0, failed: 0, averageMs: null }, answers: [] },
+    ]);
+    socket.receive(SHOW_STATS);
+    expect([link.shownPanel, link.activityPanel]).toEqual(['stats', null]);
+  });
+
   test('the calendar reaches the Panel with its events, until another Panel opens', () => {
     const { link, sockets } = connectedLink();
     const socket = latest(sockets);

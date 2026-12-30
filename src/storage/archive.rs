@@ -6,9 +6,10 @@ use tokio_rusqlite::Connection;
 use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
-    BoardRepository, FactsRepository, MemoryRepository, MemorySaveState, SourceId,
-    TimersRepository, TurnId, TurnReport, TurnReportsRepository, UnaskedRepository,
-    WakeWordRepository, memory_repository, schema, sqlite_vec, turn_reports,
+    ActivityRepository, BoardRepository, CodeRunReport, FactsRepository, MemoryRepository,
+    MemorySaveState, SourceId, TimersRepository, TurnId, TurnReport, TurnReportsRepository,
+    UnaskedRepository, WakeWordRepository, code_runs, memory_repository, schema, sqlite_vec,
+    turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -81,6 +82,14 @@ impl ConversationArchive {
         }
     }
 
+    /// The newest answers for the activity page (observability 02), on the same
+    /// SQLite worker.
+    pub(crate) fn activity_repository(&self) -> ActivityRepository {
+        ActivityRepository {
+            connection: self.connection.clone(),
+        }
+    }
+
     /// What was told unasked (speaks-first 01), on the same SQLite worker.
     pub(crate) fn unasked_repository(&self) -> UnaskedRepository {
         UnaskedRepository {
@@ -124,6 +133,55 @@ impl ConversationArchive {
         eligibility: MemoryEligibility,
         recalled_source_ids: &[SourceId],
         report: Option<TurnReport>,
+    ) -> Result<ArchiveReceipt, StorageError> {
+        let beside = report.map_or(Beside::Nothing, Beside::Report);
+        self.append(user_text, outcome, eligibility, recalled_source_ids, beside)
+            .await
+    }
+
+    /// Archives a code question with what it sent, in one transaction. It is no
+    /// memory (code-questions S7).
+    pub(crate) async fn append_code_turn(
+        &self,
+        user_text: &str,
+        outcome: ArchiveOutcome,
+        run: CodeRunReport,
+    ) -> Result<ArchiveReceipt, StorageError> {
+        let beside = Beside::CodeRun(run);
+        self.append(
+            user_text,
+            outcome,
+            MemoryEligibility::ArchiveOnly,
+            &[],
+            beside,
+        )
+        .await
+    }
+
+    /// Keeps what a stopped code question sent. It has no turn.
+    pub(crate) async fn save_stopped_code_run(
+        &self,
+        run: CodeRunReport,
+    ) -> Result<(), StorageError> {
+        let created_at_unix_ms = unix_time_ms()?;
+        self.connection
+            .call(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                code_runs::insert(&transaction, None, created_at_unix_ms, &run)?;
+                transaction.commit()
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn append(
+        &self,
+        user_text: &str,
+        outcome: ArchiveOutcome,
+        eligibility: MemoryEligibility,
+        recalled_source_ids: &[SourceId],
+        beside: Beside,
     ) -> Result<ArchiveReceipt, StorageError> {
         let created_at_unix_ms = unix_time_ms()?;
         let session_id = self.session_id;
@@ -184,8 +242,15 @@ impl ConversationArchive {
                     }
                     None => (None, MemorySaveState::NotEligible),
                 };
-                if let Some(report) = &report {
-                    turn_reports::insert(&transaction, TurnId(turn_id), report)?;
+                match &beside {
+                    Beside::Nothing => {}
+                    Beside::Report(report) => {
+                        turn_reports::insert(&transaction, TurnId(turn_id), report)?;
+                    }
+                    Beside::CodeRun(run) => {
+                        let turn = Some(TurnId(turn_id));
+                        code_runs::insert(&transaction, turn, created_at_unix_ms, run)?;
+                    }
                 }
                 transaction.commit()?;
                 Ok(ArchiveReceipt {
@@ -197,6 +262,13 @@ impl ConversationArchive {
             .await?;
         Ok(receipt)
     }
+}
+
+/// What is saved with a turn, in its transaction.
+enum Beside {
+    Nothing,
+    Report(TurnReport),
+    CodeRun(CodeRunReport),
 }
 
 /// How much of a completed turn becomes a memory.

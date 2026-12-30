@@ -36,6 +36,7 @@ test.each([
   [{ type: 'open_panel', panel: 'calendar_week' }, '{"type":"open_panel","panel":"calendar_week"}'],
   [{ type: 'open_month', month: '2027-01' }, '{"type":"open_month","month":"2027-01"}'],
   [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
+  [{ type: 'open_panel', panel: 'activity' }, '{"type":"open_panel","panel":"activity"}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
   [{ type: 'panel_touched' }, '{"type":"panel_touched"}'],
   [{ type: 'set_wake_word', on: true }, '{"type":"set_wake_word","on":true}'],
@@ -654,6 +655,175 @@ describe('the board', () => {
     ['4294967295 cards in all', board({ todo: cards(1, 4_294_967_295) }), true],
     ['4294967296 cards in all', board({ todo: cards(1, 4_294_967_296) }), false],
     ['4294967296 checks in all', second({ total: 4_294_967_296 }), false],
+  ])('%s', (_, line, accepted) => {
+    expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});
+
+describe('the activity', () => {
+  // The example of observability 02, word for word: the contract with Jarvis.
+  const TICKET_ACTIVITY = `{"type":"show_activity",
+ "today":{"answers":12,"failed":1,"average_ms":3400},
+ "answers":[
+  {"id":491,"day":"Today","time":"2:31 PM","kind":"question","outcome":"answered","asked":"What do I have on Friday?","replied":"You have two events on Friday, sir.","total_ms":8727,"first_sound_ms":9100,
+   "steps":[{"kind":"model","ms":1200},{"kind":"tool","name":"Calendar","ms":5000,"outcome":"done"},{"kind":"model","ms":2000}]},
+  {"id":490,"day":"Today","time":"2:28 PM","kind":"code","outcome":"answered","total_ms":21000,
+   "steps":[],"code":{"model":"deepseek","requests":6,"input_tokens":45185,"output_tokens":1053,"files":["src/features/timers/mod.rs"],"more_files":0}}]}`;
+
+  test("the ticket's example parses, what is absent as null", () => {
+    expect(parseToOrb(TICKET_ACTIVITY)).toEqual({
+      type: 'show_activity',
+      panel: {
+        today: { answers: 12, failed: 1, averageMs: 3400 },
+        answers: [
+          {
+            id: 491,
+            day: 'Today',
+            time: '2:31 PM',
+            kind: 'question',
+            outcome: 'answered',
+            asked: 'What do I have on Friday?',
+            replied: 'You have two events on Friday, sir.',
+            totalMs: 8727,
+            firstSoundMs: 9100,
+            steps: [
+              { kind: 'model', ms: 1200 },
+              { kind: 'tool', name: 'Calendar', ms: 5000, outcome: 'done' },
+              { kind: 'model', ms: 2000 },
+            ],
+            code: null,
+          },
+          {
+            id: 490,
+            day: 'Today',
+            time: '2:28 PM',
+            kind: 'code',
+            outcome: 'answered',
+            asked: null,
+            replied: null,
+            totalMs: 21000,
+            firstSoundMs: null,
+            steps: [],
+            code: { model: 'deepseek', requests: 6, inputTokens: 45185, outputTokens: 1053, files: ['src/features/timers/mod.rs'], moreFiles: 0 },
+          },
+        ],
+      },
+    });
+  });
+
+  // Each replaces the first match in the ticket's example.
+  test.each([
+    ['"average_ms":3400', '"average_ms":null'],
+    ['"average_ms":3400', '"average_ms":3400.5'],
+    ['"average_ms":3400', '"average_ms":-1'],
+    ['"answers":12,', ''],
+    ['"failed":1,', ''],
+    ['"failed":1', '"failed":"1"'],
+    ['"failed":1', '"failed":1,"stopped":0'],
+    ['"today":{"answers":12,"failed":1,"average_ms":3400},', ''],
+    ['"today":', '"yesterday":1,"today":'],
+    ['"id":491,', ''],
+    ['"id":491', '"id":"491"'],
+    ['"id":491', '"id":-1'],
+    ['"id":491', '"id":491,"title":"x"'],
+    ['"day":"Today",', ''],
+    ['"time":"2:31 PM",', ''],
+    ['"time":"2:31 PM"', '"time":null'],
+    ['"kind":"question",', ''],
+    ['"kind":"question"', '"kind":"Question"'],
+    ['"kind":"question"', '"kind":"warning"'],
+    ['"outcome":"answered",', ''],
+    ['"outcome":"answered"', '"outcome":"done"'],
+    ['"asked":"What do I have on Friday?"', '"asked":null'],
+    ['"asked":"What do I have on Friday?"', '"asked":["What"]'],
+    ['"replied":"You have two events on Friday, sir."', '"replied":null'],
+    ['"total_ms":8727', '"total_ms":null'],
+    ['"total_ms":8727', '"total_ms":"8727"'],
+    ['"first_sound_ms":9100', '"first_sound_ms":null'],
+    ['"kind":"model","ms":1200', '"kind":"model","ms":null'],
+    ['"kind":"model","ms":1200', '"kind":"thinking","ms":1200'],
+    ['"kind":"model","ms":1200', '"kind":"model","ms":1200,"name":"Gemma"'],
+    ['"kind":"model","ms":1200', '"kind":"model","ms":1200,"outcome":"done"'],
+    ['"kind":"model","ms":1200', '"ms":1200'],
+    ['{"kind":"model","ms":1200}', 'null'],
+    ['"name":"Calendar",', ''],
+    [',"outcome":"done"', ''],
+    ['"outcome":"done"', '"outcome":"answered"'],
+    ['"outcome":"done"', '"outcome":"done","arguments":"{}"'],
+    ['"steps":[],', ''],
+    ['"steps":[]', '"steps":null'],
+    ['"code":{"model":"deepseek"', '"code":null,"x":{"model":"deepseek"'],
+    ['"model":"deepseek",', ''],
+    ['"requests":6,', ''],
+    ['"requests":6', '"requests":6.5'],
+    ['"input_tokens":45185', '"input_tokens":null'],
+    ['"output_tokens":1053', '"output_tokens":"1053"'],
+    ['"files":["src/features/timers/mod.rs"],', ''],
+    ['"files":["src/features/timers/mod.rs"]', '"files":[1]'],
+    [',"more_files":0', ''],
+    ['"more_files":0', '"more_files":0,"cost":1'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = TICKET_ACTIVITY.replace(from, to);
+    expect(line).not.toBe(TICKET_ACTIVITY);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  test('it is never shown by name', () => {
+    expect(parseToOrb('{"type":"show_panel","panel":"activity"}')).toBeNull();
+  });
+
+  const text = (count: number, unit = 'a') => unit.repeat(count);
+  const answer = (changes: object = {}) => ({ id: 1, day: 'Today', time: '1:00 PM', kind: 'question', outcome: 'answered', steps: [], ...changes });
+  const activity = (answers: readonly object[], today: object = {}) =>
+    JSON.stringify({ type: 'show_activity', today: { answers: 0, failed: 0, ...today }, answers });
+  /** An activity whose second answer has these changes. */
+  const second = (changes: object) => activity([answer(), answer(changes)]);
+  const code = (changes: object) => second({ kind: 'code', code: { model: 'm', requests: 1, files: [], more_files: 0, ...changes } });
+  const tool = (changes: object) => second({ steps: [{ kind: 'model' }, { kind: 'tool', name: 'Clock', outcome: 'done', ...changes }] });
+  const many = <T,>(count: number, one: T) => Array.from({ length: count }, () => one);
+  const MOST = Number.MAX_SAFE_INTEGER;
+
+  test.each([
+    ['no answers', activity([]), true],
+    ['20 answers', activity(many(20, answer())), true],
+    ['21 answers', activity(many(21, answer())), false],
+    ['two answers with one id', activity([answer({ id: 7 }), answer({ id: 7, kind: 'code' })]), true],
+    ['6 steps', second({ steps: many(6, { kind: 'memory' }) }), true],
+    ['7 steps', second({ steps: many(7, { kind: 'memory' }) }), false],
+    ['12 files', code({ files: many(12, 'a.rs') }), true],
+    ['13 files', code({ files: many(13, 'a.rs') }), false],
+    ['a question of 500 🍎', second({ asked: text(500, '🍎') }), true],
+    ['a question of 501', second({ asked: text(501) }), false],
+    ['a reply of 1000 🍎', second({ replied: text(1000, '🍎') }), true],
+    ['a reply of 1001', second({ replied: text(1001) }), false],
+    ['a reply with line breaks', second({ replied: 'a\n\nb' }), true],
+    ['a day of 40 🍎', second({ day: text(40, '🍎') }), true],
+    ['a day of 41', second({ day: text(41) }), false],
+    ['a time of 40 🍎', second({ time: text(40, '🍎') }), true],
+    ['a time of 41', second({ time: text(41) }), false],
+    ["a tool's name of 40 🍎", tool({ name: text(40, '🍎') }), true],
+    ["a tool's name of 41", tool({ name: text(41) }), false],
+    ['a model of 40 🍎', code({ model: text(40, '🍎') }), true],
+    ['a model of 41', code({ model: text(41) }), false],
+    ['a file of 120 🍎', code({ files: [text(120, '🍎')] }), true],
+    ['a file of 121', code({ files: [text(121)] }), false],
+    ['a question with what a code question sent', code({}).replace('"kind":"code"', '"kind":"question"'), false],
+    ['all failed', activity([], { answers: 3, failed: 3 }), true],
+    ['more failed than there are', activity([], { answers: 3, failed: 4 }), false],
+    ['a reminder', second({ kind: 'reminder' }), true],
+    ['a failure', second({ outcome: 'failed' }), true],
+    ['a stopped answer', second({ outcome: 'stopped' }), true],
+    ['a failed tool', tool({ outcome: 'failed' }), true],
+    ['a refused tool', tool({ outcome: 'refused' }), true],
+    ['a tool that did not finish', tool({ outcome: 'not_finished' }), true],
+    // The counts are a u32 in Rust; the times and tokens as large as JavaScript reads exactly.
+    ['4294967295 more files', code({ more_files: 4_294_967_295 }), true],
+    ['4294967296 more files', code({ more_files: 4_294_967_296 }), false],
+    ['4294967296 answers today', activity([], { answers: 4_294_967_296 }), false],
+    ['the longest total', second({ total_ms: MOST }), true],
+    ['a longer total', second({ total_ms: MOST + 1 }), false],
+    ['the most tokens', code({ input_tokens: MOST }), true],
+    ['more tokens', code({ input_tokens: MOST + 1 }), false],
   ])('%s', (_, line, accepted) => {
     expect(parseToOrb(line) !== null).toBe(accepted);
   });

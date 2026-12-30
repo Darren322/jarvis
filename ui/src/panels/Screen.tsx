@@ -4,6 +4,7 @@ import type { PanelName } from '../link/protocol';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
 import type { CreateOrbRenderer } from '../orb/renderer';
+import { Activity } from './activity/Activity';
 import { Board } from './board/Board';
 import { Built } from './Built';
 import { Calendar } from './Calendar';
@@ -84,6 +85,13 @@ function LiveCalendar({ source, onSpin }: { readonly source: PanelSource; readon
   );
 }
 
+/** The latest answers, fed from the source. Each time Jarvis sends them they start anew, at the newest. */
+function LiveActivity({ source }: { readonly source: PanelSource }) {
+  const panel = useSyncExternalStore(source.subscribePanel, () => source.activityPanel ?? null);
+  const count = useSendCount(panel);
+  return panel === null ? null : <Activity key={count} panel={panel} />;
+}
+
 /** What the Panel shows inside its frame. */
 function PanelContent({
   panel,
@@ -107,6 +115,8 @@ function PanelContent({
       return <LiveCalendar source={source} onSpin={onSpin} />;
     case 'board':
       return <LiveBoard source={source} onMoment={onMoment} />;
+    case 'activity':
+      return <LiveActivity source={source} />;
   }
 }
 
@@ -166,6 +176,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   built: 'Built panel',
   calendar: 'Calendar',
   board: 'Work board',
+  activity: 'Activity',
 };
 
 export interface ScreenProps {

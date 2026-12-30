@@ -8,7 +8,7 @@
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or month or the board's cards), which React reads with `useSyncExternalStore`. Only Panel messages, the
+ *   the calendar's events or month, the board's cards or the latest answers), which React reads with `useSyncExternalStore`. Only Panel messages, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers;
@@ -26,6 +26,7 @@ import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
+  type ActivityPanel,
   type BoardCheck,
   type BoardPlace,
   type BuiltPanel,
@@ -139,6 +140,8 @@ export interface PanelSource {
   readonly turnMonth: (way: Way) => void;
   /** The board and the changes that wait for Jarvis while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly boardView?: BoardView | null;
+  /** Jarvis's latest answers while they show; otherwise `null` (or absent, for a source that never shows them). */
+  readonly activityPanel?: ActivityPanel | null;
   /** Darren carried a card to another place on the board. It shows there at once; Jarvis decides. */
   readonly moveCard: (card: string, to: BoardPlace) => void;
   /** Darren ticked a check of a card, or took the tick away. */
@@ -285,6 +288,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   get boardView(): BoardView | null {
     return this.#panel.kind === 'board' ? this.#panel.view : null;
+  }
+
+  get activityPanel(): ActivityPanel | null {
+    return this.#panel.kind === 'activity' ? this.#panel.panel : null;
   }
 
   get shownTimers(): ShownTimers {
@@ -655,6 +662,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'show_built_panel':
         case 'show_calendar':
         case 'show_board':
+        case 'show_activity':
         case 'hide_panel':
         case 'stats':
           this.#receivePanel(message);

@@ -1,0 +1,296 @@
+/*
+ * The latest answers (observability 02): a list on the left, the chosen one on
+ * the right, each scrolling by itself, in the board's tight frame. Colours are
+ * the Panels' custom properties (`palette.ts`). Nothing moves by itself.
+ */
+.panel-activity:not(.panel-camera) {
+  /* The Panel's own fill over black, but solid: text scrolls away under it. */
+  --panel-solid: #02060a;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  background: var(--panel-solid);
+}
+
+.panel-activity :is(h3, h4, p, ol, ul, dl, dd) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The numbers of today beside the title, or under it where there is no room. */
+.activity-head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 14px;
+}
+
+.activity-head .panel-heading {
+  flex: 1 0 150px;
+}
+
+.activity-head p {
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.activity-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 206px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.activity-day h3,
+.activity-words h4,
+.activity-fact dt {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--panel-label);
+}
+
+.activity-day h3 {
+  padding-bottom: 4px;
+}
+
+.activity-day + .activity-day h3 {
+  padding-top: 12px;
+}
+
+.activity-row {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 7px 8px 7px 12px;
+  border: 0;
+  border-top: 1px solid var(--panel-track);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* As the Panel that shows in the menu. */
+.activity-row[aria-current] {
+  background: var(--panel-track);
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.activity-row:active {
+  background: var(--panel-track);
+}
+
+.activity-row:focus-visible,
+.panel-activity .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.activity-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+/* The start of what was asked: two lines, then an ellipsis. */
+.activity-row-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.activity-row-kind,
+.panel-activity .activity-missing,
+.activity-none {
+  color: var(--panel-ink-dim);
+}
+
+.activity-trouble {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--panel-alert);
+}
+
+.activity-trouble svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.2;
+}
+
+.activity-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.activity-kind {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.activity-kind > span {
+  font-weight: 400;
+}
+
+.activity-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+
+.activity-fact dd {
+  font-size: 17px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.activity-times dd {
+  font-size: 26px;
+  font-weight: 300;
+  line-height: 32px;
+}
+
+.activity-times .activity-missing {
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.activity-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  padding-bottom: 8px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.activity-step-name {
+  overflow-wrap: anywhere;
+}
+
+.activity-step .activity-trouble,
+.activity-slowest {
+  font-size: 14px;
+}
+
+.activity-slowest {
+  color: var(--panel-reading);
+}
+
+.activity-step-time {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.activity-step-slowest :is(.activity-step-name, .activity-step-time) {
+  font-weight: 600;
+}
+
+/* The whole width is the same time for every bar of an answer. */
+.activity-bar {
+  flex: 0 0 100%;
+  height: 8px;
+  background: linear-gradient(var(--panel-track), var(--panel-track)) center / 100% 1px no-repeat;
+}
+
+/* Never so short that it is not there. */
+.activity-bar > span {
+  display: block;
+  width: max(2px, 100% * var(--length));
+  height: 100%;
+  background: var(--panel-accent);
+}
+
+.activity-step-slowest .activity-bar > span {
+  background: var(--panel-reading);
+}
+
+/* Not a step, so not a full bar: hatched, as what was not read in the calendar. */
+.activity-step-other .activity-bar > span {
+  background: repeating-linear-gradient(135deg, var(--panel-line) 0 2px, transparent 2px 5px);
+  box-shadow: inset 0 0 0 1px var(--panel-line);
+}
+
+.activity-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--panel-label);
+}
+
+.activity-words p {
+  font-size: 17px;
+  line-height: 23px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-files,
+.activity-none {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.activity-files li {
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* It is all there is to show: large, in the middle, as an empty day of the calendar. */
+.activity-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 24px;
+  font-size: 18px;
+  line-height: 24px;
+  text-align: center;
+  color: var(--panel-ink-dim);
+}
+
+.activity-empty p:first-child {
+  font-size: 34px;
+  line-height: 42px;
+  color: var(--panel-ink);
+}
+
+/* Beside the timer strip the frame is 164 px narrower. */
+.panel-activity.panel-beside-timers:not(.panel-camera) {
+  padding-inline: 12px;
+}
+
+.panel-beside-timers .activity-body {
+  grid-template-columns: 146px minmax(0, 1fr);
+  gap: 12px;
+}

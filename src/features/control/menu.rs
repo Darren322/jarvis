@@ -4,8 +4,9 @@
 use orb_protocol::{CalendarMonth, MenuPanel, PanelName};
 use tokio::sync::mpsc;
 
-use super::{Notice, show_board, show_panel};
+use super::{Notice, show_activity, show_board, show_panel};
 use crate::features::{board::Board, panel::PanelHandle};
+use crate::storage::ActivityRepository;
 use crate::tools::calendar::{
     CalendarAccess, CalendarFailure, month_can_be_opened, open_calendar_month, open_calendar_week,
     turn_calendar_month,
@@ -35,6 +36,7 @@ pub(crate) async fn serve_menu(
     panels: &PanelHandle,
     calendar: Option<&CalendarAccess>,
     board: &Board,
+    activity: Option<&ActivityRepository>,
     said: mpsc::Sender<Notice>,
 ) {
     let mut next = next_tap(&mut taps).await;
@@ -42,7 +44,7 @@ pub(crate) async fn serve_menu(
         next = tokio::select! {
             biased;
             newer = next_tap(&mut taps) => newer,
-            () = open(tap, panels, calendar, board, &said) => next_tap(&mut taps).await,
+            () = open(tap, panels, calendar, board, activity, &said) => next_tap(&mut taps).await,
         };
     }
 }
@@ -65,6 +67,7 @@ async fn open(
     panels: &PanelHandle,
     calendar: Option<&CalendarAccess>,
     board: &Board,
+    activity: Option<&ActivityRepository>,
     said: &mpsc::Sender<Notice>,
 ) {
     let panel = match tap {
@@ -83,6 +86,13 @@ async fn open(
                 }
             }
             reply.said
+        }
+        MenuPanel::Activity => {
+            let shown = show_activity(panels, activity).await;
+            shown.warning().map(|warning| {
+                eprintln!("Warning: {warning}");
+                shown.said()
+            })
         }
         MenuPanel::Calendar => match calendar {
             Some(access) => unopened(open_calendar_month(access, panels).await),

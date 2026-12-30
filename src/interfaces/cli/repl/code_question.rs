@@ -2,9 +2,15 @@
 //! cloud that `/stop`, `/exit` and a tap end, then the answer, shown and said.
 //!
 //! Nothing is stored until the answer (or the failure) is here, and it is stored
-//! outside any `select!`, so a stopped question leaves no half turn.
+//! outside any `select!`, so a stopped question leaves no half turn. Of a stopped
+//! one only what it sent is kept.
 
-use std::{future::Future, io, pin::Pin, time::Instant};
+use std::{
+    future::Future,
+    io,
+    pin::Pin,
+    time::{Duration, Instant},
+};
 
 use tokio::io::AsyncBufRead;
 
@@ -187,8 +193,9 @@ where
             }
             Event::Answer(result) => {
                 waiting = None;
+                let sent = (&record, started_at.elapsed());
                 let said =
-                    record_answer(question, result, &record, session, presenter, &mut end).await?;
+                    record_answer(question, result, sent, session, presenter, &mut end).await?;
                 if let Some(line) = held.take() {
                     break SpeechExit::Input(line);
                 }
@@ -204,6 +211,11 @@ where
 
     // Dropping the run is what stops the request and `git`.
     if waiting.take().is_some() {
+        // Before anything is shown, so that a failing terminal cannot lose it.
+        let sent = record.report(started_at.elapsed());
+        if let Err(error) = session.record_stopped_code_question(sent).await {
+            eprintln!("Warning: what the stopped question sent could not be saved: {error}");
+        }
         match &exit {
             SpeechExit::Stopped => presenter.failed(STOPPED_ASKING)?,
             SpeechExit::Tapped => presenter.failed(super::turn::ANSWER_DROPPED)?,
@@ -264,11 +276,12 @@ where
     }
 }
 
-/// Archives how the question ended, then shows it. Returns the line to say.
+/// Archives how the question ended and what it sent, then shows it. Returns the
+/// line to say.
 async fn record_answer<P: AssistantPresenter>(
     question: &str,
     result: Result<String, CodeQuestionError>,
-    record: &RunRecord,
+    (record, elapsed): (&RunRecord, Duration),
     session: &mut ConversationSession,
     presenter: &mut P,
     end: &mut CodeEnd,
@@ -278,7 +291,8 @@ async fn record_answer<P: AssistantPresenter>(
         Err(CodeQuestionError::TooSlow) => ArchiveOutcome::TimedOut,
         Err(_) => ArchiveOutcome::PromptFailed,
     };
-    let turn = session.record_cloud_turn(question, outcome).await;
+    let sent = record.report(elapsed);
+    let turn = session.record_cloud_turn(question, outcome, sent).await;
     end.cache_warmup = turn.cache_warmup;
     let said = match result {
         Ok(answer) => {

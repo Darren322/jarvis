@@ -85,7 +85,7 @@ impl Tool for ShowPanelTool {
                 .to_owned(),
             // Never reached: none of these names deserializes into the
             // arguments, and `show` refuses these Panels by name.
-            PanelName::Built | PanelName::Calendar | PanelName::Board => {
+            PanelName::Built | PanelName::Calendar | PanelName::Board | PanelName::Activity => {
                 "The panel is now shown on the screen.".to_owned()
             }
         })

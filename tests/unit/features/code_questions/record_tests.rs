@@ -1,6 +1,7 @@
 use rig_core::completion::Usage;
 
 use super::RunRecord;
+use crate::storage::{CodeRunReport, CodeRunTokens};
 
 fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
     let mut usage = Usage::new();
@@ -58,4 +59,37 @@ fn a_file_name_cannot_move_the_cursor() {
     record.read_file("a\n\u{1b}[2J.rs");
 
     assert!(record.summary().ends_with("Files read: a??[2J.rs."));
+}
+
+/// Observability 02: what is kept of a question, by the same token rule as the
+/// summary.
+#[test]
+fn the_report_holds_the_model_requests_files_time_and_tokens_only_when_all_counted() {
+    let record = RunRecord::new("deepseek");
+    record.step();
+    record.usage(usage(100, 10));
+    record.read_file("src/b.rs");
+    record.read_file("src/a.rs");
+    record.read_file("src/b.rs");
+    record.matched_file("src/only_lines.rs");
+    let elapsed = std::time::Duration::from_secs(3);
+
+    assert_eq!(
+        record.report(elapsed),
+        CodeRunReport {
+            model: "deepseek".to_owned(),
+            requests: 1,
+            tokens: Some(CodeRunTokens {
+                input: 100,
+                output: 10,
+            }),
+            files: vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()],
+            elapsed,
+        }
+    );
+
+    record.step();
+
+    let report = record.report(elapsed);
+    assert_eq!((report.requests, report.tokens), (2, None));
 }

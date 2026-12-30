@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { CORE_RING_RADIUS } from '../../src/orb/gl/backdrop';
+import { cssSource } from './cssSource';
 import {
   calendarRows,
   CORNER_ORB_INSET,
   CORNER_ORB_SIDE,
-  MAX_TIMERS_ABOVE_MENU,
   MENU_BOX,
-  menuShape,
   orbPlacement,
   PANEL_INSETS,
   PANEL_LEFT,
@@ -117,14 +116,28 @@ test('the menu stands under the corner Orb and left of the Panel, clear of both'
   expect(MENU_BOX.left + MENU_BOX.width).toBeLessThan(PANEL_LEFT);
 });
 
-test.each([
-  ['calendar', 0, 'column'],
-  ['built', 5, 'column'],
-  [null, 0, 'corners'],
-  [null, MAX_TIMERS_ABOVE_MENU, 'corners'],
-  [null, MAX_TIMERS_ABOVE_MENU + 1, 'side'],
-] as const)('with the Panel %s and %i timers the menu is a %s', (panel, timers, shape) => {
-  expect(menuShape(panel, timers)).toBe(shape);
+describe('the buttons of the menu', () => {
+  const css = cssSource('panels/menu.css');
+  const height = Number(/\.menu-button \{[^}]*?height: (\d+)px/.exec(css)?.[1]);
+  const gap = Number(/\.menu \{[^}]*?gap: (\d+)px/.exec(css)?.[1]);
+  /** How high `rows` rows are: they stand at the bottom of the box. */
+  const heightOf = (rows: number) => rows * height + (rows - 1) * gap;
+
+  /** Home and seven Panels, in twos: the two after Activity are on their way. */
+  const ROWS = (1 + 7) / 2;
+
+  test('are large enough for a finger, and Home with seven Panels fits the box', () => {
+    expect(height).toBeGreaterThanOrEqual(48);
+    expect(heightOf(ROWS)).toBeLessThanOrEqual(KIOSK.height - MENU_BOX.bottom - MENU_BOX.top);
+  });
+
+  test('are clear of the timer strip and, with no Panel, of the face of the full-size Orb', () => {
+    const right = MENU_BOX.left + MENU_BOX.width;
+    const middle = { x: KIOSK.width / 2, y: KIOSK.height / 2 };
+    const top = KIOSK.height - MENU_BOX.bottom - heightOf(ROWS);
+    expect(right).toBeLessThan(STRIP.left);
+    expect(Math.hypot(middle.x - right, middle.y - Math.max(top, middle.y))).toBeGreaterThan(KIOSK.height * CORE_RING_RADIUS);
+  });
 });
 
 describe('the button of the wake word', () => {

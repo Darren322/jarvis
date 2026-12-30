@@ -18,6 +18,9 @@
  *    "title":"Rename a timer","note":"after the deploy","goal":"A timer can get another name.",
  *    "checks":[{"number":2,"text":"It shows at once","met":false}],"met":0,"total":1}]},
  *    "doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
+ *   {"type":"show_activity","today":{"answers":12,"failed":1,"average_ms":3400},"answers":[{"id":491,"day":"Today","time":"2:31 PM",
+ *    "kind":"question","outcome":"answered","asked":"What do I have on Friday?","replied":"Two events, sir.","total_ms":8727,"first_sound_ms":9100,
+ *    "steps":[{"kind":"model","ms":1200},{"kind":"tool","name":"Calendar","ms":5000,"outcome":"done"}]}]}   (a code question also has "code")
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -26,7 +29,7 @@
  *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
- *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "calendar" and "calendar_week")
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "calendar" and "calendar_week")
  *   {"type":"open_month","month":"2027-01"}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
@@ -36,7 +39,7 @@
  *   {"type":"set_wake_word","on":false}
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's, the calendar's and the board's limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's, the board's and the activity's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -48,13 +51,13 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel, the calendar and the board open with
- * `show_built_panel`, `show_calendar` or `show_month`, and `show_board`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar, the board and the activity open with
+ * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, and `show_activity`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity'>;
 
 /**
  * What a button can ask for: every Panel but a built one, which only the model
@@ -233,6 +236,80 @@ export const MAX_BOARD_NOTE_CHARS = 160;
 export const MAX_BOARD_GOAL_CHARS = 400;
 export const MAX_BOARD_CHECK_CHARS = 160;
 
+/** What Jarvis answered: a question, a timer he spoke up for, or a question about his code. Mirrors `orb_protocol::ActivityKind`. */
+export type AnswerKind = 'question' | 'reminder' | 'code';
+
+/** How an answer ended. `stopped`: cut off or cancelled. Mirrors `orb_protocol::ActivityOutcome`. */
+export type AnswerOutcome = 'answered' | 'failed' | 'stopped';
+
+/** How a tool call ended. Mirrors `orb_protocol::ActivityToolOutcome`. */
+export type ToolOutcome = 'done' | 'failed' | 'refused' | 'not_finished';
+
+/**
+ * One step of an answer, in the order they were taken. Mirrors
+ * `orb_protocol::ActivityStep`. `ms` is `null` when it
+ * was not measured (the wire omits the key), as every other number of the
+ * activity that may be `null`; never 0 for "unknown".
+ */
+export type AnswerStep =
+  | { readonly kind: 'memory' | 'model'; readonly ms: number | null }
+  | {
+      readonly kind: 'tool';
+      /** A word Darren knows, never the tool's id. */
+      readonly name: string;
+      readonly ms: number | null;
+      readonly outcome: ToolOutcome;
+    };
+
+/** What a code question sent out of the house. Mirrors `orb_protocol::ActivityCode`. */
+export interface CodeRequest {
+  readonly model: string;
+  readonly requests: number;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  /** The first files it read, of the public repository. */
+  readonly files: readonly string[];
+  /** How many it read that are not in `files`. */
+  readonly moreFiles: number;
+}
+
+/** One of Jarvis's answers. Mirrors `orb_protocol::ActivityAnswer`. What was said is anyone's words: shown as text, never as markup. */
+export interface Answer {
+  readonly id: number;
+  /** When it was, in Jarvis's words, e.g. "Today" and "2:31 PM". */
+  readonly day: string;
+  readonly time: string;
+  readonly kind: AnswerKind;
+  readonly outcome: AnswerOutcome;
+  /** What Darren said, or `null`: a reminder, or a conversation he had forgotten. */
+  readonly asked: string | null;
+  /** What Jarvis answered, line breaks and all, or `null`: he did not, or it was forgotten. */
+  readonly replied: string | null;
+  readonly totalMs: number | null;
+  /** May be more than `totalMs`: speech is made after the answer. */
+  readonly firstSoundMs: number | null;
+  readonly steps: readonly AnswerStep[];
+  /** Only of a code question, and `null` for one from before this was kept. */
+  readonly code: CodeRequest | null;
+}
+
+/** Jarvis's latest answers, newest first, within the limits below. Mirrors `orb_protocol::ActivityPanel`. */
+export interface ActivityPanel {
+  readonly today: { readonly answers: number; readonly failed: number; readonly averageMs: number | null };
+  readonly answers: readonly Answer[];
+}
+
+/** The most answers, steps of one answer, and files of one code question. Mirror the same names of `orb_protocol`, as those below. */
+export const MAX_ACTIVITY_ANSWERS = 20;
+export const MAX_ACTIVITY_STEPS = 6;
+export const MAX_ACTIVITY_FILES = 12;
+/** The most characters in what was asked, and in the reply. */
+export const MAX_ACTIVITY_ASKED_CHARS = 500;
+export const MAX_ACTIVITY_REPLIED_CHARS = 1000;
+/** The most characters in a day, a time, or the name of a tool or a model; and in a file's path. */
+export const MAX_ACTIVITY_LABEL_CHARS = 40;
+export const MAX_ACTIVITY_FILE_CHARS = 120;
+
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
 
@@ -296,6 +373,7 @@ export type PanelMessage =
   | { readonly type: 'show_built_panel'; readonly panel: BuiltPanel }
   | { readonly type: 'show_calendar'; readonly panel: CalendarPanel }
   | { readonly type: 'show_board'; readonly panel: BoardPanel }
+  | { readonly type: 'show_activity'; readonly panel: ActivityPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
@@ -341,6 +419,10 @@ const GAUGE_SOURCES: readonly string[] = ['cpu', 'temperature', 'ram', 'storage'
 const TIMER_STATES: readonly string[] = ['pending', 'running', 'ended'];
 const SERVICE_HEALTHS: readonly string[] = ['up', 'down'];
 const WAKE_WORD_STATUSES: readonly string[] = ['on', 'off', 'failed'];
+
+const ANSWER_KINDS: readonly string[] = ['question', 'reminder', 'code'];
+const ANSWER_OUTCOMES: readonly string[] = ['answered', 'failed', 'stopped'];
+const TOOL_OUTCOMES: readonly string[] = ['done', 'failed', 'refused', 'not_finished'];
 
 const STATS_KEYS = ['type', 'cpu_percent', 'ram_used_bytes', 'ram_total_bytes', 'llama', 'bge'] as const;
 /** Optional in Stats: a Pi without a sensor reading omits it. */
@@ -393,6 +475,18 @@ function isServiceHealth(value: unknown): value is ServiceHealth {
 
 function isWakeWordStatus(value: unknown): value is WakeWordStatus {
   return typeof value === 'string' && WAKE_WORD_STATUSES.includes(value);
+}
+
+function isAnswerKind(value: unknown): value is AnswerKind {
+  return typeof value === 'string' && ANSWER_KINDS.includes(value);
+}
+
+function isAnswerOutcome(value: unknown): value is AnswerOutcome {
+  return typeof value === 'string' && ANSWER_OUTCOMES.includes(value);
+}
+
+function isToolOutcome(value: unknown): value is ToolOutcome {
+  return typeof value === 'string' && TOOL_OUTCOMES.includes(value);
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -711,6 +805,129 @@ function parseBoard(record: Record<string, unknown>): PanelMessage | null {
   return { type: 'show_board', panel: { asOf: record.as_of, todo, doing, waiting, done, bin } };
 }
 
+/** True when `record` has every one of `keys`, and of the rest only `optional` ones. */
+function hasKeys(record: object, keys: readonly string[], optional: readonly string[]): boolean {
+  return hasExactKeys(record, [...keys, ...optional.filter((key) => Object.hasOwn(record, key))]);
+}
+
+/** A number that may not have been observed: absent, or a `u64`. A `null` is refused. */
+function isObserved(value: unknown): value is number | undefined {
+  return value === undefined || isWireInteger(value);
+}
+
+/** One step of an answer, or `null`. Only a tool has a name and an outcome. */
+function parseStep(value: unknown): AnswerStep | null {
+  if (!isRecord(value) || !isObserved(value.ms)) {
+    return null;
+  }
+  const ms = value.ms ?? null;
+  switch (value.kind) {
+    case 'memory':
+    case 'model':
+      return hasKeys(value, ['kind'], ['ms']) ? { kind: value.kind, ms } : null;
+    case 'tool':
+      return hasKeys(value, ['kind', 'name', 'outcome'], ['ms']) && isText(value.name, MAX_ACTIVITY_LABEL_CHARS) && isToolOutcome(value.outcome)
+        ? { kind: 'tool', name: value.name, ms, outcome: value.outcome }
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** What a code question sent, or `null`. */
+function parseCode(value: unknown): CodeRequest | null {
+  if (
+    !isRecord(value) ||
+    !hasKeys(value, ['model', 'requests', 'files', 'more_files'], ['input_tokens', 'output_tokens']) ||
+    !isText(value.model, MAX_ACTIVITY_LABEL_CHARS) ||
+    !isCount(value.requests) ||
+    !isObserved(value.input_tokens) ||
+    !isObserved(value.output_tokens) ||
+    !Array.isArray(value.files) ||
+    value.files.length > MAX_ACTIVITY_FILES ||
+    !value.files.every((file) => isText(file, MAX_ACTIVITY_FILE_CHARS)) ||
+    !isCount(value.more_files)
+  ) {
+    return null;
+  }
+  return {
+    model: value.model,
+    requests: value.requests,
+    inputTokens: value.input_tokens ?? null,
+    outputTokens: value.output_tokens ?? null,
+    files: value.files as string[],
+    moreFiles: value.more_files,
+  };
+}
+
+/** One answer, every step valid and `code` only on a code question, or `null`. */
+function parseAnswer(value: unknown): Answer | null {
+  if (
+    !isRecord(value) ||
+    !hasKeys(value, ['id', 'day', 'time', 'kind', 'outcome', 'steps'], ['asked', 'replied', 'total_ms', 'first_sound_ms', 'code']) ||
+    !isWireInteger(value.id) ||
+    !isText(value.day, MAX_ACTIVITY_LABEL_CHARS) ||
+    !isText(value.time, MAX_ACTIVITY_LABEL_CHARS) ||
+    !isAnswerKind(value.kind) ||
+    !isAnswerOutcome(value.outcome) ||
+    !(value.asked === undefined || isText(value.asked, MAX_ACTIVITY_ASKED_CHARS)) ||
+    !(value.replied === undefined || isText(value.replied, MAX_ACTIVITY_REPLIED_CHARS)) ||
+    !isObserved(value.total_ms) ||
+    !isObserved(value.first_sound_ms) ||
+    !Array.isArray(value.steps) ||
+    value.steps.length > MAX_ACTIVITY_STEPS
+  ) {
+    return null;
+  }
+  const steps = value.steps.map(parseStep);
+  const code = value.code === undefined ? null : parseCode(value.code);
+  if (steps.some((step) => step === null) || (value.code !== undefined && (code === null || value.kind !== 'code'))) {
+    return null;
+  }
+  return {
+    id: value.id,
+    day: value.day,
+    time: value.time,
+    kind: value.kind,
+    outcome: value.outcome,
+    asked: value.asked ?? null,
+    replied: value.replied ?? null,
+    totalMs: value.total_ms ?? null,
+    firstSoundMs: value.first_sound_ms ?? null,
+    steps: steps as AnswerStep[],
+    code,
+  };
+}
+
+/** A ShowActivity within every limit; otherwise `null`. */
+function parseActivity(record: Record<string, unknown>): PanelMessage | null {
+  const { today } = record;
+  if (
+    !hasExactKeys(record, ['type', 'today', 'answers']) ||
+    !isRecord(today) ||
+    !hasKeys(today, ['answers', 'failed'], ['average_ms']) ||
+    !isCount(today.answers) ||
+    !isCount(today.failed) ||
+    today.failed > today.answers ||
+    !isObserved(today.average_ms) ||
+    !Array.isArray(record.answers) ||
+    record.answers.length > MAX_ACTIVITY_ANSWERS
+  ) {
+    return null;
+  }
+  const answers = record.answers.map(parseAnswer);
+  if (answers.some((answer) => answer === null)) {
+    return null;
+  }
+  return {
+    type: 'show_activity',
+    panel: {
+      today: { answers: today.answers, failed: today.failed, averageMs: today.average_ms ?? null },
+      answers: answers as Answer[],
+    },
+  };
+}
+
 /** A BoardRefused: which card, and why; otherwise `null`. */
 function parseRefusal(record: Record<string, unknown>): RefusalMessage | null {
   return hasExactKeys(record, ['type', 'card', 'reason']) && isCardId(record.card) && isText(record.reason, MAX_REFUSAL_CHARS)
@@ -797,7 +1014,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * missing or extra field (in a Stats `storage` object or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
- * month or board over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * month, board or activity over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -841,6 +1058,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseMonthRefusal(record);
     case 'show_board':
       return parseBoard(record);
+    case 'show_activity':
+      return parseActivity(record);
     case 'board_refused':
       return parseRefusal(record);
     case 'hide_panel':

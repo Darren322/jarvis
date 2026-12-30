@@ -360,6 +360,7 @@ impl App {
         let tap_announcements = camera_failures.clone();
         // And why a Panel tapped on the menu did not open.
         let menu_announcements = camera_failures.clone();
+        let activity = session.activity_repository();
         let serve_menu = async {
             if let Some(taps) = menu_taps {
                 serve_menu(
@@ -367,6 +368,7 @@ impl App {
                     &self.panels,
                     self.calendar.as_ref(),
                     &board,
+                    activity.as_ref(),
                     menu_announcements,
                 )
                 .await;

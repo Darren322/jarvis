@@ -155,6 +155,25 @@ fn turn(prompt: &str, outcome: &str) -> (String, String) {
     (prompt.to_owned(), outcome.to_owned())
 }
 
+/// What was kept of each question's run (observability 02): whether it has a
+/// turn, its model and its requests.
+fn code_runs(harness: &Harness) -> Vec<(bool, String, i64)> {
+    let archive = harness._archive_dir.path().join("conversation.sqlite3");
+    let connection = rusqlite::Connection::open(archive).expect("the archive opens");
+    let mut statement = connection
+        .prepare("SELECT turn_id IS NOT NULL, model, requests FROM code_runs ORDER BY id")
+        .expect("the query prepares");
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the runs are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows decode")
+}
+
+fn run_of(has_turn: bool) -> (bool, String, i64) {
+    (has_turn, "first".to_owned(), 1)
+}
+
 #[tokio::test]
 async fn a_question_that_names_the_code_goes_to_the_cloud_and_not_to_the_model_at_home() {
     let cloud = CodeQuestions::fake_cloud().await;
@@ -297,6 +316,7 @@ async fn one_line_is_said_before_the_wait_and_then_the_answer() {
     let said = said.lock().expect("the lock is free");
     assert_eq!(said.first().map(String::as_str), Some(CODE_FILLER));
     assert_eq!(said[1..].join(" "), CLOUD_ANSWER);
+    assert_eq!(code_runs(&harness), [run_of(true)]);
 }
 
 #[tokio::test]
@@ -330,6 +350,7 @@ async fn stop_ends_the_wait_and_leaves_no_turn() {
     assert_eq!(answers(&shown), [STOPPED_ASKING]);
     assert_summary(notices(&shown)[1], "1 step, tokens unavailable");
     assert!(archived(&harness).is_empty());
+    assert_eq!(code_runs(&harness), [run_of(false)]);
 }
 
 #[tokio::test]
@@ -408,6 +429,7 @@ async fn exit_ends_the_wait_and_the_loop() {
     result.expect("the loop ends at /exit");
     assert_eq!(answers(&screen.shown.borrow()), [STOPPED_ASKING]);
     assert!(archived(&harness).is_empty());
+    assert_eq!(code_runs(&harness), [run_of(false)]);
 }
 
 #[tokio::test]
@@ -435,6 +457,7 @@ async fn a_tap_ends_the_wait_and_listens() {
 
     assert_eq!(answers(&shown), ["Answer dropped."]);
     assert!(archived(&harness).is_empty());
+    assert_eq!(code_runs(&harness), [run_of(false)]);
 }
 
 #[tokio::test]
@@ -586,6 +609,7 @@ async fn a_failure_is_said_in_one_line_and_is_no_part_of_the_conversation() {
         archived(&harness),
         [turn(QUESTION, "prompt_failed"), turn("hello", "completed")]
     );
+    assert_eq!(code_runs(&harness), [run_of(true)]);
 }
 
 #[tokio::test]

@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 13);
+    assert_eq!(SCHEMA_VERSION + 1, 14);
 }
 
 #[test]
@@ -948,4 +948,81 @@ fn migrates_v11_to_v12_keeping_every_row_and_adding_an_empty_wake_word_switch() 
     assert!(insert(2, 1).is_err(), "there is one row");
     assert!(insert(1, 2).is_err(), "it is on or off");
     assert!(insert(1, 0).is_ok());
+}
+
+/// A v12 database as Jarvis has run it: ten turns from before there were reports,
+/// then two questions with one, and between and after them code questions, which
+/// have none.
+fn v12_database() -> Connection {
+    let connection = v9_database();
+    for migration in [
+        super::MIGRATE_V9_TO_V10,
+        super::MIGRATE_V10_TO_V11,
+        super::MIGRATE_V11_TO_V12,
+    ] {
+        connection.execute_batch(migration).expect("schema builds");
+    }
+    connection
+        .execute_batch(
+            "DELETE FROM turn_report_stages;
+             DELETE FROM turn_reports;
+             INSERT INTO turns (id, session_id, created_at_unix_ms, user_text, assistant_text, outcome)
+             VALUES
+                 (11, 2, 711, 'What time is it?', 'Noon.', 'completed'),
+                 (12, 2, 712, 'How does your code handle timers?', 'By a task.', 'completed'),
+                 (13, 2, 713, 'And your code for the board?', NULL, 'prompt_failed'),
+                 (14, 2, 714, 'Thanks.', 'Sir.', 'completed');
+             INSERT INTO turn_reports (turn_id, kind, total_ms, searched_memory)
+             VALUES (11, 'prompt', 800, 0), (14, 'prompt', 900, 0);
+             INSERT INTO wake_word_switch (id, is_on) VALUES (1, 0);",
+        )
+        .expect("rows of version 12");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 12);
+    connection
+}
+
+#[test]
+fn migrates_v12_to_v13_keeping_every_row_and_marking_the_code_questions_asked_before() {
+    let mut connection = v12_database();
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM turn_reports ORDER BY turn_id",
+        "SELECT * FROM sources ORDER BY id",
+        "SELECT * FROM memories ORDER BY id",
+        "SELECT * FROM facts ORDER BY id",
+        "SELECT * FROM wake_word_switch",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    assert!(before.iter().all(|table| !table.is_empty()));
+
+    assert!(matches!(
+        initialize(&mut connection, 800).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    // What they sent was not kept, so it is not made up.
+    assert_eq!(
+        rows(
+            &connection,
+            "SELECT turn_id, created_at_unix_ms, model, requests, elapsed_ms, input_tokens,
+                    output_tokens
+             FROM code_runs ORDER BY id"
+        ),
+        ["12|712|-|-|-|-|-", "13|713|-|-|-|-|-"]
+    );
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM code_run_files"), 0);
+}
+
+#[test]
+fn migrating_a_database_with_no_report_marks_no_code_question() {
+    let mut connection = v12_database();
+    connection
+        .execute_batch("DELETE FROM turn_reports;")
+        .expect("no report is left");
+
+    initialize(&mut connection, 800).expect("migration runs");
+
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM code_runs"), 0);
 }

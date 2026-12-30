@@ -28,7 +28,7 @@ pub(crate) async fn show_panel(panels: &PanelHandle, panel: PanelName) -> Notice
             PanelName::Camera => "Showing the camera.".to_owned(),
             // Never reached: `show` refuses these by name, and no phrase that
             // parses to `Show` names them.
-            PanelName::Built | PanelName::Calendar | PanelName::Board => {
+            PanelName::Built | PanelName::Calendar | PanelName::Board | PanelName::Activity => {
                 "Showing the panel.".to_owned()
             }
         }),

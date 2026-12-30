@@ -1,7 +1,7 @@
 import { type CSSProperties, useSyncExternalStore } from 'react';
-import type { PanelSource, TimerSource } from '../link/link';
+import type { PanelSource } from '../link/link';
 import type { MenuPanel, PanelName } from '../link/protocol';
-import { MENU_BOX, menuShape } from './layout';
+import { MENU_BOX } from './layout';
 import { PANEL_COLOR_STYLE } from './palette';
 import './menu.css';
 
@@ -10,6 +10,7 @@ const ITEMS: readonly { readonly panel: MenuPanel; readonly name: string }[] = [
   { panel: 'calendar', name: 'Calendar' },
   { panel: 'stats', name: 'Stats' },
   { panel: 'camera', name: 'Camera' },
+  { panel: 'activity', name: 'Activity' },
 ];
 
 const MENU_STYLE: CSSProperties = { ...MENU_BOX, ...PANEL_COLOR_STYLE };
@@ -19,17 +20,16 @@ const MENU_STYLE: CSSProperties = { ...MENU_BOX, ...PANEL_COLOR_STYLE };
  * button waits (`aria-busy`) from the tap until Jarvis answers. They are off
  * while Jarvis is away.
  *
- * The buttons keep their order and stay mounted when a Panel opens, so the
- * focus stays on the one that was pressed.
+ * The buttons stay mounted and where they are when a Panel opens, so the focus
+ * stays on the one that was pressed and a second quick tap lands on it again.
  */
-export function Menu({ source, shown }: { readonly source: PanelSource & TimerSource; readonly shown: PanelName | null }) {
+export function Menu({ source, shown }: { readonly source: PanelSource; readonly shown: PanelName | null }) {
   const isConnected = useSyncExternalStore(source.subscribePanel, () => source.isConnected);
   const opening = useSyncExternalStore(source.subscribePanel, () => source.openingPanel);
-  const shape = useSyncExternalStore(source.subscribeTimers, () => menuShape(shown, source.shownTimers.timers.length));
   return (
-    <nav className={`menu menu-${shape}`} aria-label="Panels" style={MENU_STYLE}>
+    <nav className="menu" aria-label="Panels" style={MENU_STYLE}>
       {shown === null ? null : (
-        <button type="button" className="menu-button" onClick={source.closePanel}>
+        <button type="button" className="menu-button menu-home" onClick={source.closePanel}>
           Home
         </button>
       )}

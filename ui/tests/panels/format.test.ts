@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import {
   formatCelsius,
+  formatCount,
+  formatDuration,
   formatHealth,
   formatPercent,
   formatRam,
@@ -189,4 +191,31 @@ test.each([
   ['1970-12', 'December 1970'],
 ])('the month %s reads as in its title', (month, name) => {
   expect(monthName(month)).toBe(name);
+});
+
+test.each([
+  [null, 'not measured'],
+  [0, 'under 1 ms'],
+  [1, '1 ms'],
+  [999, '999 ms'],
+  [1000, '1.0 s'],
+  [8727, '8.7 s'],
+  [14_350, '14.4 s'],
+  [59_949, '59.9 s'],
+  [59_950, '1 min'],
+  [60_499, '1 min'],
+  [60_500, '1 min 1 s'],
+  [119_500, '2 min'],
+  [3_661_000, '61 min 1 s'],
+])('a step of %s ms reads %s', (ms, shown) => {
+  expect(formatDuration(ms).replaceAll('\u00a0', ' ')).toBe(shown);
+});
+
+test.each([
+  [null, 'not measured'],
+  [0, '0'],
+  [999, '999'],
+  [45_185, '45,185'],
+])('a count of %s reads %s', (count, shown) => {
+  expect(formatCount(count)).toBe(shown);
 });

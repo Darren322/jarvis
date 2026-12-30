@@ -22,7 +22,7 @@ use wiremock::{
     matchers::{method, path},
 };
 
-use crate::storage::Speaker;
+use crate::storage::{CodeRunReport, Speaker};
 use crate::tools::calendar::{CalendarAccess, CalendarFailure};
 use crate::{
     clients::google_calendar::GoogleCalendar,
@@ -1011,6 +1011,16 @@ async fn a_reminder_is_archived_and_joins_the_history_but_is_no_memory() {
     remove_archive(&path);
 }
 
+fn sent_to_the_cloud() -> CodeRunReport {
+    CodeRunReport {
+        model: "deepseek".to_owned(),
+        requests: 1,
+        tokens: None,
+        files: Vec::new(),
+        elapsed: std::time::Duration::from_secs(1),
+    }
+}
+
 /// Code-questions S7: kept in the archive and in the conversation, no memory.
 #[tokio::test]
 async fn a_cloud_models_answer_is_archived_and_joins_the_history_but_is_no_memory() {
@@ -1021,6 +1031,7 @@ async fn a_cloud_models_answer_is_archived_and_joins_the_history_but_is_no_memor
         .record_cloud_turn(
             "How does your code handle timers?",
             ArchiveOutcome::Completed("In src/features/timers.".to_owned()),
+            sent_to_the_cloud(),
         )
         .await;
 
@@ -1071,10 +1082,18 @@ async fn a_cloud_question_without_an_answer_is_archived_only() {
     let (mut session, path) = open_session().await;
 
     session
-        .record_cloud_turn("question one", ArchiveOutcome::PromptFailed)
+        .record_cloud_turn(
+            "question one",
+            ArchiveOutcome::PromptFailed,
+            sent_to_the_cloud(),
+        )
         .await;
     session
-        .record_cloud_turn("question two", ArchiveOutcome::TimedOut)
+        .record_cloud_turn(
+            "question two",
+            ArchiveOutcome::TimedOut,
+            sent_to_the_cloud(),
+        )
         .await;
 
     assert!(session.quiet_for().is_none());
@@ -1101,6 +1120,7 @@ async fn a_cloud_turn_that_trims_the_history_hands_back_the_warm_up() {
             .record_cloud_turn(
                 &format!("question {number}"),
                 ArchiveOutcome::Completed("answer".to_owned()),
+                sent_to_the_cloud(),
             )
             .await;
 
@@ -1747,5 +1767,73 @@ async fn the_model_is_told_what_is_on_screen_and_the_conversation_is_not() {
     assert_eq!(last_of(2), Some(Message::user("What is on the screen?")));
     service.abort();
     drop(session);
+    remove_archive(&path);
+}
+
+/// Observability 02: the page holds what was asked and answered, not what a tool
+/// was given or gave back, and no model request changes because of it.
+#[tokio::test]
+async fn the_activity_page_tells_no_tool_argument_and_the_model_is_not_told_of_it() {
+    const ARGUMENT: &str = "ARGUMENT_SENTINEL";
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, mut screen) = mpsc::channel(16);
+    let (_events, from_orb) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(1).1,
+    };
+    let service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call(
+                "call-1",
+                "build_panel",
+                json!({ "title": ARGUMENT, "items": [ARGUMENT] }),
+            ),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        answer("It is up."),
+        answer("Hello."),
+    ]);
+    let requests = model.clone();
+    let assistant = scripted_assistant(model);
+    let (mut session, path) = open_session().await;
+
+    session.respond(&assistant, "make me a list").await;
+    let activity = session.activity_repository();
+    let shown = crate::features::control::show_activity(&panels, activity.as_ref()).await;
+    assert_eq!(shown.said().text(), "Showing the activity.");
+    let message = screen.recv().await.expect("the screen is sent the page");
+    let line = serde_json::to_string(&message).expect("the page encodes");
+    assert!(
+        line.contains("make me a list") && line.contains("It is up.") && line.contains("New panel"),
+        "{line}"
+    );
+    assert!(!line.contains(ARGUMENT), "{line}");
+
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let drain = async { while receiver.recv().await.is_some() {} };
+    let (turn, ()) = tokio::join!(
+        session.respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Offered,
+            &panels,
+            "hello",
+            deltas
+        ),
+        drain
+    );
+
+    assert!(turn.run.is_ok());
+    let last = requests.requests()[2].chat_history.iter().last().cloned();
+    assert_eq!(last, Some(user_message("hello")));
+    service.abort();
     remove_archive(&path);
 }
