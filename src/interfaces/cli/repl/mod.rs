@@ -20,6 +20,7 @@ use crate::features::{
     morning_summary::Unprompted,
     panel::PanelHandle,
     state::AssistantState,
+    stats::backup::BackupReader,
     timers::{TimerEvent, TimerLink},
     unasked::Telling,
     wake_word::{CallRecording, Calls, NameHeard},
@@ -69,7 +70,8 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 /// first tap or call of the day, before it listens (speaks-first 03).
 /// `code` answers questions about Jarvis's code, when a key switches that on.
 /// `internet` is what "are you online?" asks; `None` for a session that checks
-/// nothing.
+/// nothing. `backups` is what "when was the last backup?" reads; `None` where no
+/// backup is set up.
 #[expect(
     clippy::too_many_arguments,
     reason = "the composition root hands over each service once"
@@ -92,6 +94,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     unprompted: Option<Unprompted>,
     code: &CodeQuestions,
     internet: Option<&InternetHandle>,
+    backups: Option<&BackupReader>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -116,6 +119,7 @@ where
         unprompted,
         code,
         internet,
+        backups,
     )
     .await;
     if let Some(speech) = speech.as_mut()
@@ -151,6 +155,7 @@ async fn run_input_loop_inner<R, S, P>(
     mut unprompted: Option<Unprompted>,
     code: &CodeQuestions,
     internet: Option<&InternetHandle>,
+    backups: Option<&BackupReader>,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
     R: AsyncBufRead + Unpin,
@@ -589,6 +594,20 @@ where
                         }
                         idle_work_due = true;
                     }
+                    Command::Backup => {
+                        let answer = control::backup(panels, backups).await;
+                        if let Some(warning) = &answer.warning {
+                            eprintln!("Warning: {warning}");
+                        }
+                        presenter.notice(answer.said.text())?;
+                        if let Some(speech) = available(speech, speech_available) {
+                            speak_lines(speech, &[answer.said.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
                     Command::ListenForName(wanted) => {
                         let answer = control::listen_for_name(&calls, wanted).await;
                         presenter.notice(answer.text())?;
@@ -908,6 +927,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Online
+        | Command::Backup
         | Command::ListenForName(_)
         | Command::Help
         | Command::Report

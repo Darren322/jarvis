@@ -1,11 +1,14 @@
-import type { CSSProperties } from 'react';
-import { type GaugeSource, MAX_CPU_PERCENT, type ServiceHealth, type Stats } from '../link/protocol';
+import { type CSSProperties, useRef } from 'react';
+import { type Backup, type BackupCopies, type GaugeSource, MAX_CPU_PERCENT, type ServiceHealth, type Stats, type StorageSpace } from '../link/protocol';
+import { animationFrames, type FrameScheduler } from '../orb/Orb';
+import { Trouble } from './activity/Trouble';
 import {
   formatCelsius,
   formatHealth,
   formatPercent,
   formatRam,
   formatStorage,
+  keepNumbersWhole,
   meterFraction,
   type Readout,
   storageUsedBytes,
@@ -14,10 +17,13 @@ import {
   WAITING,
   WAITING_READOUT,
 } from './format';
+import { ScrollArea } from './ScrollArea';
 
 export interface DashboardProps {
   /** The latest Stats reading, or `null` before the first one: every value then shows `WAITING`. */
   readonly reading: Stats | null;
+  /** What scrolls by itself runs on these; default: the browser's display frames. */
+  readonly frames?: FrameScheduler;
 }
 
 /** A section title with a thin rule running to a note on the right, if any. */
@@ -60,6 +66,18 @@ function Metric({ label, readout, fraction, compact = false }: MetricProps) {
         <span style={{ '--fill': fraction } as CSSProperties} />
       </dd>
     </div>
+  );
+}
+
+/** How full a disk is. A `space` of `null` could not be read. */
+function Disk({ label, space }: { readonly label: string; readonly space: StorageSpace | null }) {
+  return (
+    <Metric
+      label={label}
+      compact
+      readout={formatStorage(space)}
+      fraction={space === null ? 0 : meterFraction(storageUsedBytes(space), space.totalBytes)}
+    />
   );
 }
 
@@ -117,22 +135,80 @@ export function Gauge({ source, reading }: GaugeProps) {
           fraction={reading === null ? 0 : meterFraction(reading.ramUsedBytes, reading.ramTotalBytes)}
         />
       );
-    case 'storage': {
-      const storage = reading?.storage ?? null;
-      return (
-        <Metric
-          label="Storage"
-          compact
-          readout={reading === null ? WAITING_READOUT : formatStorage(storage)}
-          fraction={storage === null ? 0 : meterFraction(storageUsedBytes(storage), storage.totalBytes)}
-        />
+    case 'storage':
+      return reading === null ? (
+        <Metric label="Storage" compact readout={WAITING_READOUT} fraction={0} />
+      ) : (
+        <Disk label="Storage" space={reading.storage} />
       );
-    }
     case 'llama':
       return <Service name="llama" health={reading?.llama ?? null} />;
     case 'bge':
       return <Service name="BGE" health={reading?.bge ?? null} />;
   }
+}
+
+/** How the copies of one thing stand: a word, with a mark of its own when it is not fine, and when the newest was made. */
+function Copies({ name, copies }: { readonly name: string; readonly copies: BackupCopies }) {
+  return (
+    <div className="dashboard-copies">
+      <dt className="panel-label">{name}</dt>
+      <dd className="dashboard-copies-state">{copies.state === 'fine' ? 'Fine' : <Trouble kind={copies.state} />}</dd>
+      {copies.state === 'fine' || copies.state === 'old' ? <dd className="dashboard-copies-last">{keepNumbersWhole(copies.last)}</dd> : null}
+    </div>
+  );
+}
+
+function LastBackup({ backup }: { readonly backup: Backup }) {
+  return (
+    <div className="dashboard-group">
+      <Heading title="Last backup" note="Every night" />
+      <dl className="dashboard-services">
+        <Copies name="Jarvis's memory" copies={backup.database} />
+        <Copies name="Your files" copies={backup.files} />
+      </dl>
+    </div>
+  );
+}
+
+/**
+ * The Dashboard of a Pi with a backup disk (observability 03): the same, closer
+ * together, with that disk and the last backup. The backup stands above the
+ * services, so it is in sight should all of it not fit beside the timers.
+ */
+function BackedUpDashboard({ reading, frames }: { readonly reading: Stats; readonly frames: FrameScheduler }) {
+  const areaRef = useRef<HTMLDivElement>(null);
+  const { storage, disk, backup } = reading;
+  return (
+    <ScrollArea areaRef={areaRef} label="Readings" frames={frames}>
+      <div className="dashboard-dense">
+        <div className="dashboard-group">
+          <Heading title="System" note="8 GB Pi" />
+          <dl className="dashboard-metrics">
+            <Gauge source="cpu" reading={reading} />
+            <Gauge source="temperature" reading={reading} />
+            <Gauge source="ram" reading={reading} />
+            <Disk label="Pi's own disk" space={storage} />
+            <Disk label="USB disk" space={disk} />
+          </dl>
+        </div>
+        {backup === null ? null : <LastBackup backup={backup} />}
+        <Models reading={reading} />
+      </div>
+    </ScrollArea>
+  );
+}
+
+function Models({ reading }: { readonly reading: Stats | null }) {
+  return (
+    <div className="dashboard-group" aria-busy={reading === null}>
+      <Heading title="Models" note="16 GB Pi" />
+      <dl className="dashboard-services">
+        <Gauge source="llama" reading={reading} />
+        <Gauge source="bge" reading={reading} />
+      </dl>
+    </div>
+  );
 }
 
 /**
@@ -141,7 +217,11 @@ export function Gauge({ source, reading }: GaugeProps) {
  * is given and nothing else: no timer and no polling. While it shows, Jarvis
  * sends a new reading about once a second.
  */
-export function Dashboard({ reading }: DashboardProps) {
+export function Dashboard({ reading, frames = animationFrames }: DashboardProps) {
+  // With a backup and no disk there is one, and it could not be read.
+  if (reading !== null && (reading.backup !== null || reading.disk !== null)) {
+    return <BackedUpDashboard reading={reading} frames={frames} />;
+  }
   return (
     <>
       <div className="dashboard-group" aria-busy={reading === null}>
@@ -153,13 +233,7 @@ export function Dashboard({ reading }: DashboardProps) {
           <Gauge source="storage" reading={reading} />
         </dl>
       </div>
-      <div className="dashboard-group" aria-busy={reading === null}>
-        <Heading title="Models" note="16 GB Pi" />
-        <dl className="dashboard-services">
-          <Gauge source="llama" reading={reading} />
-          <Gauge source="bge" reading={reading} />
-        </dl>
-      </div>
+      <Models reading={reading} />
     </>
   );
 }

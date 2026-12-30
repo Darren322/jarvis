@@ -11,6 +11,8 @@ const READING: Stats = {
   ramUsedBytes: 2_469_606_195,
   ramTotalBytes: 8_464_105_472,
   storage: { availableBytes: 207_517_036_544, totalBytes: 251_416_899_584 },
+  backup: null,
+  disk: null,
   llama: 'up',
   bge: 'down',
 };
@@ -84,6 +86,15 @@ test('a newer reading changes the gauges', async () => {
   await show(SYSTEM);
   await show(SYSTEM, { ...READING, cpuPercent: 80 });
   expect(allValues(container).CPU).toBe('80%');
+});
+
+test('a gauge of the storage keeps its name and its disk on a Pi with a backup disk', async () => {
+  await show(SYSTEM, {
+    ...READING,
+    backup: { database: { state: 'none', copies: 0 }, files: { state: 'unreadable' } },
+    disk: { availableBytes: 0, totalBytes: 983_349_346_304 },
+  });
+  expect(allValues(container)).toEqual({ CPU: '13%', Temperature: '55°C', Memory: '2.3 / 7.9 GB', Storage: '44 / 251 GB' });
 });
 
 test('a missing temperature or storage shows "Unavailable", never 0', async () => {

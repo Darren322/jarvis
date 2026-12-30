@@ -125,6 +125,8 @@ describe('stats', () => {
         storage: { availableBytes: 207_517_036_544, totalBytes: 251_416_899_584 },
         llama: 'up',
         bge: 'down',
+        backup: null,
+        disk: null,
       },
     });
   });
@@ -222,6 +224,81 @@ describe('stats', () => {
 
   test('a reading with an extra field is ignored', () => {
     expect(parseToOrb(stats({ fan_rpm: 1200 }))).toBeNull();
+  });
+
+  describe('the backup', () => {
+    const FINE = { state: 'fine', last: 'Today, 3:30 AM', copies: 12 };
+
+    test('the wire example parses into the backup and its disk', () => {
+      // The example of docs/specs/observability/issues/03-the-backup-on-the-screen.md.
+      const example =
+        '{"backup":{"database":{"state":"fine","last":"Today, 3:30 AM","copies":12},"files":{"state":"old","last":"Monday 28 December, 3:30 AM","copies":12}},"disk":{"available_bytes":970662608896,"total_bytes":983349346304}}';
+      expect(parseToOrb(stats(JSON.parse(example) as Record<string, unknown>))).toMatchObject({
+        stats: {
+          backup: {
+            database: { state: 'fine', last: 'Today, 3:30 AM', copies: 12 },
+            files: { state: 'old', last: 'Monday 28 December, 3:30 AM', copies: 12 },
+          },
+          disk: { availableBytes: 970_662_608_896, totalBytes: 983_349_346_304 },
+        },
+      });
+    });
+
+    test('a backup without its disk parses, and a disk without a backup', () => {
+      expect(parseToOrb(stats({ backup: { database: { state: 'unreadable' }, files: FINE } }))).toMatchObject({
+        stats: { backup: { database: { state: 'unreadable' }, files: FINE }, disk: null },
+      });
+      expect(parseToOrb(stats({ disk: { available_bytes: 0, total_bytes: 0 } }))).toMatchObject({
+        stats: { backup: null, disk: { availableBytes: 0, totalBytes: 0 } },
+      });
+    });
+
+    test.each([
+      // [the copies of one thing, accepted]
+      [FINE, true],
+      [{ ...FINE, state: 'old' }, true],
+      [{ state: 'none', copies: 0 }, true],
+      [{ state: 'unreadable' }, true],
+      [{ ...FINE, state: 'Fine' }, false],
+      [{ ...FINE, state: 'late' }, false],
+      [{ last: 'Today, 3:30 AM', copies: 12 }, false],
+      [{ state: 'fine', copies: 12 }, false],
+      [{ state: 'old', last: 'Today, 3:30 AM' }, false],
+      [{ ...FINE, last: null }, false],
+      [{ ...FINE, size_bytes: 1 }, false],
+      [{ ...FINE, last: 'a'.repeat(40) }, true],
+      [{ ...FINE, last: 'a'.repeat(41) }, false],
+      [{ ...FINE, copies: -1 }, false],
+      [{ ...FINE, copies: 0 }, true],
+      [{ ...FINE, copies: 1.5 }, false],
+      [{ ...FINE, copies: 30 }, true],
+      [{ ...FINE, copies: 31 }, false],
+      [{ state: 'none' }, false],
+      [{ state: 'none', copies: 1 }, false],
+      [{ ...FINE, state: 'none' }, false],
+      [{ state: 'unreadable', copies: 0 }, false],
+      [{ state: 'unreadable', last: 'Today, 3:30 AM' }, false],
+      [null, false],
+      ['fine', false],
+      [[], false],
+    ])('copies of %o are accepted: %s', (copies, accepted) => {
+      expect(parseToOrb(stats({ backup: { database: copies, files: FINE } })) !== null).toBe(accepted);
+      expect(parseToOrb(stats({ backup: { database: FINE, files: copies } })) !== null).toBe(accepted);
+    });
+
+    test.each([null, {}, [], 'fine', { database: FINE }, { files: FINE }, { database: FINE, files: FINE, photos: FINE }])(
+      'a backup of %o is ignored',
+      (backup) => {
+        expect(parseToOrb(stats({ backup }))).toBeNull();
+      },
+    );
+
+    test.each([null, {}, [], 983_349_346_304, { available_bytes: 1 }, { available_bytes: -1, total_bytes: 8 }, { available_bytes: 1, total_bytes: 8, used_bytes: 7 }])(
+      'a disk of %o is ignored',
+      (disk) => {
+        expect(parseToOrb(stats({ disk }))).toBeNull();
+      },
+    );
   });
 });
 

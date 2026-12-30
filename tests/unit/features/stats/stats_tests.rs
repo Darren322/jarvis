@@ -1,12 +1,22 @@
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
-use orb_protocol::StorageUsage;
+use orb_protocol::{BackupCopies, StorageUsage};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
 };
 
-use super::{machine::MachineError, *};
+use super::{
+    backup::{BackupDisks, Listing, UsbDisk},
+    machine::MachineError,
+    *,
+};
 
 /// Nothing listens here, so a health check is refused at once.
 const DEAD_SERVER: &str = "http://127.0.0.1:1";
@@ -80,6 +90,8 @@ fn cpu(value: f32) -> ToOrb {
         },
         HealthStatus::Up,
         HealthStatus::Up,
+        None,
+        None,
     )
 }
 
@@ -104,6 +116,8 @@ fn a_missing_temperature_sensor_is_absent_never_zero() {
             },
             HealthStatus::Up,
             HealthStatus::Up,
+            None,
+            None,
         );
         let ToOrb::Stats { temperature_c, .. } = message else {
             panic!("expected Stats");
@@ -123,6 +137,8 @@ fn a_real_temperature_of_zero_is_kept() {
         },
         HealthStatus::Up,
         HealthStatus::Up,
+        None,
+        None,
     );
     let ToOrb::Stats { temperature_c, .. } = message else {
         panic!("expected Stats");
@@ -144,6 +160,8 @@ fn storage_reaches_the_wire_unchanged_and_absent_storage_sends_none() {
             },
             HealthStatus::Up,
             HealthStatus::Up,
+            None,
+            None,
         );
         let ToOrb::Stats { storage, .. } = message else {
             panic!("expected Stats");
@@ -165,6 +183,8 @@ fn ram_used_is_at_most_ram_total() {
             },
             HealthStatus::Up,
             HealthStatus::Up,
+            None,
+            None,
         );
         let ToOrb::Stats {
             ram_used_bytes,
@@ -182,7 +202,7 @@ fn ram_used_is_at_most_ram_total() {
 #[test]
 fn each_service_reports_its_own_health() {
     let ToOrb::Stats { llama, bge, .. } =
-        stats_message(reading(), HealthStatus::Up, HealthStatus::Down)
+        stats_message(reading(), HealthStatus::Up, HealthStatus::Down, None, None)
     else {
         panic!("expected Stats");
     };
@@ -493,4 +513,219 @@ async fn stats_flow_while_the_panel_is_shown_and_stop_when_it_closes() {
     tokio::time::advance(STATS_INTERVAL * 5).await;
     rig.settle().await;
     assert!(messages.try_recv().is_err());
+}
+
+/// Disks that count their readings of the USB disk.
+struct CountedDisks {
+    usb_reads: Arc<AtomicUsize>,
+    started: tokio::sync::mpsc::UnboundedSender<()>,
+    /// The first reading that hangs, counting from 1.
+    hangs_from: usize,
+    held: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl BackupDisks for CountedDisks {
+    fn usb(&self) -> UsbDisk {
+        let reading = self.usb_reads.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.started.send(());
+        if reading >= self.hangs_from {
+            // Ends when the test has gone.
+            let _ = self.held.lock().expect("one reading at a time").recv();
+        }
+        UsbDisk {
+            database: Listing::Entries(vec![]),
+            space: Some(StorageUsage {
+                available_bytes: 3,
+                total_bytes: 4,
+            }),
+        }
+    }
+
+    fn files(&self) -> Listing {
+        Listing::Unreadable
+    }
+}
+
+/// A running source with a backup on [`CountedDisks`].
+struct WithBackup {
+    visibility: watch::Sender<StatsVisibility>,
+    messages: mpsc::Receiver<ToOrb>,
+    usb_reads: Arc<AtomicUsize>,
+    started: tokio::sync::mpsc::UnboundedReceiver<()>,
+    /// Dropping it lets a hung reading go.
+    _held: std::sync::mpsc::Sender<()>,
+}
+
+impl WithBackup {
+    fn start(hangs_from: usize) -> Self {
+        let usb_reads = Arc::new(AtomicUsize::new(0));
+        let (started_sender, started) = tokio::sync::mpsc::unbounded_channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let reader = BackupReader::new(CountedDisks {
+            usb_reads: Arc::clone(&usb_reads),
+            started: started_sender,
+            hangs_from,
+            held: std::sync::Mutex::new(held),
+        });
+        let (visibility, shown) = watch::channel(StatsVisibility::Hidden);
+        let (to_orb, messages) = mpsc::channel(128);
+        let source = StatsSource::new(Scripted(reading()), check(DEAD_SERVER), check(DEAD_SERVER))
+            .with_backup(Some(reader));
+        tokio::spawn(source.run(shown, to_orb));
+        Self {
+            visibility,
+            messages,
+            usb_reads,
+            started,
+            _held: release,
+        }
+    }
+
+    fn set(&self, visibility: StatsVisibility) {
+        self.visibility.send(visibility).expect("running");
+    }
+
+    /// Waits for the next reading of the USB disk to start.
+    async fn next_reading(&mut self) {
+        tokio::time::timeout(Duration::from_secs(10), self.started.recv())
+            .await
+            .expect("a reading starts")
+            .expect("the source is running");
+    }
+
+    fn reads(&self) -> usize {
+        self.usb_reads.load(Ordering::SeqCst)
+    }
+
+    /// The next second's message. The paused clock does not move by itself
+    /// while a reading hangs, so this moves it.
+    async fn after_a_second(&mut self) -> Told {
+        tokio::time::advance(STATS_INTERVAL).await;
+        told(self.messages.recv().await.expect("a message every second"))
+    }
+}
+
+async fn settle() {
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The `backup` and `disk` of a `stats` message.
+type Told = (Option<BackupStatus>, Option<StorageUsage>);
+
+fn told(message: ToOrb) -> Told {
+    let ToOrb::Stats { backup, disk, .. } = message else {
+        panic!("expected Stats");
+    };
+    (backup, disk)
+}
+
+/// What a reading of [`CountedDisks`] that ends tells.
+fn read_disks() -> Told {
+    (
+        Some(BackupStatus {
+            database: BackupCopies::Missing { copies: 0 },
+            files: BackupCopies::Unreadable {},
+        }),
+        Some(StorageUsage {
+            available_bytes: 3,
+            total_bytes: 4,
+        }),
+    )
+}
+
+/// What a reading of [`CountedDisks`] that hangs tells.
+fn hung_disks() -> Told {
+    (
+        Some(BackupStatus {
+            database: BackupCopies::Unreadable {},
+            files: BackupCopies::Unreadable {},
+        }),
+        None,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_backup_is_read_at_the_start_when_the_stats_open_and_once_a_minute_while_they_show() {
+    let minute = Duration::from_secs(60);
+    let mut rig = WithBackup::start(usize::MAX);
+    tokio::time::sleep(minute * 2).await;
+    assert_eq!(
+        rig.reads(),
+        1,
+        "at the start, and no more while nothing shows"
+    );
+
+    rig.set(StatsVisibility::Shown);
+    tokio::time::sleep(minute - Duration::from_millis(500)).await;
+    assert_eq!(rig.reads(), 2);
+    assert_eq!(
+        told(rig.messages.try_recv().expect("a message")),
+        read_disks()
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(rig.reads(), 3, "a minute after the last");
+
+    rig.set(StatsVisibility::Hidden);
+    tokio::time::sleep(minute * 2).await;
+    assert_eq!(rig.reads(), 3);
+    rig.set(StatsVisibility::Shown);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(rig.reads(), 4, "at once when they open again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_opening_starts_with_the_last_reading_until_the_new_one_ends() {
+    let mut rig = WithBackup::start(2);
+    rig.next_reading().await;
+    // Long enough for that reading to be kept.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    rig.set(StatsVisibility::Shown);
+    rig.next_reading().await;
+    assert_eq!(
+        rig.after_a_second().await,
+        read_disks(),
+        "the first message"
+    );
+    for _ in 0..6 {
+        rig.after_a_second().await;
+    }
+    // The new reading was given up, and that replaces the kept one.
+    assert_eq!(rig.after_a_second().await, hung_disks());
+
+    // The source has to see each change before the clock moves again.
+    rig.set(StatsVisibility::Hidden);
+    settle().await;
+    while rig.messages.try_recv().is_ok() {}
+    rig.set(StatsVisibility::Shown);
+    settle().await;
+    assert_eq!(rig.after_a_second().await, hung_disks(), "kept as well");
+    assert_eq!(rig.reads(), 2, "nothing is piled on the hung reading");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_backup_disk_that_hangs_leaves_the_stats_coming_and_reads_as_unreadable() {
+    let mut rig = WithBackup::start(1);
+    rig.set(StatsVisibility::Shown);
+    rig.next_reading().await;
+
+    let mut told_by_second = Vec::new();
+    for _ in 0..8 {
+        told_by_second.push(rig.after_a_second().await);
+    }
+
+    assert_eq!(told_by_second.first(), Some(&(None, None)), "not read yet");
+    assert_eq!(told_by_second.last(), Some(&hung_disks()));
+    assert_eq!(rig.reads(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_backup_the_stats_say_nothing_of_one() {
+    let mut running = Running::start(DEAD_SERVER, DEAD_SERVER, StatsVisibility::Shown);
+    tokio::time::sleep(FIVE_TICKS).await;
+    for message in running.received() {
+        assert_eq!(told(message), (None, None));
+    }
 }

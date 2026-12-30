@@ -38,7 +38,9 @@ use crate::features::{
     panel::{self, PanelHandle, PanelInbox},
     speech::{Cue, CueSounds, SpeechOutput, run_state_cues},
     state::StateFeed,
-    stats::{StatsSource, StatsVisibility, machine::SystemMachine, mirror_panel},
+    stats::{
+        StatsSource, StatsVisibility, backup::BackupReader, machine::SystemMachine, mirror_panel,
+    },
     timers::{
         self, SystemClock, TimerEvent, TimerLink, TimersHandle, TimersInbox, ring_when_timers_end,
     },
@@ -83,6 +85,9 @@ pub struct App {
     cue_config: CueConfig,
     panel_config: PanelConfig,
     board_config: BoardConfig,
+    /// `None` without `JARVIS_BACKUP_DISK`. The stats page and the question
+    /// share it, so the disks are never read twice at once.
+    backups: Option<BackupReader>,
     /// Taken once by `run`; the tool holds a clone of this handle.
     panels: PanelHandle,
     /// Taken once by `run`.
@@ -182,6 +187,7 @@ impl App {
             cue_config: config.cues.clone(),
             panel_config: config.panel.clone(),
             board_config: config.board.clone(),
+            backups: config.backup.as_ref().map(BackupReader::open),
             panels,
             panel_inbox: Mutex::new(Some(panel_inbox)),
             timers,
@@ -345,7 +351,8 @@ impl App {
                     SystemMachine::new(),
                     self.llama_health.clone(),
                     self.bge_health.clone(),
-                );
+                )
+                .with_backup(self.backups.clone());
                 tokio::join!(
                     mirror_panel(self.panels.watch_shown(), visibility),
                     source.run(shown, to_orb),
@@ -551,6 +558,7 @@ impl App {
                 Some(unprompted),
                 &self.code_questions,
                 Some(&self.internet),
+                self.backups.as_ref(),
             ) => result,
             never = serve_orb => match never {},
             never = play_cues => match never {},

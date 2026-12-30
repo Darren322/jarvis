@@ -37,6 +37,9 @@ pub(crate) enum Command {
     /// "are you online" and its fixed variants: a check of the internet, then a
     /// fixed answer. No model call.
     Online,
+    /// `/backup`, "when was the last backup" and their fixed variants: the stats,
+    /// and what the copies show (observability 03). No model call.
+    Backup,
     /// `/name on`, `/name off`, "stop listening for your name" and their fixed
     /// variants: switch "Hey Jarvis" (wake-word W5). No model call.
     ListenForName(WakeWordSwitch),
@@ -118,6 +121,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("what can you do",  "hear it in two sentences, with the full list on the screen"),
     ("what's on the screen", "hear which panel is on the screen"),
     ("are you online",   "hear whether there is internet, and what must wait without it"),
+    ("/backup",          "hear when the database and your files were last copied (\"when was the last backup\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
@@ -150,6 +154,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/help" => return Command::Help,
         "/report" => return Command::Report,
         "/activity" => return Command::ShowActivity,
+        "/backup" => return Command::Backup,
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/code" => return Command::Usage(CODE_USAGE),
@@ -192,6 +197,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_online_question(trimmed) {
         return Command::Online;
+    }
+    if is_backup_question(trimmed) {
+        return Command::Backup;
     }
     if let Some(switch) = switched_by_phrase(trimmed) {
         return Command::ListenForName(switch);
@@ -683,6 +691,34 @@ const ONLINE_PHRASES: &[&str] = &[
     "is there internet",
     "is the internet working",
 ];
+
+/// The whole questions that ask whether the backup happened.
+const BACKUP_PHRASES: &[&str] = &[
+    "when was the last backup",
+    "is my backup okay",
+    "is my backup ok",
+    "are my backups working",
+    "show me the backup",
+    "when was my last backup",
+    "is the backup okay",
+    "is the backup ok",
+    "is my backup working",
+    "is the backup working",
+    "did the backup work",
+    "are my backups okay",
+    "are my backups ok",
+    "show the backup",
+    "show my backup",
+    "show me my backup",
+    "show me my backups",
+];
+
+/// Whether the whole line asks about the backup, with the usual polite words.
+/// Speech-to-text may write "back up" or "back-up" for it.
+fn is_backup_question(trimmed: &str) -> bool {
+    let core = question_core(trimmed).replace("back up", "backup");
+    BACKUP_PHRASES.contains(&strip_request_prefixes(&core))
+}
 
 /// The whole requests to stop listening for the name. "Stop listening" alone is
 /// none of them: it may be about a recording or the music.

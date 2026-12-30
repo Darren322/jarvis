@@ -1,9 +1,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test } from 'vitest';
-import type { Stats } from '../../src/link/protocol';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { BackupCopies, Stats } from '../../src/link/protocol';
 import { Dashboard } from '../../src/panels/Dashboard';
 import { allValues, meterFillOf } from './dashboardQueries';
+import { FakeResizeObserver } from './ring/fakes';
 
 const READING: Stats = {
   cpuPercent: 12.5,
@@ -13,6 +14,8 @@ const READING: Stats = {
   storage: { availableBytes: 207_517_036_544, totalBytes: 251_416_899_584 },
   llama: 'up',
   bge: 'down',
+  backup: null,
+  disk: null,
 };
 
 let container: HTMLDivElement;
@@ -20,12 +23,14 @@ let root: Root;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   container = document.createElement('div');
   root = createRoot(container);
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.unstubAllGlobals();
 });
 
 async function show(reading: Stats | null): Promise<Record<string, string>> {
@@ -118,4 +123,79 @@ test.each([
 test('the storage meter is empty when storage is missing', async () => {
   await show({ ...READING, storage: null });
   expect(meterFillOf(container, 'Storage')).toBe('0');
+});
+
+describe('with a backup disk', () => {
+  const FINE: BackupCopies = { state: 'fine', last: 'Today, 3:30 AM', copies: 12 };
+  const DISK = { availableBytes: 970_662_608_896, totalBytes: 983_349_346_304 };
+
+  /** All that is told of the copies called `name`, as Darren reads it. */
+  function told(name: string): readonly string[] {
+    const term = [...container.querySelectorAll('dt')].find((each) => each.textContent === name);
+    return [...(term?.parentElement?.querySelectorAll('dd') ?? [])].map((each) => (each.textContent ?? '').replaceAll('\u00a0', ' '));
+  }
+
+  /** The drawing beside the words of the copies called `name`; `null` for none. */
+  function markOf(name: string): string | null {
+    const term = [...container.querySelectorAll('dt')].find((each) => each.textContent === name);
+    return term?.parentElement?.querySelector('svg path')?.getAttribute('d') ?? null;
+  }
+
+  test('the last backup and the USB disk stand beside what was there, and the two disks have their own names', async () => {
+    const values = await show({ ...READING, backup: { database: FINE, files: FINE }, disk: DISK });
+    expect(values).toEqual({
+      CPU: '13%',
+      Temperature: '55°C',
+      Memory: '2.3 / 7.9 GB',
+      "Pi's own disk": '44 / 251 GB',
+      'USB disk': '13 / 983 GB',
+      "Jarvis's memory": 'Fine',
+      'Your files': 'Fine',
+      llama: 'Up',
+      BGE: 'Down',
+    });
+    expect(Number(meterFillOf(container, "Pi's own disk"))).toBeCloseTo(0.175, 3);
+    expect(Number(meterFillOf(container, 'USB disk'))).toBeCloseTo(0.013, 3);
+  });
+
+  test.each<[BackupCopies, readonly string[]]>([
+    [FINE, ['Fine', 'Today, 3:30 AM']],
+    [{ state: 'old', last: 'Monday 28 December, 3:30 AM', copies: 12 }, ['Too old', 'Monday 28 December, 3:30 AM']],
+    [{ state: 'none', copies: 0 }, ['No copy yet']],
+    [{ state: 'unreadable' }, ["Can't be read"]],
+  ])('copies of %o read %o, for either of the two', async (copies, words) => {
+    await show({ ...READING, backup: { database: copies, files: FINE }, disk: DISK });
+    expect([told("Jarvis's memory"), told('Your files')]).toEqual([words, ['Fine', 'Today, 3:30 AM']]);
+    await show({ ...READING, backup: { database: FINE, files: copies }, disk: DISK });
+    expect([told("Jarvis's memory"), told('Your files')]).toEqual([['Fine', 'Today, 3:30 AM'], words]);
+  });
+
+  test('each trouble has a mark of its own, and a fine backup has none', async () => {
+    const marks: (string | null)[] = [];
+    for (const copies of [{ state: 'old', last: 'Monday', copies: 1 }, { state: 'none', copies: 0 }, { state: 'unreadable' }] as const) {
+      await show({ ...READING, backup: { database: copies, files: FINE }, disk: DISK });
+      marks.push(markOf("Jarvis's memory"));
+      expect(markOf('Your files')).toBeNull();
+    }
+    expect(marks).not.toContain(null);
+    expect(new Set(marks).size).toBe(3);
+  });
+
+  test('a USB disk that could not be read shows "Unavailable", never 0 and never nothing', async () => {
+    const values = await show({ ...READING, backup: { database: { state: 'unreadable' }, files: FINE }, disk: null });
+    expect(values['USB disk']).toBe('Unavailable');
+    expect(meterFillOf(container, 'USB disk')).toBe('0');
+  });
+
+  test('a disk without a backup shows no empty backup', async () => {
+    const values = await show({ ...READING, disk: DISK });
+    expect(values['USB disk']).toBe('13 / 983 GB');
+    expect(container.textContent).not.toContain('backup');
+  });
+});
+
+test('without a backup disk nothing is said of one', async () => {
+  const values = await show(READING);
+  expect(Object.keys(values)).toEqual(['CPU', 'Temperature', 'Memory', 'Storage', 'llama', 'BGE']);
+  expect(container.textContent).not.toMatch(/backup|disk/i);
 });

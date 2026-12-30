@@ -17,6 +17,8 @@ fn stats(temperature_c: Option<f32>, llama: ServiceHealth, bge: ServiceHealth) -
         storage: None,
         llama,
         bge,
+        backup: None,
+        disk: None,
     }
 }
 
@@ -36,6 +38,8 @@ fn stats_with_storage(storage: Option<StorageUsage>) -> ToOrb {
         storage,
         llama: ServiceHealth::Up,
         bge: ServiceHealth::Down,
+        backup: None,
+        disk: None,
     }
 }
 
@@ -313,6 +317,8 @@ fn the_line_limit_from_the_orb_is_the_size_of_the_widest_stats_message() {
             }),
             llama: ServiceHealth::Down,
             bge: ServiceHealth::Down,
+            backup: None,
+            disk: None,
         };
         let line = message.encode().expect("within the limit");
         assert!(line.len() <= MAX_LINE_BYTES + 1, "{line}");

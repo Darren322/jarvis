@@ -29,7 +29,10 @@
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
  *   {"type":"wake_word","status":"on"}   (also "off" and "failed")
  *   {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,
- *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
+ *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down",
+ *    "backup":{"database":{"state":"fine","last":"Today, 3:30 AM","copies":12},"files":{"state":"unreadable"}},
+ *    "disk":{"available_bytes":970662608896,"total_bytes":983349346304}}
+ *    ("state" is also "old", and "none", which has no "last"; "backup" and "disk" only where Jarvis has a backup disk)
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
  *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "calendar" and "calendar_week")
@@ -366,14 +369,41 @@ export type WakeWordStatus = 'on' | 'off' | 'failed';
 export type ServiceHealth = 'up' | 'down';
 
 /**
- * The space on the 8 GB Pi's root filesystem, as the `storage` object of a
- * Stats message carries it. Both are non-negative integers; the Dashboard
- * works out what is used (`total - available`).
+ * The space on one of the 8 GB Pi's disks, as the `storage` (its own) and the
+ * `disk` (the backup disk) object of a Stats message carry it. Both are
+ * non-negative integers; the Dashboard works out what is used (`total - available`).
  */
 export interface StorageSpace {
   readonly availableBytes: number;
   readonly totalBytes: number;
 }
+
+/**
+ * How the nightly copies of one thing stand. `old`: the newest one is too long
+ * ago; `none`: there is no copy yet; `unreadable`: the disk is gone or does not
+ * answer, so nothing is known.
+ */
+export type BackupCopies =
+  | {
+      readonly state: 'fine' | 'old';
+      /** When the newest copy was made, in Jarvis's words, e.g. "Today, 3:30 AM". */
+      readonly last: string;
+      /** How many copies are kept, 0 to `MAX_BACKUP_COPIES`. */
+      readonly copies: number;
+    }
+  | { readonly state: 'none'; readonly copies: 0 }
+  | { readonly state: 'unreadable' };
+
+/** The nightly backup: Jarvis's database, and Darren's private files. */
+export interface Backup {
+  readonly database: BackupCopies;
+  readonly files: BackupCopies;
+}
+
+/** The most copies that are kept of one thing. */
+export const MAX_BACKUP_COPIES = 30;
+/** The most characters in when the newest copy was made. */
+export const MAX_BACKUP_LAST_CHARS = 40;
 
 /** One reading of the Pi's health, as `ToOrb::Stats` carries it. */
 export interface Stats {
@@ -389,6 +419,10 @@ export interface Stats {
   readonly storage: StorageSpace | null;
   readonly llama: ServiceHealth;
   readonly bge: ServiceHealth;
+  /** `null` where Jarvis has no backup disk (the wire omits the key). */
+  readonly backup: Backup | null;
+  /** The backup disk's space. `null` where Jarvis has none, or could not read it (the wire omits the key). */
+  readonly disk: StorageSpace | null;
 }
 
 /** The messages that drive the Orb: read by its frame loop, never by React. */
@@ -464,6 +498,9 @@ const STATS_KEYS = ['type', 'cpu_percent', 'ram_used_bytes', 'ram_total_bytes', 
 const TEMPERATURE_KEY = 'temperature_c';
 /** Optional in Stats: omitted when Jarvis could not read the filesystem. */
 const STORAGE_KEY = 'storage';
+/** Optional in Stats: omitted without a backup disk, and `disk` also when it could not be read. */
+const BACKUP_KEY = 'backup';
+const DISK_KEY = 'disk';
 const TIMER_KEYS = ['id', 'ends_at_ms', 'state'] as const;
 const STORAGE_KEYS = ['available_bytes', 'total_bytes'] as const;
 
@@ -562,7 +599,7 @@ function hasExactKeys(record: object, keys: readonly string[]): boolean {
 }
 
 /**
- * A Stats `storage` object: exactly `available_bytes` and `total_bytes`, both
+ * A Stats `storage` or `disk` object: exactly `available_bytes` and `total_bytes`, both
  * byte counts. Anything else, `null` included, gives `undefined`.
  */
 function parseStorage(value: unknown): StorageSpace | undefined {
@@ -1045,22 +1082,55 @@ function parseTimers(record: Record<string, unknown>): TimerMessage | null {
   return { type: 'timers', timers: parsed as Timer[] };
 }
 
+/** How the copies of one thing stand; `undefined` for anything else. */
+function parseCopies(value: unknown): BackupCopies | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { state, last, copies } = value;
+  switch (state) {
+    case 'fine':
+    case 'old':
+      return hasExactKeys(value, ['state', 'last', 'copies']) && isText(last, MAX_BACKUP_LAST_CHARS) && isCopyCount(copies)
+        ? { state, last, copies }
+        : undefined;
+    case 'none':
+      return hasExactKeys(value, ['state', 'copies']) && copies === 0 ? { state, copies } : undefined;
+    case 'unreadable':
+      return hasExactKeys(value, ['state']) ? { state } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function isCopyCount(value: unknown): value is number {
+  return isWireInteger(value) && value <= MAX_BACKUP_COPIES;
+}
+
+/** A Stats `backup` object: exactly `database` and `files`. Anything else gives `undefined`. */
+function parseBackup(value: unknown): Backup | undefined {
+  if (!isRecord(value) || !hasExactKeys(value, ['database', 'files'])) {
+    return undefined;
+  }
+  const database = parseCopies(value.database);
+  const files = parseCopies(value.files);
+  return database === undefined || files === undefined ? undefined : { database, files };
+}
+
 function parseStats(record: Record<string, unknown>): PanelMessage | null {
   const hasTemperature = Object.hasOwn(record, TEMPERATURE_KEY);
-  const hasStorage = Object.hasOwn(record, STORAGE_KEY);
-  const keys = [
-    ...STATS_KEYS,
-    ...(hasTemperature ? [TEMPERATURE_KEY] : []),
-    ...(hasStorage ? [STORAGE_KEY] : []),
-  ];
   const temperature = record[TEMPERATURE_KEY];
   // An absent key is no reading (`null`); a present but malformed one is `undefined`.
-  const storage = hasStorage ? parseStorage(record[STORAGE_KEY]) : null;
+  const storage = Object.hasOwn(record, STORAGE_KEY) ? parseStorage(record[STORAGE_KEY]) : null;
+  const backup = Object.hasOwn(record, BACKUP_KEY) ? parseBackup(record[BACKUP_KEY]) : null;
+  const disk = Object.hasOwn(record, DISK_KEY) ? parseStorage(record[DISK_KEY]) : null;
   if (
-    !hasExactKeys(record, keys) ||
+    !hasKeys(record, STATS_KEYS, [TEMPERATURE_KEY, STORAGE_KEY, BACKUP_KEY, DISK_KEY]) ||
     !isCpuPercent(record.cpu_percent) ||
     (hasTemperature && !isFiniteNumber(temperature)) ||
     storage === undefined ||
+    backup === undefined ||
+    disk === undefined ||
     !isByteCount(record.ram_used_bytes) ||
     !isByteCount(record.ram_total_bytes) ||
     !isServiceHealth(record.llama) ||
@@ -1078,6 +1148,8 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
       storage,
       llama: record.llama,
       bge: record.bge,
+      backup,
+      disk,
     },
   };
 }
@@ -1085,7 +1157,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
 /**
  * Reads one message from Jarvis. Returns `null` for anything that is not a
  * well-formed ToOrb: not JSON, not an object, an unknown type or Panel name, a
- * missing or extra field (in a Stats `storage` object or a built Panel's part
+ * missing or extra field (in an object of a Stats reading or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
  * month, board, activity or memory over a limit. A finite level outside 0 to 1 is kept as sent; the display

@@ -62,6 +62,7 @@ async fn run_checking<S: SpeechControl>(
         None,
         code,
         internet,
+        None,
     ));
     let user = async {
         script(&mut driver).await;
@@ -422,6 +423,7 @@ async fn exit_ends_the_wait_and_the_loop() {
             None,
             &code,
             None,
+            None,
         ),
         user
     );
@@ -534,6 +536,7 @@ async fn piped_input_that_ends_while_waiting_still_gets_the_answer() {
         None,
         None,
         &code,
+        None,
         None,
     )
     .await
@@ -826,6 +829,7 @@ async fn the_prompt_comes_back_after_typing_over_the_spoken_answer() {
             None,
             None,
             &code,
+            None,
             None,
         ));
         let user = async {

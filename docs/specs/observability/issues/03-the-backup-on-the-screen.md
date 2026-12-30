@@ -1,6 +1,6 @@
 # 03: The backup on the screen
 
-Status: ready-for-agent
+Status: in-review
 Blocked by: memory-quality 11 (the same protocol and command files)
 Assignee: Claude (Rust: Sonnet agent. Screen: Opus agent)
 Owns (Rust): crates/orb-protocol/**, src/config/**, src/features/{stats,control}/**, src/interfaces/cli/**, src/app.rs, their tests
@@ -32,11 +32,13 @@ Two optional objects in `stats`, left out when the setting is not there (his Mac
 - Nothing the model sees changes. That he speaks up by himself when a backup is old belongs to speaks-first 06 and the Alerts page (07).
 
 ## Acceptance criteria
-- [ ] A table of folders and times to states: 26 hours and one second more, none, only a `.part`, a strange name, no disk, the same disk.
-- [ ] A read that hangs leaves the rest of the Stats page alive and says `unreadable`.
-- [ ] Each phrase and its nearest other sentence.
-- [ ] The Stats page still fits 800 x 480 beside timers, with pictures: fine, old, none, unreadable, without the setting.
-- [ ] `scripts/verify.sh` passes.
+- [x] A table of folders and times to states: 26 hours and one second more, none, only a `.part`, a strange name, no disk, the same disk.
+- [x] A read that hangs leaves the rest of the Stats page alive and says `unreadable`.
+- [x] Each phrase and its nearest other sentence.
+- [x] The Stats page still fits 800 x 480 beside timers, with pictures: fine, old, none, unreadable, without the setting.
+- [x] `scripts/verify.sh` passes.
 - [ ] On the Pi: the page shows the real copy of the night.
 
 ## Comments
+- 2026-12-30: both halves are joined; 1,536 Rust tests in the main crate and 1,499 UI tests pass. The files' copies are dated by their change time, as rsync gives a copy the times of its source. A disk that hangs costs the question about 5 s and the page nothing.
+- The newest reading is kept between openings and judged anew for each message, so the page does not change its layout after it opens.

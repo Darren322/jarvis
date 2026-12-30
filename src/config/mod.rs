@@ -1,3 +1,4 @@
+mod backup;
 mod board;
 mod calendar;
 mod code_questions;
@@ -17,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use backup::BackupConfig;
 pub use board::BoardConfig;
 pub use calendar::CalendarConfig;
 pub use code_questions::{ApiKey, CodeQuestionsConfig};
@@ -47,6 +49,8 @@ pub struct AppConfig {
     /// `None` when no Calendar login file is named.
     pub calendar: Option<CalendarConfig>,
     pub board: BoardConfig,
+    /// `None` when no backup disk is named.
+    pub backup: Option<BackupConfig>,
     /// `None` when no OpenRouter key is set.
     pub code_questions: Option<CodeQuestionsConfig>,
     /// `None` when no trace viewer is named.
@@ -115,6 +119,7 @@ impl AppConfig {
             panel: PanelConfig::from_env()?,
             calendar: CalendarConfig::from_env(&current_dir),
             board: BoardConfig::from_env(&current_dir),
+            backup: BackupConfig::from_env(&current_dir),
             code_questions: CodeQuestionsConfig::from_env(&current_dir),
             telemetry: TelemetryConfig::from_env(),
             wake_word: WakeWordConfig::from_env(&current_dir),

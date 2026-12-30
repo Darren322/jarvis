@@ -231,6 +231,118 @@
   color: var(--panel-ink-dim);
 }
 
+/*
+ * With a backup disk the Dashboard holds two disks and the last backup too, so
+ * it stands closer together: CPU, temperature and memory in one row, the disks
+ * in the next, and each service on one line.
+ */
+.panel-stats {
+  /* The Panel's own fill over black, but solid: what scrolls goes away under it. */
+  --panel-solid: #02060a;
+}
+
+/* Room at the sides for the glow of a service that is up. */
+.panel-stats .scroll-content {
+  margin-inline: -10px;
+  padding-inline: 10px;
+}
+
+.panel-stats .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+}
+
+.dashboard-dense {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 100%;
+}
+
+.dashboard-dense .dashboard-group {
+  gap: 10px;
+}
+
+.dashboard-dense .dashboard-metrics {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+/* The backups and the services stand under the disks. */
+.dashboard-dense .dashboard-services {
+  column-gap: 20px;
+}
+
+/* CPU, temperature and memory, each as wide as its longest value; then the two disks. */
+.dashboard-dense .dashboard-metric {
+  grid-column: span 6;
+}
+
+.dashboard-dense .dashboard-metric:nth-child(1) {
+  grid-column: span 3;
+}
+
+.dashboard-dense .dashboard-metric:nth-child(2) {
+  grid-column: span 4;
+}
+
+.dashboard-dense .dashboard-metric:nth-child(3) {
+  grid-column: span 5;
+}
+
+.dashboard-dense .dashboard-metric .dashboard-value {
+  font-size: 44px;
+  line-height: 50px;
+  height: 50px;
+}
+
+.dashboard-dense .dashboard-metric .dashboard-unit {
+  font-size: 20px;
+}
+
+.dashboard-dense .dashboard-word {
+  font-size: 24px;
+}
+
+.dashboard-dense .dashboard-service {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.dashboard-dense .dashboard-health {
+  margin: 0;
+  font-size: 22px;
+  line-height: 26px;
+}
+
+.dashboard-copies {
+  min-width: 0;
+}
+
+.dashboard-copies-state {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.dashboard-copies-state .activity-trouble {
+  display: flex;
+  gap: 8px;
+}
+
+.dashboard-copies-state .activity-trouble svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+
+.dashboard-copies-last {
+  font-size: 16px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
 /* A long title is cut, never wrapped: the heading keeps its one line. */
 .panel-heading-title {
   min-width: 0;
@@ -443,6 +555,29 @@
 
 .panel-beside-timers .dashboard-metric-compact .dashboard-unit {
   font-size: 15px;
+}
+
+.panel-beside-timers .dashboard-dense :is(.dashboard-metrics, .dashboard-services) {
+  column-gap: 14px;
+}
+
+.panel-beside-timers .dashboard-dense .dashboard-metric .panel-label {
+  letter-spacing: 0.04em;
+}
+
+.panel-beside-timers .dashboard-dense .dashboard-metric .dashboard-value {
+  font-size: 34px;
+  line-height: 40px;
+  height: 40px;
+}
+
+.panel-beside-timers .dashboard-dense .dashboard-metric .dashboard-unit {
+  margin-left: 4px;
+  font-size: 15px;
+}
+
+.panel-beside-timers .dashboard-dense .dashboard-word {
+  font-size: 19px;
 }
 
 @media (prefers-reduced-motion: reduce) {

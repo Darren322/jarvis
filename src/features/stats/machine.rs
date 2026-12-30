@@ -65,9 +65,10 @@ impl SystemMachine {
             sensors: Arc::new(Mutex::new(Sensors {
                 system,
                 components: Components::new_with_refreshed_list(),
-                // Listing reads the mount table once; each reading then refreshes
-                // only the `/` disk, and only its space figures.
-                disks: Disks::new_with_refreshed_list_specifics(storage_refresh()),
+                // Listing reads the mount table once and asks no disk for its
+                // figures: a USB disk that hangs must not hang the start. Each
+                // reading then refreshes only the `/` disk, and only its space.
+                disks: Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing()),
             })),
         }
     }
@@ -99,7 +100,7 @@ impl Machine for SystemMachine {
     }
 }
 
-fn storage_refresh() -> DiskRefreshKind {
+pub(super) fn storage_refresh() -> DiskRefreshKind {
     DiskRefreshKind::nothing().with_storage()
 }
 
@@ -115,7 +116,7 @@ fn root_storage(disks: &mut Disks) -> Option<StorageUsage> {
     storage_usage(root.available_space(), root.total_space())
 }
 
-fn storage_usage(available_bytes: u64, total_bytes: u64) -> Option<StorageUsage> {
+pub(super) fn storage_usage(available_bytes: u64, total_bytes: u64) -> Option<StorageUsage> {
     (total_bytes > 0).then_some(StorageUsage {
         available_bytes,
         total_bytes,

@@ -174,6 +174,23 @@ describe('the Orb and the Panel', () => {
     });
   });
 
+  test('the Dashboard shows the backup while Jarvis sends one, and goes back to what it was without', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    const { receive } = await mountScreen();
+    const backup =
+      '"backup":{"database":{"state":"old","last":"Monday 28 December, 3:30 AM","copies":12},"files":{"state":"none","copies":0}},"disk":{"available_bytes":970662608896,"total_bytes":983349346304}';
+    await receive(SHOW_STATS, STATS.replace('}', `,${backup}}`));
+    expect(allValues(container)).toMatchObject({
+      "Pi's own disk": 'Unavailable',
+      'USB disk': '13 / 983 GB',
+      "Jarvis's memory": 'Too old',
+      'Your files': 'No copy yet',
+    });
+    await receive(STATS);
+    expect(Object.keys(allValues(container))).toEqual(['CPU', 'Temperature', 'Memory', 'Storage', 'llama', 'BGE']);
+    vi.unstubAllGlobals();
+  });
+
   test('a dropped connection hides the Panel and gives the Orb the window back', async () => {
     const { socket, receive } = await mountScreen();
     await receive(SHOW_STATS, STATS);

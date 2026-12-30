@@ -12,6 +12,8 @@ const FIRST: Stats = {
   ramUsedBytes: 2,
   ramTotalBytes: 8,
   storage: null,
+  backup: null,
+  disk: null,
   llama: 'up',
   bge: 'down',
 };

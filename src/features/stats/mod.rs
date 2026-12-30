@@ -1,15 +1,17 @@
-//! The stats Dashboard's data: this Pi's CPU, temperature, RAM and root-disk space, and whether
-//! llama and BGE on the 16 GB Pi answer their health checks.
+//! The stats Dashboard's data: this Pi's CPU, temperature, RAM and root-disk space, whether
+//! llama and BGE on the 16 GB Pi answer their health checks, and when the backup was made.
 //!
 //! [`StatsSource::run`] pushes one `ToOrb::Stats` every [`STATS_INTERVAL`] while
 //! the Dashboard or a built Panel is shown and nothing while neither is. The UI
 //! never polls.
 
+pub(crate) mod backup;
 pub(crate) mod machine;
 
 use std::time::Duration;
 
-use orb_protocol::{CpuPercent, PanelName, ServiceHealth, ToOrb};
+use jiff::Zoned;
+use orb_protocol::{BackupStatus, CpuPercent, PanelName, ServiceHealth, StorageUsage, ToOrb};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -20,10 +22,13 @@ use crate::{
     clients::health::{HealthCheck, HealthStatus},
     features::panel::ShownPanel,
 };
+use backup::{BackupReader, BackupReport};
 use machine::{Machine, MachineReading};
 
 /// Time between two Stats messages while the Dashboard is shown.
 pub(crate) const STATS_INTERVAL: Duration = Duration::from_secs(1);
+/// Time between two readings of the backup's copies while the stats are shown.
+pub(crate) const BACKUP_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Whether a panel that reads the stats is on screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,11 +124,54 @@ impl Drop for Probe {
     }
 }
 
+/// When the backup's copies are read for the Dashboard. The reader keeps what
+/// was found, so no tick waits for a disk.
+struct BackupProbe {
+    reader: BackupReader,
+    read_at: Instant,
+}
+
+impl BackupProbe {
+    fn new(reader: BackupReader) -> Self {
+        Self {
+            reader,
+            read_at: Instant::now(),
+        }
+    }
+
+    /// Starts a reading and does not wait for it.
+    fn read(&mut self) {
+        self.read_at = Instant::now();
+        self.reader.refresh();
+    }
+
+    /// Reads again once [`BACKUP_INTERVAL`] has passed since the last began.
+    fn read_if_due(&mut self) {
+        if self.read_at.elapsed() >= BACKUP_INTERVAL {
+            self.read();
+        }
+    }
+
+    /// The `backup` and `disk` of a message sent now.
+    fn told(&self) -> (Option<BackupStatus>, Option<StorageUsage>) {
+        let Some(found) = self.reader.latest() else {
+            return (None, None);
+        };
+        // Judged anew each time: a kept reading grows old, and its "today"
+        // becomes "yesterday".
+        let now = Zoned::now();
+        let status = BackupReport::of(&found, &now).to_wire(now.date());
+        (Some(status), found.space)
+    }
+}
+
 /// Reads this machine and the model servers, and feeds the orb's Dashboard.
 pub(crate) struct StatsSource<M> {
     machine: M,
     llama: Probe,
     bge: Probe,
+    /// `None` where no backup is set up.
+    backup: Option<BackupProbe>,
 }
 
 impl<M: Machine> StatsSource<M> {
@@ -132,7 +180,15 @@ impl<M: Machine> StatsSource<M> {
             machine,
             llama: Probe::new(llama),
             bge: Probe::new(bge),
+            backup: None,
         }
+    }
+
+    /// Tells of the backup too, read when [`Self::run`] starts, when the
+    /// Dashboard is shown and every [`BACKUP_INTERVAL`] while it is.
+    pub(crate) fn with_backup(mut self, reader: Option<BackupReader>) -> Self {
+        self.backup = reader.map(BackupProbe::new);
+        self
     }
 
     /// Runs until `visibility`'s sender is dropped or `to_orb` is closed.
@@ -144,6 +200,10 @@ impl<M: Machine> StatsSource<M> {
         mut visibility: watch::Receiver<StatsVisibility>,
         to_orb: mpsc::Sender<ToOrb>,
     ) {
+        // So that the first opening already has a reading to show.
+        if let Some(backup) = &mut self.backup {
+            backup.read();
+        }
         loop {
             while *visibility.borrow_and_update() == StatsVisibility::Hidden {
                 if visibility.changed().await.is_err() {
@@ -169,6 +229,9 @@ impl<M: Machine> StatsSource<M> {
         let _ = self.machine.read().await;
         self.llama.refresh().await;
         self.bge.refresh().await;
+        if let Some(backup) = &mut self.backup {
+            backup.read();
+        }
         let mut ticks = tokio::time::interval_at(Instant::now() + STATS_INTERVAL, STATS_INTERVAL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let keep_running = loop {
@@ -199,11 +262,15 @@ impl<M: Machine> StatsSource<M> {
     async fn publish(&mut self, to_orb: &mpsc::Sender<ToOrb>) -> bool {
         self.llama.refresh().await;
         self.bge.refresh().await;
+        if let Some(backup) = &mut self.backup {
+            backup.read_if_due();
+        }
         // A failed reading skips this tick; a made-up one would be shown as fact.
         let Ok(reading) = self.machine.read().await else {
             return true;
         };
-        let message = stats_message(reading, self.llama.latest, self.bge.latest);
+        let (backup, disk) = self.backup.as_ref().map_or((None, None), BackupProbe::told);
+        let message = stats_message(reading, self.llama.latest, self.bge.latest, backup, disk);
         !matches!(
             to_orb.try_send(message),
             Err(mpsc::error::TrySendError::Closed(_))
@@ -213,7 +280,13 @@ impl<M: Machine> StatsSource<M> {
 
 /// Makes a raw reading valid for the wire: CPU within 0 to 100, no temperature
 /// instead of a bad one, storage only when read, RAM used never above RAM total.
-fn stats_message(reading: MachineReading, llama: HealthStatus, bge: HealthStatus) -> ToOrb {
+fn stats_message(
+    reading: MachineReading,
+    llama: HealthStatus,
+    bge: HealthStatus,
+    backup: Option<BackupStatus>,
+    disk: Option<StorageUsage>,
+) -> ToOrb {
     ToOrb::Stats {
         cpu_percent: CpuPercent::clamped(reading.cpu_percent),
         temperature_c: reading.temperature_c.filter(|celsius| celsius.is_finite()),
@@ -222,6 +295,8 @@ fn stats_message(reading: MachineReading, llama: HealthStatus, bge: HealthStatus
         storage: reading.storage,
         llama: service_health(llama),
         bge: service_health(bge),
+        backup,
+        disk,
     }
 }
 

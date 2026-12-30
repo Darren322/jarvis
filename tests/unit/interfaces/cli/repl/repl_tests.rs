@@ -36,7 +36,7 @@ use wiremock::{
 use crate::features::board::Board;
 use crate::{
     clients::{remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText},
-    config::{EmbeddingConfig, SpeechToTextConfig},
+    config::{BackupConfig, EmbeddingConfig, SpeechToTextConfig},
     features::{
         assistant::{Assistant, CacheWarmup, ToolUse},
         code_questions::CodeQuestions,
@@ -46,6 +46,7 @@ use crate::{
         memory::{MemoryService, RecallMode},
         morning_summary::Unprompted,
         state::AssistantState,
+        stats::backup::BackupReader,
         wake_word::Calls,
     },
     storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
@@ -128,6 +129,7 @@ async fn piped_prompts_run_serially_and_failed_stream_closes_its_visible_line() 
         None,
         None,
         &NO_CODE,
+        None,
         None,
     )
     .await
@@ -276,6 +278,7 @@ async fn loop_speaks_only_successful_final_and_keeps_partial_input_after_speech_
         None,
         &NO_CODE,
         None,
+        None,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait for speech release: {result:?}"),
@@ -404,6 +407,7 @@ async fn queued_playback_presents_once_and_preserves_partial_input() {
         None,
         &NO_CODE,
         None,
+        None,
     ));
     tokio::select! {
         result = &mut loop_future => panic!("loop should wait while queued speech is active: {result:?}"),
@@ -515,6 +519,7 @@ async fn cancellation_before_playback_presents_the_answer_once() {
         None,
         None,
         &NO_CODE,
+        None,
         None,
     ));
     tokio::select! {
@@ -698,6 +703,8 @@ struct Harness {
     panels: crate::features::panel::PanelHandle,
     /// What "show the board" reads; [`NO_BOARD_DIR`] unless a test writes files.
     board: Board,
+    /// What "when was the last backup" reads; `None` is no backup set up.
+    backups: Option<BackupReader>,
 }
 
 /// A board directory that does not exist.
@@ -744,6 +751,7 @@ async fn harness_answering(turns: Vec<Vec<MockStreamEvent>>) -> Harness {
         listener: None,
         panels: crate::features::panel::channel().0,
         board: Board::new(PathBuf::from(NO_BOARD_DIR), None),
+        backups: None,
     }
 }
 
@@ -933,6 +941,7 @@ async fn run_with_unprompted<S: SpeechControl>(
         unprompted,
         &NO_CODE,
         None,
+        harness.backups.as_ref(),
     ));
     let user = async {
         script(&mut driver).await;
@@ -1161,6 +1170,7 @@ async fn end_of_input_while_listening_ends_the_loop() {
             None,
             None,
             &NO_CODE,
+            None,
             None,
         ),
         user
@@ -1922,6 +1932,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         None,
         &NO_CODE,
         None,
+        None,
     )
     .await
     .expect("piped input should complete");
@@ -2002,6 +2013,7 @@ async fn filler_lines_rotate_across_searches_and_a_plain_prompt_does_not_advance
         None,
         None,
         &NO_CODE,
+        None,
         None,
     )
     .await
@@ -2150,6 +2162,7 @@ async fn run_with_cue_speech(
         None,
         None,
         &NO_CODE,
+        None,
         None,
     ));
     let user = async {
@@ -2797,6 +2810,43 @@ async fn a_saved_fact_is_spoken_when_speech_is_on() {
 }
 
 #[tokio::test]
+async fn the_backup_question_is_answered_and_said_without_the_model() {
+    // The disk and the home folder are on one disk here, as with the USB disk
+    // unplugged, and there is no copy of the files yet.
+    let (disk, home) = (
+        tempfile::tempdir().expect("a folder"),
+        tempfile::tempdir().expect("a folder"),
+    );
+    let answered = "I cannot read the copies of the database, sir. \
+                    There is no copy of your files yet.";
+    let read = BackupReader::open(&BackupConfig {
+        disk: disk.path().to_owned(),
+        home: home.path().to_owned(),
+    });
+    for (backups, expected) in [
+        (Some(read), answered),
+        (None, "No backup is set up here, sir."),
+    ] {
+        let mut harness = harness().await;
+        harness.backups = backups;
+        let (release_sender, release) = oneshot::channel();
+        release_sender.send(()).expect("the receiver is alive");
+        let mut speech = Some(speech_that_plays_until_released(release));
+
+        let shown = run_with(&mut harness, &mut speech, async |user| {
+            user.type_(b"When was the last backup?\n").await;
+            user.wait_for_notice_containing(expected).await;
+        })
+        .await;
+
+        assert_eq!(notices(&shown), [expected]);
+        let speech = speech.expect("speech stays owned by the caller");
+        assert_eq!(speech.calls, [expected]);
+        assert!(harness.model.requests().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn a_report_is_not_spoken_and_sends_nothing_to_the_model() {
     let mut harness = harness().await;
     let (release_sender, release) = oneshot::channel();
@@ -3173,6 +3223,7 @@ async fn yes_answers_a_pending_timer_without_the_model_and_is_a_prompt_otherwise
         Some(link),
         None,
         &NO_CODE,
+        None,
         None,
     )
     .await

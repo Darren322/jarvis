@@ -19,7 +19,8 @@
  *   countdowns run on the real clock; a tap logs the message it would send.
  * - `reading`: the Dashboard's reading, one of `READINGS` in `fixtures.ts`:
  *   `typical` (default), `no-temperature`, `no-storage`, `waiting`, `service-down`,
- *   `widest`, `widest-unavailable`.
+ *   `widest`, `widest-unavailable`; with a backup disk `backup-fine`, `backup-old`, `backup-none`, `backup-unreadable`,
+ *   `backup-both-old`, `backup-widest`, `backup-widest-unavailable` or `disk-only`.
  * - `calendar`: the calendar's events, one of `CALENDARS` in `fixtures.ts`:
  *   `today` (default), `one`, `eight-today`, `week`, `eight-days`, `all-day`,
  *   `untitled`, `places`, `empty`, `empty-friday`, or `longest-1`, `-2`, `-3`,

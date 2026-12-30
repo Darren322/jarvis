@@ -7,6 +7,7 @@
 import type {
   ActivityPanel,
   Answer,
+  BackupCopies,
   BoardCard,
   BoardColumn,
   BoardPanel,
@@ -38,7 +39,20 @@ const TYPICAL: Stats = {
   storage: PI_STORAGE,
   llama: 'up',
   bge: 'up',
+  backup: null,
+  disk: null,
 };
+
+/** The USB disk Darren's photos are on: "13 / 983 GB". */
+const USB_DISK: StorageSpace = { availableBytes: 970_662_608_896, totalBytes: 983_349_346_304 };
+
+const FINE: BackupCopies = { state: 'fine', last: 'Today, 3:30 AM', copies: 12 };
+/** The longest day Jarvis can name. */
+const OLD: BackupCopies = { state: 'old', last: 'Wednesday 23 September, 12:30 AM', copies: 12 };
+const NO_COPY: BackupCopies = { state: 'none', copies: 0 };
+const UNREADABLE: BackupCopies = { state: 'unreadable' };
+/** 40 characters without a place to break. */
+const LONGEST_LAST: BackupCopies = { state: 'old', last: 'W'.repeat(40), copies: 30 };
 
 /** The widest text each value can take: CPU "100%", temperature "100°C", memory "7.9 / 7.9 GB", storage "9999 / 9999 GB". */
 const WIDEST: Stats = {
@@ -49,6 +63,8 @@ const WIDEST: Stats = {
   storage: WIDEST_STORAGE,
   llama: 'down',
   bge: 'down',
+  backup: null,
+  disk: null,
 };
 
 /** Each fixture by its `reading` URL parameter; `waiting` is the Dashboard before its first reading. */
@@ -61,6 +77,26 @@ export const READINGS: Readonly<Record<string, Stats | null>> = {
   widest: WIDEST,
   // The widest values with both temperature and storage "Unavailable".
   'widest-unavailable': { ...WIDEST, temperatureC: null, storage: null },
+  // A Pi with a backup disk. Without that setting it is any of the ones above.
+  'backup-fine': { ...TYPICAL, backup: { database: FINE, files: FINE }, disk: USB_DISK },
+  'backup-old': {
+    ...TYPICAL,
+    backup: { database: FINE, files: { state: 'old', last: 'Monday 28 December, 3:30 AM', copies: 12 } },
+    disk: USB_DISK,
+  },
+  'backup-none': { ...TYPICAL, backup: { database: NO_COPY, files: NO_COPY }, disk: USB_DISK },
+  // The disk is gone: the files' copies are on the Pi's own disk, and can be read.
+  'backup-unreadable': { ...TYPICAL, backup: { database: UNREADABLE, files: FINE }, disk: null },
+  'backup-both-old': { ...TYPICAL, backup: { database: OLD, files: OLD }, disk: USB_DISK },
+  'backup-widest': { ...WIDEST, backup: { database: LONGEST_LAST, files: LONGEST_LAST }, disk: WIDEST_STORAGE },
+  'backup-widest-unavailable': {
+    ...WIDEST,
+    temperatureC: null,
+    storage: null,
+    backup: { database: UNREADABLE, files: UNREADABLE },
+    disk: null,
+  },
+  'disk-only': { ...TYPICAL, disk: USB_DISK },
 };
 
 /** A built Panel with every kind of part, to see a built Panel beside the timer strip. */

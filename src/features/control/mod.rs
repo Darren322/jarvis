@@ -9,6 +9,7 @@
 
 mod abilities;
 mod activity;
+mod backup;
 mod board;
 mod code_question;
 mod command;
@@ -26,6 +27,7 @@ mod tool_request;
 
 pub(crate) use abilities::{SwitchedOn, show_abilities};
 pub(crate) use activity::show_activity;
+pub(crate) use backup::backup;
 pub(crate) use board::{serve_board, show_board};
 pub(crate) use code_question::{asks_about_the_code, code_model};
 pub(crate) use command::{Command, MemoryCommand, after_the_name, from_the_name, help_text, parse};

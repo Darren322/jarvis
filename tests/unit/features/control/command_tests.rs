@@ -569,3 +569,66 @@ fn a_question_about_something_in_particular_goes_to_the_model() {
         );
     }
 }
+
+#[test]
+fn only_the_whole_question_asks_about_the_backup() {
+    for line in [
+        "/backup",
+        "When was the last backup?",
+        "when was the last backup",
+        "Hey Jarvis, when was the last backup?",
+        "Is my backup okay?",
+        "is my backup OK",
+        "Are my backups working?",
+        "Show me the backup.",
+        "Can you show me the backup, please?",
+        // As speech-to-text may write it.
+        "When was the last back up?",
+        "Are my back-ups working?",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::Backup, "{line}");
+    }
+    for line in [
+        "When was the last backup of my phone?",
+        "When is the next backup?",
+        "When was the last one?",
+        "Is my backup plan okay?",
+        "Is my backup okay to delete?",
+        "Are my backups working on the laptop?",
+        "Show me the backup camera.",
+        "Show me how to back up.",
+        "Back up my files.",
+        "Is Darren my backup?",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn help_lists_the_backup_command() {
+    assert!(help_text().contains("/backup"));
+}
+
+/// Observability 03: the ways of asking that came after the ticket.
+#[test]
+fn the_backup_can_be_asked_about_in_more_than_one_way() {
+    for line in [
+        "When was my last backup?",
+        "is the backup working",
+        "did the back up work?",
+        "can you show me my backups please",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::Backup, "{line}");
+    }
+    for line in ["back up my photos", "when was my last backup plan"] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}

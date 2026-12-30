@@ -13,8 +13,9 @@ use thiserror::Error;
 /// counting the newline. It is also the WebSocket's read limit.
 ///
 /// Every `FromOrb` is far shorter. The value is the size of the widest
-/// [`ToOrb::Stats`], which was the widest message before built Panels, kept so
-/// the transport's read limit did not change: `u64::MAX` for both RAM fields and
+/// [`ToOrb::Stats`] as it was before it told of the backup: the widest message
+/// before built Panels, kept so the transport's read limit did not change. It
+/// is a `Stats` with no `backup` and no `disk`: `u64::MAX` for both RAM fields and
 /// both storage fields, both services down, and the widest `f32` text for CPU
 /// and temperature. `serde_json` prints the shortest text that reads back as the
 /// same `f32`: at most 9 significant digits, written without an exponent from
@@ -63,6 +64,10 @@ const WIDEST_PART_BYTES: usize = r#"{"kind":"list","title":"#.len()
 pub const MAX_TIMER_LABEL_CHARS: usize = 60;
 /// The most timers a `timers` message lists (timers D3, pending ones included).
 pub const MAX_TIMERS: usize = 5;
+/// The most characters in when the last copy was made (observability 03).
+pub const MAX_BACKUP_LAST_CHARS: usize = 40;
+/// The most copies of one thing that are counted: as many as are kept.
+pub const MAX_BACKUP_COPIES: u8 = 30;
 
 /// The widest timer: the largest id and `ends_at_ms` (`u64::MAX`, 20 digits), a
 /// label of the most characters at six bytes each, and the longest state
@@ -2068,6 +2073,83 @@ where
     StorageUsage::deserialize(deserializer).map(Some)
 }
 
+/// The nightly copies of one thing, as the copies themselves show (observability
+/// 03). On the wire, one of:
+///
+/// ```text
+/// {"state":"fine","last":"Today, 3:30 AM","copies":12}
+/// {"state":"old","last":"Monday 28 December, 3:30 AM","copies":12}
+/// {"state":"none","copies":0}
+/// {"state":"unreadable"}
+/// ```
+///
+/// A state carries exactly the keys shown. `last` is Jarvis's words, at most
+/// [`MAX_BACKUP_LAST_CHARS`] characters, and `copies` at most
+/// [`MAX_BACKUP_COPIES`]; decoding checks both.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BackupCopies {
+    /// The newest copy is recent.
+    Fine {
+        #[serde(deserialize_with = "backup_last")]
+        last: String,
+        #[serde(deserialize_with = "backup_copies")]
+        copies: u8,
+    },
+    /// The newest copy is older than it should be.
+    Old {
+        #[serde(deserialize_with = "backup_last")]
+        last: String,
+        #[serde(deserialize_with = "backup_copies")]
+        copies: u8,
+    },
+    /// No copy yet. `copies` is 0.
+    #[serde(rename = "none")]
+    Missing {
+        #[serde(deserialize_with = "no_copies")]
+        copies: u8,
+    },
+    /// The disk is gone or does not answer.
+    Unreadable {},
+}
+
+fn backup_last<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let last = String::deserialize(deserializer)?;
+    match over_limit(&last, MAX_BACKUP_LAST_CHARS) {
+        Some(chars) => Err(serde::de::Error::custom(format_args!(
+            "`last` has at most {MAX_BACKUP_LAST_CHARS} characters, not {chars}"
+        ))),
+        None => Ok(last),
+    }
+}
+
+fn backup_copies<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    match u8::deserialize(deserializer)? {
+        copies if copies <= MAX_BACKUP_COPIES => Ok(copies),
+        copies => Err(serde::de::Error::custom(format_args!(
+            "at most {MAX_BACKUP_COPIES} copies are counted, not {copies}"
+        ))),
+    }
+}
+
+fn no_copies<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    match u8::deserialize(deserializer)? {
+        0 => Ok(0),
+        copies => Err(serde::de::Error::custom(format_args!(
+            "with no copy yet there are 0 copies, not {copies}"
+        ))),
+    }
+}
+
+/// The copies of Jarvis's database and of Darren's private files. On the wire:
+/// `{"database":{...},"files":{...}}`, both required (see [`BackupCopies`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupStatus {
+    pub database: BackupCopies,
+    pub files: BackupCopies,
+}
+
 /// Where a timer is. On the wire: `"pending"` (heard but waiting for a yes),
 /// `"running"` or `"ended"`. A cancelled timer is not on the wire: it is simply
 /// absent from the list.
@@ -2200,6 +2282,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"wake_word","status":"on"}
 /// {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,"storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
+/// {"type":"stats","cpu_percent":12.5,"ram_used_bytes":2,"ram_total_bytes":8,"llama":"up","bge":"up","backup":{"database":{"state":"fine","last":"Today, 3:30 AM","copies":12},"files":{"state":"none","copies":0}},"disk":{"available_bytes":970662608896,"total_bytes":983349346304}}
 /// ```
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -2264,6 +2347,10 @@ pub enum ToOrb {
     WakeWord { status: WakeWordStatus },
     /// A reading of the Pi's health. A missing temperature sensor is an absent
     /// `temperature_c`, and an unreadable filesystem an absent `storage`, never 0.
+    /// `backup` is absent where no backup is set up, and until the first read of
+    /// the copies since Jarvis started has ended. After that it is in every
+    /// message, from the newest read that has ended. `disk`, the space on the disk the database's copies
+    /// are on, is absent with it and whenever that disk cannot be read.
     Stats {
         cpu_percent: CpuPercent,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2278,6 +2365,18 @@ pub enum ToOrb {
         storage: Option<StorageUsage>,
         llama: ServiceHealth,
         bge: ServiceHealth,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        backup: Option<BackupStatus>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        disk: Option<StorageUsage>,
     },
 }
 
