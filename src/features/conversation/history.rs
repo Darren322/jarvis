@@ -57,6 +57,17 @@ impl History {
         self.batches.clear();
     }
 
+    /// Drops the last whole batch, if `prompt` is what it asked.
+    pub(super) fn drop_last_if_asked(&mut self, prompt: &Message) {
+        if self
+            .batches
+            .back()
+            .is_some_and(|batch| batch.messages.first() == Some(prompt))
+        {
+            self.batches.pop_back();
+        }
+    }
+
     /// Splits the stored messages before the last whole batch: `(earlier, latest)`.
     ///
     /// The boundary is a batch boundary, never a message count, because one

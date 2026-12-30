@@ -62,7 +62,8 @@ pub(crate) enum Command {
     /// A recognized command with unusable arguments; holds the usage hint.
     Usage(&'static str),
     /// "yes" or "no" on its own (timers D4). It answers the pending timer if there
-    /// is one; otherwise `text` goes to the model as an ordinary prompt.
+    /// is one, or else the question whether to search (web-search 03); otherwise
+    /// `text` goes to the model as an ordinary prompt.
     TimerAnswer {
         answer: TimerAnswer,
         text: String,
@@ -131,7 +132,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/alerts",          "show what I told you by myself (\"what did I miss\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
-    ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
+    ("yes / no",         "answer what Jarvis just asked: a timer, or a web search (otherwise sent to the model)"),
     ("/stop",            "stop speaking"),
     ("/help",            "show this list"),
     ("/exit",            "quit"),
@@ -183,7 +184,8 @@ pub(crate) fn parse(input: String) -> Command {
     if is_close_phrase(trimmed) {
         return Command::Close;
     }
-    if let Some(answer) = timer_answer(trimmed) {
+    // "Hey Jarvis, yes" answers too: a call by name brings the name with it.
+    if let Some(answer) = after_the_name(trimmed).and_then(timer_answer) {
         return Command::TimerAnswer {
             answer,
             text: trimmed.to_owned(),

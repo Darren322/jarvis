@@ -4,8 +4,10 @@ use jiff::Zoned;
 use tokio::{io::AsyncBufRead, sync::mpsc};
 
 use crate::features::{
-    assistant::{Assistant, AssistantTextDelta, ToolUse},
-    control::{TapAction, may_search_for, proposal_line, tap_action},
+    assistant::{Assistant, AssistantRun, AssistantTextDelta, ToolUse},
+    control::{
+        SEARCH_QUESTION, SearchConsent, TapAction, promises_a_search, proposal_line, tap_action,
+    },
     conversation::{ConversationSession, ConversationTurn},
     memory::{MemoryService, RecallMode},
     panel::PanelHandle,
@@ -18,6 +20,7 @@ use crate::interfaces::cli::diagnostics::{
 use crate::interfaces::cli::input::{InputLine, InputReader, Taps, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{SourceId, TimerId, TimerState, TurnId};
+use crate::tools::web_search::HeldSearch;
 
 use super::InputFuture;
 use super::speech::{
@@ -50,49 +53,137 @@ pub(super) struct PromptRequest<'a> {
     pub(super) tools: ToolUse,
     /// What is on the screen as the run starts, for the model to be told.
     pub(super) panels: &'a PanelHandle,
+    /// What `web_search` may do with `text`.
+    pub(super) search: SearchConsent,
+    /// Whether a reply that only promises a search is made good: for what Darren
+    /// said, never for the run that is that search, so there is no third try.
+    pub(super) keeps_promises: bool,
 }
 
-/// Notices a timer proposed during one run (timers D16). From then on the model's
-/// text is still printed and kept, but not spoken: the fixed line is, because it is
-/// what Darren says "yes" to.
-struct Proposal<'a> {
+/// What one run's `web_search` may do.
+enum Searching {
+    Never,
+    Sends,
+    /// It sends nothing, and says whether it was called.
+    Asks(HeldSearch),
+}
+
+/// The line code says in place of the model's reply, because it is what Darren
+/// says "yes" to.
+enum FixedLine {
+    Timer(String),
+    SearchQuestion,
+}
+
+impl FixedLine {
+    fn text(&self) -> &str {
+        match self {
+            Self::Timer(line) => line,
+            Self::SearchQuestion => SEARCH_QUESTION,
+        }
+    }
+}
+
+/// What a run leaves to be asked or done. From the moment a timer is proposed or
+/// a held search is asked for (timers D16, web-search 03), the model's text is
+/// still printed and kept, but not spoken: the fixed line is.
+struct Aftermath<'a> {
     timers: Option<&'a TimersHandle>,
     /// The timer already pending when the run started; it is not this run's.
     before: Option<TimerId>,
-    line: Option<String>,
+    searching: Searching,
+    /// Whether a reply that promises a search and called nothing is made good.
+    keeps_promises: bool,
+    line: Option<FixedLine>,
+    /// The model promised a search that may be sent, and called nothing.
+    promised: bool,
 }
 
-impl<'a> Proposal<'a> {
-    fn new(timers: Option<&'a TimersHandle>) -> Self {
+impl<'a> Aftermath<'a> {
+    fn new(timers: Option<&'a TimersHandle>, searching: Searching, keeps_promises: bool) -> Self {
         Self {
             timers,
             before: timers.and_then(pending).map(|timer| timer.id),
+            searching,
+            keeps_promises,
             line: None,
+            promised: false,
         }
     }
 
-    /// The fixed line, the first time a timer this run proposed is seen; `None`
-    /// before that and after.
+    /// The fixed line, the first time this run is seen to need one; `None` before
+    /// that and after.
     fn newly_proposed(&mut self) -> Option<String> {
         if self.line.is_some() {
             return None;
         }
+        let line = match self.new_timer() {
+            Some(line) => FixedLine::Timer(line),
+            None if matches!(&self.searching, Searching::Asks(held) if held.was_called()) => {
+                FixedLine::SearchQuestion
+            }
+            None => return None,
+        };
+        let text = line.text().to_owned();
+        self.line = Some(line);
+        Some(text)
+    }
+
+    /// The line for a timer this run proposed.
+    fn new_timer(&self) -> Option<String> {
         let timer = self.timers.and_then(pending)?;
-        if Some(timer.id) == self.before {
-            return None;
-        }
-        let line = proposal_line(&timer, &Zoned::now());
-        self.line = Some(line.clone());
-        Some(line)
+        (Some(timer.id) != self.before).then(|| proposal_line(&timer, &Zoned::now()))
     }
 
     fn is_proposed(&self) -> bool {
         self.line.is_some()
     }
+
+    /// Makes good a finished run's promise to search: the line to say when that
+    /// takes asking first.
+    fn keep_promise(&mut self, run: &AssistantRun) -> Option<&'static str> {
+        let report = &run.report;
+        if !self.keeps_promises
+            || !report.observations_available
+            || !report.tool_stages.is_empty()
+            || !promises_a_search(run.response.output())
+        {
+            return None;
+        }
+        match self.searching {
+            Searching::Never => None,
+            Searching::Sends => {
+                self.promised = true;
+                None
+            }
+            Searching::Asks(_) => {
+                self.line = Some(FixedLine::SearchQuestion);
+                Some(SEARCH_QUESTION)
+            }
+        }
+    }
+
+    fn next_search(&self) -> NextSearch {
+        match self.line {
+            Some(FixedLine::SearchQuestion) => NextSearch::Ask,
+            Some(FixedLine::Timer(_)) | None if self.promised => NextSearch::KeepPromise,
+            Some(FixedLine::Timer(_)) | None => NextSearch::Nothing,
+        }
+    }
+}
+
+/// What the loop does about a search after a run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum NextSearch {
+    Nothing,
+    /// The question was shown or said: a "yes" now sends the prompt.
+    Ask,
+    /// The model promised a search and made none.
+    KeepPromise,
 }
 
 /// The timer waiting for a yes, if any (timers D23 keeps it to one).
-fn pending(timers: &TimersHandle) -> Option<crate::storage::Timer> {
+pub(super) fn pending(timers: &TimersHandle) -> Option<crate::storage::Timer> {
     timers
         .shown()
         .into_iter()
@@ -114,6 +205,7 @@ pub(super) struct PromptEnd {
     pub(super) listen_next: bool,
     /// Whether the prompt is already on screen below the answer.
     pub(super) prompt_shown: bool,
+    pub(super) search: NextSearch,
 }
 
 /// Whether a tap in `state` ends the prompt that is running. Only `Thinking` and
@@ -157,7 +249,7 @@ impl TextStream<'_> {
     async fn land<P: AssistantPresenter>(
         &mut self,
         presenter: &mut P,
-        proposal: &mut Proposal<'_>,
+        proposal: &mut Aftermath<'_>,
         warming: Warming<'_>,
     ) -> io::Result<FinishedTurn> {
         loop {
@@ -235,8 +327,9 @@ where
         timers,
         tools,
         panels,
+        search,
+        keeps_promises,
     } = request;
-    let mut proposal = Proposal::new(timers);
     let prompt_started = Instant::now();
     warmup.cancel();
     presenter.state(AssistantState::Thinking)?;
@@ -246,17 +339,32 @@ where
         presenter.notice(line)?;
     }
     let (sender, deltas) = mpsc::channel(TEXT_DELTA_QUEUE);
-    // What `web_search` may send (web-search W3, W4, W10): what Darren just said,
-    // when it is not about his own life, and only in a run that searches no
-    // memory. A run Jarvis starts has none of his.
-    let searching = match (recall, tools) {
-        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required)
-            if may_search_for(prompt) =>
-        {
-            assistant.for_search(prompt)
+    // What `web_search` may do with what Darren just said (web-search W3, W10).
+    // A run that searches memory, or one Jarvis starts himself, sends nothing (W4).
+    let search = match (recall, tools) {
+        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required) => search,
+        (RecallMode::Skip, ToolUse::Forbidden) | (RecallMode::Search(_), _) => {
+            SearchConsent::StayHome
         }
-        (RecallMode::Skip, _) | (RecallMode::Search(_), _) => None,
     };
+    let held = HeldSearch::default();
+    let (searching, may) = match search {
+        SearchConsent::Send => (assistant.for_search(prompt), Searching::Sends),
+        SearchConsent::AskFirst => (
+            assistant.holding_search(held.clone()),
+            Searching::Asks(held),
+        ),
+        SearchConsent::StayHome => (None, Searching::Never),
+    };
+    let may = if searching.is_some() {
+        may
+    } else {
+        Searching::Never
+    };
+    // A forced run that called nothing all the same has promised too; a remark asks
+    // for nothing.
+    let keeps_promises = keeps_promises && matches!(tools, ToolUse::Offered | ToolUse::Required);
+    let mut proposal = Aftermath::new(timers, may, keeps_promises);
     let answering = searching.as_ref().unwrap_or(assistant);
     let mut text = TextStream {
         response: Box::pin(
@@ -419,6 +527,7 @@ where
                         speech: spoken,
                         listen_next: true,
                         prompt_shown,
+                        search: proposal.next_search(),
                     });
                 }
                 // Speech is over but the model is still writing.
@@ -478,6 +587,7 @@ where
                     speech: spoken,
                     listen_next: true,
                     prompt_shown: false,
+                    search: proposal.next_search(),
                 });
             };
             match item {
@@ -532,6 +642,7 @@ where
         speech: spoken,
         listen_next: false,
         prompt_shown,
+        search: proposal.next_search(),
     })
 }
 
@@ -565,7 +676,7 @@ fn complete_turn<P>(
     text: &mut TextStream<'_>,
     presenter: &mut P,
     mut speech_text: Option<&mut ChunkFeed>,
-    proposal: &mut Proposal<'_>,
+    proposal: &mut Aftermath<'_>,
     warming: Warming<'_>,
 ) -> io::Result<FinishedTurn>
 where
@@ -599,7 +710,12 @@ where
         warming.task.start(warming.assistant, cache_warmup);
     }
     let succeeded = run.is_ok();
+    // The promise has been said by now; the question follows it.
+    let question = run.as_ref().ok().and_then(|run| proposal.keep_promise(run));
     if succeeded && let Some(feed) = speech_text {
+        if let Some(question) = question {
+            feed.feed_line(question);
+        }
         feed.finish_text();
     }
     match run {
@@ -622,9 +738,9 @@ where
             print_run_diagnostics(&error.report);
         }
     }
-    // Shown whether or not the run succeeded: the timer waits for a yes either way.
-    if let Some(line) = proposal.line.as_deref() {
-        presenter.notice(line)?;
+    // Shown whether or not the run succeeded: the answer is waited for either way.
+    if let Some(line) = proposal.line.as_ref() {
+        presenter.notice(line.text())?;
     }
     Ok(FinishedTurn {
         succeeded,

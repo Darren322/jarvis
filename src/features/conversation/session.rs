@@ -159,6 +159,14 @@ impl ConversationSession {
         self.history.clear();
     }
 
+    /// Takes the last exchange out of the conversation, if it asked `prompt`,
+    /// before the search for it is made (web-search 03): it holds no answer, and
+    /// after one promise in the conversation Gemma repeats it. The archive keeps
+    /// the turn.
+    pub(crate) fn drop_unsearched_exchange(&mut self, prompt: &str) {
+        self.history.drop_last_if_asked(&Message::user(prompt));
+    }
+
     /// When `recall_mode` is `Search`, retrieves bounded memory once and sends it as
     /// one run-local message before the last whole exchange. `Skip` makes no search
     /// and no warning. Either way the canonical final is archived only after the

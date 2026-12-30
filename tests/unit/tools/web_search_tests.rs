@@ -12,7 +12,7 @@ use rig_core::{
 use tokio::{sync::mpsc, task::JoinHandle};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
-use super::{MAX_SENTENCE_CHARS, SearchSentence, WebSearchArgs, WebSearchTool};
+use super::{HeldSearch, MAX_SENTENCE_CHARS, SearchSentence, WebSearchArgs, WebSearchTool};
 use crate::clients::{internet::Reach, web_search::WebSearch};
 use crate::config::SearchConfig;
 use crate::features::{
@@ -416,6 +416,32 @@ fn tool_results(model: &MockCompletionModel) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_held_run_searches_nothing_and_notes_that_a_search_was_wanted() {
+    let server = serving(results(1)).await;
+    let model = searching_model(json!({}));
+    let assistant = assistant(&model, &server.uri(), online().await);
+    let held = HeldSearch::default();
+
+    let holding = assistant
+        .holding_search(held.clone())
+        .expect("there is the tool");
+    assert!(!held.was_called(), "not before the run");
+    run(&holding, KOREA, None).await;
+
+    assert!(held.was_called());
+    assert_eq!(searched_for(&server).await, Vec::<String>::new());
+    assert_eq!(tool_results(&model), [NOT_SEARCHED]);
+}
+
+#[test]
+fn an_assistant_without_the_tool_holds_no_search() {
+    let model = searching_model(json!({}));
+    let assistant = Assistant::new(AgentBuilder::new(model).build());
+
+    assert!(assistant.holding_search(HeldSearch::default()).is_none());
 }
 
 #[tokio::test]

@@ -24,7 +24,11 @@ use rig_core::{
 use tokio::sync::mpsc;
 
 use crate::features::panel::ShownPanel;
-use crate::tools::{OptionalTools, calendar::SaidDate, web_search::SearchSentence};
+use crate::tools::{
+    OptionalTools,
+    calendar::SaidDate,
+    web_search::{HeldSearch, SearchSentence},
+};
 
 pub(crate) use error::AssistantError;
 pub(crate) use note_facts::FactExtractor;
@@ -147,15 +151,23 @@ impl ToolUse {
     }
 }
 
+/// What `web_search` does when one run calls it.
+#[derive(Clone)]
+enum RunSearch {
+    Send(SearchSentence),
+    /// Nothing is sent until Darren says yes (web-search 03).
+    Hold(HeldSearch),
+}
+
 // LEARNING: `Assistant` keeps a reusable Rig `Agent`; each `respond` call
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
     agent: Agent,
     /// Which of the optional tools `agent` has.
     optional: OptionalTools,
-    /// What `web_search` may send; set only on a copy made for one run (see
-    /// [`Self::for_search`]), so two runs cannot mix theirs up.
-    sentence: Option<SearchSentence>,
+    /// Set only on a copy made for one run (see [`Self::for_search`]), so two
+    /// runs cannot mix theirs up.
+    search: Option<RunSearch>,
 }
 
 impl Assistant {
@@ -164,7 +176,7 @@ impl Assistant {
         Self {
             agent,
             optional: OptionalTools::default(),
-            sentence: None,
+            search: None,
         }
     }
 
@@ -194,14 +206,20 @@ impl Assistant {
     /// Darren just said (web-search W3). `None` without the tool, or when he
     /// said nothing besides Jarvis's name.
     pub(crate) fn for_search(&self, prompt: &str) -> Option<Self> {
-        if !self.optional.web_search {
-            return None;
-        }
-        let sentence = SearchSentence::new(prompt)?;
-        Some(Self {
+        self.for_run(RunSearch::Send(SearchSentence::new(prompt)?))
+    }
+
+    /// This assistant for one run in which `web_search` sends nothing and tells
+    /// `held` that it was called (web-search 03). `None` without the tool.
+    pub(crate) fn holding_search(&self, held: HeldSearch) -> Option<Self> {
+        self.for_run(RunSearch::Hold(held))
+    }
+
+    fn for_run(&self, search: RunSearch) -> Option<Self> {
+        self.optional.web_search.then(|| Self {
             agent: self.agent.clone(),
             optional: self.optional,
-            sentence: Some(sentence),
+            search: Some(search),
         })
     }
 
@@ -344,8 +362,14 @@ impl Assistant {
         let request_history = request_history(facts, earlier_history, documents, latest_exchange);
         // Typed values for the tools of this run alone; the model sees none.
         let mut context = ToolContext::new();
-        if let Some(sentence) = &self.sentence {
-            context.insert(sentence.clone());
+        match &self.search {
+            Some(RunSearch::Send(sentence)) => {
+                context.insert(sentence.clone());
+            }
+            Some(RunSearch::Hold(held)) => {
+                context.insert(held.clone());
+            }
+            None => {}
         }
         if let Some(date) = SaidDate::in_prompt(prompt) {
             context.insert(date);

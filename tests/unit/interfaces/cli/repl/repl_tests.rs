@@ -680,6 +680,19 @@ impl Driver {
 }
 
 impl Driver {
+    async fn wait_for_answer(&mut self, text: &str) {
+        loop {
+            let found = self.screen.shown.borrow()[self.cursor..]
+                .iter()
+                .position(|shown| matches!(shown, Shown::Answer(answer) if answer.contains(text)));
+            if let Some(offset) = found {
+                self.cursor += offset + 1;
+                return;
+            }
+            self.screen.changed.notified().await;
+        }
+    }
+
     async fn wait_for_notice_containing(&mut self, text: &str) {
         loop {
             let found = self.screen.shown.borrow()[self.cursor..]
@@ -3876,6 +3889,11 @@ fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
 
 #[path = "code_question_tests.rs"]
 mod code_question;
+
+// ---- asking before a search (web-search 03) ---------------------------------------------
+
+#[path = "search_question_tests.rs"]
+mod search_question;
 
 // ---- calls by name (wake-word 04) -------------------------------------------------------
 

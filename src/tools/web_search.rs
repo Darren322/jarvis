@@ -5,7 +5,13 @@
 //! [`ToolContext`], and a run without one searches nothing. What comes back is
 //! text from strangers' pages, made short plain lines and marked as such (W5).
 
-use std::fmt;
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use orb_protocol::{BuiltPanel, MAX_LIST_ITEMS, MAX_PART_TEXT_CHARS, PanelPart};
 use rig_agent::tool::{Tool, ToolContext, ToolExecutionError};
@@ -71,6 +77,21 @@ impl SearchSentence {
 impl fmt::Debug for SearchSentence {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("SearchSentence([redacted])")
+    }
+}
+
+/// Given to a run whose sentence is sent only once Darren says yes (web-search
+/// 03): `web_search` sends nothing, and notes here that it was called.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HeldSearch(Arc<AtomicBool>);
+
+impl HeldSearch {
+    pub(crate) fn was_called(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn note_call(&self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -267,7 +288,12 @@ impl Tool for WebSearchTool {
     ) -> Result<Self::Output, Self::Error> {
         match context.get::<SearchSentence>() {
             Some(sentence) => self.answer(sentence).await,
-            None => Ok(NOT_SEARCHED.to_owned()),
+            None => {
+                if let Some(held) = context.get::<HeldSearch>() {
+                    held.note_call();
+                }
+                Ok(NOT_SEARCHED.to_owned())
+            }
         }
     }
 }

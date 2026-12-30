@@ -10,8 +10,9 @@ use crate::features::{
     board::Board,
     code_questions::CodeQuestions,
     control::{
-        self, AnswerOutcome, CloudFeatures, Command, MemoryCommand, MemoryControl, Notice,
-        SwitchedOn, TapAction, TimerReaction, tap_action,
+        self, AnswerOutcome, CloudFeatures, Command, MemoryCommand, MemoryControl, NO_SEARCH_LINE,
+        Notice, SEARCH_QUESTION, SearchConsent, SwitchedOn, TapAction, TimerAnswer, TimerReaction,
+        WaitingSearch, tap_action,
     },
     conversation::ConversationSession,
     internet::InternetHandle,
@@ -21,7 +22,7 @@ use crate::features::{
     panel::PanelHandle,
     state::AssistantState,
     stats::backup::BackupReader,
-    timers::{TimerEvent, TimerLink},
+    timers::{TimerEvent, TimerLink, TimersHandle},
     unasked::Telling,
     wake_word::{CallRecording, Calls, NameHeard},
 };
@@ -44,7 +45,7 @@ use code_question::run_code_question;
 use idle::read_line_during_idle_work;
 use listen::{CallEnd, ListenEnd, ListenStop, NOT_CONFIGURED, hear_call, listen};
 use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, speak_lines};
-use turn::{FILLER_LINES, PromptRequest, run_prompt};
+use turn::{FILLER_LINES, NextSearch, PromptEnd, PromptRequest, pending, run_prompt};
 use warmup::WarmupTask;
 
 /// How long Jarvis must have heard nothing before the next prompt starts a new
@@ -179,6 +180,10 @@ where
     let mut state_awaiting_idle = false;
     // A tap ended an answer or its speech; the loop listens instead of reading a line.
     let mut listen_due = false;
+    // The sentence Darren was asked about searching for (web-search 03).
+    let mut waiting_search: Option<WaitingSearch> = None;
+    // A search the model promised and did not make, made before anything is read.
+    let mut promised_search: Option<String> = None;
     // Which filler line the next search says; it lives as long as the session.
     let mut filler_position = 0;
     // Stopped when the next model run starts and when the loop ends.
@@ -188,7 +193,7 @@ where
     }
 
     loop {
-        if !prompt_is_visible && next_input.is_none() && !listen_due {
+        if !prompt_is_visible && next_input.is_none() && !listen_due && promised_search.is_none() {
             if mem::take(&mut state_awaiting_idle) {
                 // The handed-over line was a command that reports no state of its own.
                 presenter.state(AssistantState::Idle)?;
@@ -197,6 +202,8 @@ where
         }
         let wake = if let Some(line) = next_input.take() {
             Wake::Line(line, None)
+        } else if let Some(sentence) = promised_search.take() {
+            Wake::PromisedSearch(sentence)
         } else if mem::take(&mut listen_due) {
             Wake::Tap {
                 prompt_on_screen: prompt_is_visible,
@@ -260,15 +267,22 @@ where
         if let Some(fact) = last_noted.take() {
             memory_control.focus_on_noted_fact(fact);
         }
-        // A timer's reminder runs as a prompt Jarvis gives itself (timers D6).
-        let mut is_reminder = false;
+        // Set when the line is Jarvis's own and not one of Darren's.
+        let mut own = None;
         let (line, memory_warning) = match wake {
             Wake::Line(line, memory_warning) => (line, memory_warning),
             Wake::Reminder(prompt) => {
                 // Only the idle read takes one, so the prompt line is open: end it.
                 println!();
-                is_reminder = true;
+                own = Some(OwnLine::Reminder);
                 (InputLine::Prompt(prompt), None)
+            }
+            Wake::PromisedSearch(sentence) => {
+                if prompt_is_visible {
+                    println!();
+                }
+                own = Some(OwnLine::PromisedSearch);
+                (InputLine::Prompt(sentence), None)
             }
             Wake::Shown(notice) => {
                 println!();
@@ -429,13 +443,27 @@ where
             eprintln!("Warning: {warning}");
         }
 
+        // Whatever Darren says ends the wait for his yes; Jarvis's own lines do not.
+        let mut waiting = if own.is_none() {
+            waiting_search.take()
+        } else {
+            None
+        };
+
         match line {
             InputLine::Eof => return Ok(()),
             InputLine::Rejected(reason) => eprintln!("Input rejected: {}", reason.message()),
-            // A reminder is never parsed as a command: it is Jarvis's own line.
-            InputLine::Prompt(raw) if is_reminder => {
+            // Jarvis's own line is never parsed as a command.
+            InputLine::Prompt(raw) if own.is_some() => {
                 // The 30-minute rule applies as for any prompt (timers D8).
                 reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                let (tools, search) = match own {
+                    Some(OwnLine::PromisedSearch) => {
+                        session.drop_unsearched_exchange(&raw);
+                        (ToolUse::Required, SearchConsent::Send)
+                    }
+                    Some(OwnLine::Reminder) | None => (ToolUse::Forbidden, SearchConsent::StayHome),
+                };
                 let speaking = available(speech, speech_available);
                 let end = run_prompt(
                     assistant,
@@ -451,8 +479,10 @@ where
                         recall: RecallMode::Skip,
                         filler: None,
                         timers: None,
-                        tools: ToolUse::Forbidden,
+                        tools,
                         panels,
+                        search,
+                        keeps_promises: false,
                     },
                 )
                 .await?;
@@ -479,9 +509,12 @@ where
                 idle_work_due = true;
             }
             InputLine::Prompt(raw) => {
+                // A "yes" to the question whether to search: run what was asked.
+                let mut said_yes = false;
                 let command = match control::parse(raw) {
-                    // "yes" or "no" answers the proposed timer; with none waiting, the
-                    // words are an ordinary prompt (timers D4).
+                    // "yes" or "no" answers the proposed timer, or else the question
+                    // whether to search; with neither waiting, the words are an
+                    // ordinary prompt (timers D4, web-search 03).
                     Command::TimerAnswer { answer, text } => {
                         let outcome = match timers.as_ref() {
                             Some(link) => control::answer_timer(&link.handle, answer).await,
@@ -499,7 +532,28 @@ where
                                 idle_work_due = true;
                                 continue;
                             }
-                            AnswerOutcome::NotForATimer => Command::Prompt(text),
+                            AnswerOutcome::NotForATimer => {
+                                match (waiting.take().and_then(WaitingSearch::answered), answer) {
+                                    (Some(sentence), TimerAnswer::Yes) => {
+                                        said_yes = true;
+                                        Command::Prompt(sentence)
+                                    }
+                                    (Some(_), TimerAnswer::No) => {
+                                        tell(
+                                            None,
+                                            NO_SEARCH_LINE,
+                                            panels,
+                                            presenter,
+                                            speech,
+                                            &mut speech_available,
+                                        )
+                                        .await?;
+                                        idle_work_due = true;
+                                        continue;
+                                    }
+                                    (None, _) => Command::Prompt(text),
+                                }
+                            }
                         }
                     }
                     command => command,
@@ -508,7 +562,9 @@ where
                 // `/code`, when that is on (code-questions S6).
                 let command = match command {
                     Command::Prompt(prompt)
-                        if code.is_ready() && control::asks_about_the_code(&prompt) =>
+                        if !said_yes
+                            && code.is_ready()
+                            && control::asks_about_the_code(&prompt) =>
                     {
                         Command::Code(prompt)
                     }
@@ -519,6 +575,8 @@ where
                     Command::Exit => return Ok(()),
                     Command::Stop => println!("Stopped."),
                     Command::Listen => {
+                        // The answer may be the thing about to be said.
+                        waiting_search = waiting;
                         match listener {
                             None => presenter.notice(NOT_CONFIGURED)?,
                             Some(listener) => {
@@ -804,9 +862,39 @@ where
                         idle_work_due = true;
                     }
                     Command::Prompt(prompt) | Command::Recall(prompt) => {
+                        reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                        let timers = timers.as_ref().map(|link| &link.handle);
+                        let (tools, search) = if said_yes {
+                            session.drop_unsearched_exchange(&prompt);
+                            (ToolUse::Required, SearchConsent::Send)
+                        } else {
+                            let search =
+                                consent_to_search(&prompt, recall, assistant, session, timers)
+                                    .await;
+                            (
+                                tool_use(&prompt, recall, assistant.optional_tools()),
+                                search,
+                            )
+                        };
+                        // A search the words alone call for, of something private:
+                        // asked about before any model run (web-search 03).
+                        if search == SearchConsent::AskFirst && control::only_the_web_knows(&prompt)
+                        {
+                            tell(
+                                None,
+                                SEARCH_QUESTION,
+                                panels,
+                                presenter,
+                                speech,
+                                &mut speech_available,
+                            )
+                            .await?;
+                            waiting_search = Some(WaitingSearch::new(prompt));
+                            idle_work_due = true;
+                            continue;
+                        }
                         // `run_prompt` reports its own states, starting with `Thinking`.
                         state_awaiting_idle = false;
-                        reset_after_quiet(session, &mut warmup, &mut memory_control).await;
                         let speaking = available(speech, speech_available);
                         let end = run_prompt(
                             assistant,
@@ -821,12 +909,22 @@ where
                                 text: &prompt,
                                 recall,
                                 filler: next_filler(recall, &mut filler_position),
-                                timers: timers.as_ref().map(|link| &link.handle),
-                                tools: tool_use(&prompt, recall, assistant.optional_tools()),
+                                timers,
+                                tools,
                                 panels,
+                                search,
+                                keeps_promises: !said_yes,
                             },
                         )
                         .await?;
+                        match end.search {
+                            NextSearch::Ask => waiting_search = Some(WaitingSearch::new(prompt)),
+                            // Not when he has moved on: a tap, "/stop" or a new line.
+                            NextSearch::KeepPromise if was_heard_out(&end) => {
+                                promised_search = Some(prompt);
+                            }
+                            NextSearch::KeepPromise | NextSearch::Nothing => {}
+                        }
                         if end.succeeded {
                             memory_control.focus_on_turn(end.current_source_id);
                         }
@@ -852,6 +950,42 @@ where
                 }
             }
         }
+    }
+}
+
+/// Whether the answer ran to its end with nothing from Darren in the way.
+fn was_heard_out(end: &PromptEnd) -> bool {
+    !end.listen_next
+        && end
+            .speech
+            .as_ref()
+            .is_none_or(|spoken| matches!(spoken.wait, SpeechWait::Completed))
+}
+
+/// Whether this prompt's run may send it to a search engine, asks first, or does
+/// neither (web-search W3, W4, 03). Without the tool nothing is read.
+async fn consent_to_search(
+    prompt: &str,
+    recall: RecallMode,
+    assistant: &Assistant,
+    session: &ConversationSession,
+    timers: Option<&TimersHandle>,
+) -> SearchConsent {
+    if !assistant.optional_tools().web_search || !matches!(recall, RecallMode::Skip) {
+        return SearchConsent::StayHome;
+    }
+    // `None` when they could not be read; with no archive there are none.
+    let facts = match session.facts_repository() {
+        Some(facts) => facts.list().await.ok(),
+        None => Some(Vec::new()),
+    };
+    let texts: Option<Vec<&str>> = facts
+        .as_ref()
+        .map(|facts| facts.iter().map(|fact| fact.text.as_str()).collect());
+    match control::search_consent(prompt, texts.as_deref()) {
+        // One question at a time: a timer that waits for a yes comes first.
+        SearchConsent::AskFirst if timers.and_then(pending).is_some() => SearchConsent::StayHome,
+        consent => consent,
     }
 }
 
@@ -1088,6 +1222,15 @@ fn next_filler(recall: RecallMode, position: &mut usize) -> Option<&'static str>
     }
 }
 
+/// A prompt Jarvis gives himself.
+#[derive(Clone, Copy)]
+enum OwnLine {
+    /// A timer's reminder (timers D6).
+    Reminder,
+    /// The search the model promised (web-search 03).
+    PromisedSearch,
+}
+
 /// What woke the loop: a line to handle, or a tap that starts listening.
 enum Wake {
     Line(InputLine, Option<String>),
@@ -1099,6 +1242,8 @@ enum Wake {
     Announcement(Notice),
     /// A timer ended: its reminder prompt, run with no tools (timers D6).
     Reminder(String),
+    /// The model promised to search for this and did not (web-search 03).
+    PromisedSearch(String),
     /// A line only shown, never said (timers D9).
     Shown(Notice),
     /// Something nobody asked for (speaks-first).

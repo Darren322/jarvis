@@ -22,6 +22,7 @@ mod name;
 mod online;
 mod panel;
 mod report;
+mod search_question;
 mod search_request;
 mod tap;
 mod timer;
@@ -42,10 +43,14 @@ pub(crate) use name::listen_for_name;
 pub(crate) use online::{CloudFeatures, online};
 pub(crate) use panel::{close_panel, show_panel, what_is_shown};
 pub(crate) use report::show_report;
-pub(crate) use search_request::{asks_to_search, may_search_for, needs_the_web};
+pub(crate) use search_question::{
+    NO_SEARCH_LINE, SEARCH_QUESTION, SearchConsent, WaitingSearch, promises_a_search,
+    search_consent,
+};
+pub(crate) use search_request::{asks_to_search, needs_the_web, only_the_web_knows};
 pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
-    AnswerOutcome, TimerReaction, TimerTap, alert_of_timer, answer_tap, answer_timer,
+    AnswerOutcome, TimerAnswer, TimerReaction, TimerTap, alert_of_timer, answer_tap, answer_timer,
     proposal_line, react_to,
 };
 pub(crate) use tool_request::{asks_the_calendar, is_time_remark, must_call_tool};

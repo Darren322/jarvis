@@ -92,7 +92,11 @@ const NO_PLACE: &[&str] = &[
     "the", "a", "an", "case", "this", "that", "it", "general", "jarvis",
 ];
 
-/// "What are some things I can do in Korea?", "anything to see near Busan".
+/// How a question about what is good somewhere starts, besides [`PLACE_OPENERS`].
+const FUN_OPENERS: &[&str] = &["what's", "tell", "show", "is", "are"];
+const FUN: &[&str] = &["fun", "famous", "popular"];
+
+/// "What are some things I can do in Korea?", "tell me what's fun in Korea".
 fn asks_what_is_there(words: &[&str]) -> bool {
     let does = words.windows(3).any(|three| {
         PLACE_VERBS.contains(&three[2])
@@ -106,19 +110,25 @@ fn asks_what_is_there(words: &[&str]) -> bool {
     let somewhere = words
         .windows(2)
         .any(|pair| matches!(pair[0], "in" | "near" | "around") && !NO_PLACE.contains(&pair[1]));
-    words
-        .first()
-        .is_some_and(|first| PLACE_OPENERS.contains(first))
-        && does
-        && somewhere
+    let is_fun = words.iter().any(|word| FUN.contains(word));
+    words.first().is_some_and(|first| {
+        let opens = PLACE_OPENERS.contains(first);
+        (opens && does) || ((opens || FUN_OPENERS.contains(first)) && is_fun)
+    }) && somewhere
 }
 
-/// Whether `prompt` asks what there is to do somewhere, for a price, for opening hours, news or a winner, which only
-/// the web knows. Gemma promised to look them up and called nothing (measured on the
-/// real model on 2026-12-30), so the caller forces a call, under the same
-/// conditions as for [`asks_to_search`].
+/// Whether `prompt` asks what there is to do somewhere, for a price, for opening
+/// hours, news or a winner, which only the web knows. Gemma promised to look them up,
+/// or said "I found", and called nothing (measured on the real model on 2026-12-30),
+/// so the caller forces a call, under the same conditions as for [`asks_to_search`].
 pub(crate) fn needs_the_web(prompt: &str) -> bool {
-    let Some(asked) = after_the_name(prompt).filter(|_| may_search_for(prompt)) else {
+    may_search_for(prompt) && only_the_web_knows(prompt)
+}
+
+/// The words of [`needs_the_web`] alone, whether or not they may be sent: what
+/// stays at home is asked about instead (web-search 03).
+pub(crate) fn only_the_web_knows(prompt: &str) -> bool {
+    let Some(asked) = after_the_name(prompt) else {
         return false;
     };
     asked.split(['.', '?', '!']).any(|sentence| {

@@ -300,3 +300,21 @@ fn missing_messages_clears_active_history_and_warns() {
     ));
     assert!(history.stored_messages().is_empty());
 }
+
+#[test]
+fn only_the_last_exchange_is_dropped_for_its_search_and_only_if_it_asked_that() {
+    let mut history = History::default();
+    history.record_success(Some(&exchange(1)), &[], None, false);
+    history.record_success(Some(&exchange(3)), &[], None, true);
+
+    history.drop_last_if_asked(&user_message("question 1"));
+    assert_eq!(history.stored_messages().len(), 6, "not the last one");
+
+    history.drop_last_if_asked(&user_message("question 3"));
+    assert_eq!(history.stored_messages(), exchange(1), "with its tool call");
+    assert!(!history.holds_answer_not_to_recall());
+
+    history.drop_last_if_asked(&user_message("question 1"));
+    history.drop_last_if_asked(&user_message("question 1"));
+    assert_eq!(history.stored_messages(), Vec::<Message>::new());
+}

@@ -89,6 +89,9 @@ fn prices_opening_hours_and_news_need_the_web() {
         "What can I eat in Seoul?",
         "Where should we stay near Busan?",
         "Things to do in Korea",
+        "tell me what's fun in Korea",
+        "What's popular near Busan?",
+        "Is there anything fun in Korea?",
     ] {
         assert!(needs_the_web(prompt), "{prompt}");
     }
@@ -104,6 +107,9 @@ fn prices_opening_hours_and_news_need_the_web() {
         "Is it open?",
         "What can you do?",
         "What can I do?",
+        "I had fun in Korea",
+        "Tell me something fun",
+        "Is my sister popular in Korea?",
         "What should I do in the meeting?",
         "What can I do for my mum in Korea?",
         "I can do anything in Korea",

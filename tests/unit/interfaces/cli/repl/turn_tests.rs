@@ -23,6 +23,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
+use crate::features::control::SearchConsent;
 use crate::storage::Speaker;
 use crate::{
     features::control::Tap,
@@ -297,6 +298,8 @@ async fn run_request(
             timers: None,
             tools: ToolUse::Offered,
             panels: &crate::features::panel::channel().0,
+            search: SearchConsent::Send,
+            keeps_promises: false,
         },
     )
     .await
@@ -663,6 +666,8 @@ async fn a_terminal_failure_mid_stream_cancels_speech_and_stops_the_run() {
             timers: None,
             tools: ToolUse::Offered,
             panels: &crate::features::panel::channel().0,
+            search: SearchConsent::Send,
+            keeps_promises: false,
         },
     )
     .await;
@@ -974,6 +979,8 @@ async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_s
                 timers: None,
                 tools: ToolUse::Offered,
                 panels: &crate::features::panel::channel().0,
+                search: SearchConsent::Send,
+                keeps_promises: false,
             },
         )
         .await
@@ -1063,7 +1070,7 @@ async fn propose(timers: &crate::features::timers::TimersHandle, label: &str) {
 #[tokio::test]
 async fn a_timer_proposed_during_the_run_gives_the_fixed_line_once() {
     let (timers, service, _directory) = timers_service().await;
-    let mut proposal = super::Proposal::new(Some(&timers));
+    let mut proposal = super::Aftermath::new(Some(&timers), super::Searching::Never, false);
     assert_eq!(proposal.newly_proposed(), None, "nothing proposed yet");
     assert!(!proposal.is_proposed());
 
@@ -1084,7 +1091,7 @@ async fn a_timer_already_pending_before_the_run_is_not_its_proposal() {
     let (timers, service, _directory) = timers_service().await;
     propose(&timers, "Earlier").await;
 
-    let mut proposal = super::Proposal::new(Some(&timers));
+    let mut proposal = super::Aftermath::new(Some(&timers), super::Searching::Never, false);
 
     assert_eq!(proposal.newly_proposed(), None);
     // A new one in this run replaces it (D23) and is this run's.
@@ -1096,7 +1103,7 @@ async fn a_timer_already_pending_before_the_run_is_not_its_proposal() {
 
 #[test]
 fn a_session_without_timers_never_proposes() {
-    let mut proposal = super::Proposal::new(None);
+    let mut proposal = super::Aftermath::new(None, super::Searching::Never, false);
     assert_eq!(proposal.newly_proposed(), None);
     assert!(!proposal.is_proposed());
 }
@@ -1185,6 +1192,8 @@ async fn search_run(
             timers: None,
             tools,
             panels: &crate::features::panel::channel().0,
+            search: SearchConsent::Send,
+            keeps_promises: false,
         },
     )
     .await

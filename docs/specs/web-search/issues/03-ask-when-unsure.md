@@ -1,6 +1,6 @@
 # 03: Ask before searching when unsure
 
-Status: in-progress
+Status: in-review (built and checked 2026-12-30; Darren hears it)
 Stories: US1, US3
 Blocked by: None (01 is live)
 Traces to: W3, W10
@@ -23,3 +23,8 @@ Traces to: W3, W10
 - [ ] The model check has "Where does Mara live?" with the made-up facts, and passes with `--with-search`.
 
 ## Comments
+- 2026-12-30: built by an agent, joined by the coordinator. `scripts/verify.sh` passes. On the real model, his two sentences that failed live ("Hey Jarvis, is there anything I can do in Korea?", "Hey Jarvis, can you show me what to do in Korea?") now search, the second after an earlier empty promise.
+- A name right after "in", "near" or "around" is a place and does not ask: Jarvis had noted "The user can do anything in Korea", and every question about Korea would have sounded personal.
+- "Tell me what's fun in Korea" was answered "I found that ..." with nothing searched. Such a claim is not caught in general; that wording is now forced (X23).
+- "Where does Mara live?": Gemma mostly says that she does not know, and nothing is sent. Either that or the question is right (X19).
+- Known: "I'm going to Korea in spring, I can't wait!" searches when Gemma offers to look something up (X11). After a promise his words are archived twice, and "forget that" reaches the second only.
