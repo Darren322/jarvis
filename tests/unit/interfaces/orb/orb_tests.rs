@@ -40,6 +40,13 @@ fn no_camera() -> crate::features::camera::CameraFeed {
     crate::features::camera::Camera::new("unused", panels).1
 }
 
+/// Pictures of a search that is never shown, so `/picture` has none.
+fn no_pictures() -> PictureFeed {
+    let (panels, _no_panel_state) = crate::features::panel::channel();
+    let client = crate::clients::pictures::PictureClient::new().unwrap();
+    crate::features::search_pictures::SearchPictures::new(client, &panels).1
+}
+
 /// Runs `body` beside a server on a free localhost port, with [`no_camera`].
 pub(super) async fn serving<T>(body: impl AsyncFnOnce(Served<'_>) -> T) -> T {
     serving_with(no_camera(), body).await
@@ -48,6 +55,22 @@ pub(super) async fn serving<T>(body: impl AsyncFnOnce(Served<'_>) -> T) -> T {
 /// [`serving`], with `/camera` reading `camera`.
 pub(super) async fn serving_with<T>(
     camera: crate::features::camera::CameraFeed,
+    body: impl AsyncFnOnce(Served<'_>) -> T,
+) -> T {
+    serving_both(camera, no_pictures(), body).await
+}
+
+/// [`serving`], with `/picture` reading `pictures`.
+pub(super) async fn serving_pictures<T>(
+    pictures: PictureFeed,
+    body: impl AsyncFnOnce(Served<'_>) -> T,
+) -> T {
+    serving_both(no_camera(), pictures, body).await
+}
+
+async fn serving_both<T>(
+    camera: crate::features::camera::CameraFeed,
+    pictures: PictureFeed,
     body: impl AsyncFnOnce(Served<'_>) -> T,
 ) -> T {
     let states = StateFeed::new();
@@ -70,6 +93,7 @@ pub(super) async fn serving_with<T>(
         speech_level: None,
         taps: tap_sender,
         camera,
+        pictures,
     };
     let served = Served {
         address,
@@ -137,6 +161,7 @@ async fn the_mic_level_is_sent_thirty_times_a_second_while_listening() {
         speech_level: None,
         taps: tap_sender,
         camera: no_camera(),
+        pictures: no_pictures(),
     };
     let hub = Hub::new(OrbState::Idle);
     let mut outbox = hub.handle().subscribe().unwrap();

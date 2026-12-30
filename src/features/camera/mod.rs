@@ -79,7 +79,8 @@ pub(crate) fn is_camera(shown: Option<&ShownPanel>) -> bool {
             | ShownPanel::Board
             | ShownPanel::Activity
             | ShownPanel::Memory { .. }
-            | ShownPanel::Alerts { .. },
+            | ShownPanel::Alerts { .. }
+            | ShownPanel::Search { .. },
         )
         | None => false,
     }

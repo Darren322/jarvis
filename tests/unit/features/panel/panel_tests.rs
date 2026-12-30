@@ -3,7 +3,7 @@ use std::time::Duration;
 use orb_protocol::{
     ActivityPanel, ActivityToday, BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay,
     CalendarEvent, CalendarMonth, CalendarPanel, CalendarView, FromOrb, GaugeSource, MemoryPanel,
-    MonthDay, MonthPanel, PanelName, PanelPart, ToOrb,
+    MonthDay, MonthPanel, PanelName, PanelPart, SearchPanel, SearchResult, ToOrb,
 };
 use tokio::{
     sync::{
@@ -102,6 +102,18 @@ impl Rig {
         assert_eq!(
             self.shown_to_orb.recv().await,
             Some(ToOrb::ShowCalendar(today()))
+        );
+    }
+
+    async fn show_search(&mut self) {
+        let showing = self.panels.show_search(a_search(), [None].into()).await;
+        assert_eq!(
+            showing.expect("the panel task is running"),
+            Showing::OnScreen
+        );
+        assert_eq!(
+            self.shown_to_orb.recv().await,
+            Some(ToOrb::ShowSearch(a_search()))
         );
     }
 
@@ -643,6 +655,7 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
         PanelName::Built,
         PanelName::Calendar,
         PanelName::Board,
+        PanelName::Search,
     ] {
         let mut rig = start_with(TOUCHED_TIMEOUT);
         match panel {
@@ -650,6 +663,7 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
             PanelName::Built => rig.show_built().await,
             PanelName::Calendar => rig.show_calendar().await,
             PanelName::Board => rig.show_board().await,
+            PanelName::Search => rig.show_search().await,
             PanelName::Camera | PanelName::Activity | PanelName::Memory | PanelName::Alerts => {
                 unreachable!("it has no time to start again")
             }
@@ -1185,11 +1199,42 @@ fn a_model_run_is_told_of_every_panel_but_the_activity_page() {
             title: String::new(),
         },
         ShownPanel::Board,
+        ShownPanel::Search {
+            id: 1,
+            pictures: [].into(),
+        },
     ];
 
     assert!(told.iter().all(ShownPanel::is_told_to_the_model));
     assert!(!ShownPanel::Activity.is_told_to_the_model());
     assert_eq!(ShownPanel::Activity.described(), "the activity page");
+}
+
+fn a_search() -> SearchPanel {
+    let result = SearchResult {
+        title: "Things to do in Seoul".to_owned(),
+        site: "visitkorea.or.kr".to_owned(),
+        text: String::new(),
+        picture: false,
+    };
+    SearchPanel::new(7, vec![result]).expect("one plain result")
+}
+
+/// The words are those of the list that this Panel replaced (web-search 04).
+#[tokio::test(start_paused = true)]
+async fn the_model_is_told_of_a_search_as_before_and_it_opens_only_with_its_results() {
+    let mut rig = start();
+    rig.show_search().await;
+
+    let shown = rig.panels.on_screen().expect("it shows");
+    let list = ShownPanel::Built {
+        title: "Web search".to_owned(),
+    };
+    assert_eq!(shown.described(), list.described());
+    assert_eq!(shown.described(), "a panel called Web search");
+    assert!(shown.is_told_to_the_model());
+    let by_name = rig.panels.show(PanelName::Search).await;
+    assert!(matches!(by_name, Err(PanelError::SearchByName)));
 }
 
 fn an_empty_memory_page() -> MemoryPanel {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { CAMERA_URL, type OrbSource, type PanelSource, type TimerSource, type WakeWordSource } from '../link/link';
+import { CAMERA_URL, type OrbSource, type PanelSource, PICTURE_URL, type TimerSource, type WakeWordSource } from '../link/link';
 import type { PanelName } from '../link/protocol';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
@@ -16,6 +16,7 @@ import { Memory } from './memory/Memory';
 import { Menu } from './Menu';
 import { Month } from './month/Month';
 import { PANEL_COLOR_STYLE } from './palette';
+import { Search } from './search/Search';
 import { Timers } from './Timers';
 import { WakeWord } from './WakeWord';
 import './panels.css';
@@ -106,6 +107,12 @@ function LiveAlerts({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Alerts panel={panel} />;
 }
 
+/** What a web search found, fed from the source. Another search starts anew, with nothing opened. */
+function LiveSearch({ source }: { readonly source: PanelSource }) {
+  const panel = useSyncExternalStore(source.subscribePanel, () => source.searchPanel ?? null);
+  return panel === null ? null : <Search key={panel.id} panel={panel} pictureUrl={source.pictureUrl ?? PICTURE_URL} />;
+}
+
 /** What the Panel shows inside its frame. */
 function PanelContent({
   panel,
@@ -135,6 +142,8 @@ function PanelContent({
       return <LiveMemory source={source} />;
     case 'alerts':
       return <LiveAlerts source={source} />;
+    case 'search':
+      return <LiveSearch source={source} />;
   }
 }
 
@@ -197,6 +206,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   activity: 'Activity',
   memory: 'Memory',
   alerts: 'Alerts',
+  search: 'Web search',
 };
 
 export interface ScreenProps {

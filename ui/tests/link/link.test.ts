@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { shownBoard } from '../../src/link/board';
-import { CAMERA_URL, cameraUrl, JARVIS_PORT, JARVIS_URL, JarvisLink, RECONNECT_DELAY } from '../../src/link/link';
+import { CAMERA_URL, cameraUrl, JARVIS_PORT, JARVIS_URL, JarvisLink, PICTURE_URL, pictureUrls, RECONNECT_DELAY } from '../../src/link/link';
 import { latest, socketFactory } from './fakeSocket';
 import { DECEMBER, FEBRUARY, JANUARY, monthLine } from './months';
 
@@ -47,6 +47,20 @@ describe('the camera URL', () => {
 
   test('a link to another WebSocket shows the camera from there', () => {
     expect(new JarvisLink({ url: 'ws://localhost:9000/' }).cameraUrl).toBe('http://localhost:9000/camera');
+  });
+});
+
+describe('where the pictures of a search come from', () => {
+  test.each([
+    ['ws://127.0.0.1:8765/', 'http://127.0.0.1:8765/picture/1767100000000/3'],
+    ['wss://jarvis.local:443/', 'https://jarvis.local/picture/1767100000000/3'],
+  ])('%s gives %s: the same host and port as the WebSocket', (socketUrl, expected) => {
+    expect(pictureUrls(socketUrl)(1_767_100_000_000, 3)).toBe(expected);
+  });
+
+  test('a link asks its own Jarvis', () => {
+    expect(PICTURE_URL(1, 0)).toBe('http://127.0.0.1:8765/picture/1/0');
+    expect(new JarvisLink({ url: 'ws://localhost:9000/' }).pictureUrl(1, 0)).toBe('http://localhost:9000/picture/1/0');
   });
 });
 
@@ -839,6 +853,26 @@ describe('the memory', () => {
     link.openPanel('memory');
     socket.receive(memory([2, 1]));
     expect(link.openingPanel).toBeNull();
+  });
+});
+
+describe('a search', () => {
+  test('shows until it is closed, another replaces it, and it is gone with the connection', () => {
+    const search = (id: number) => JSON.stringify({ type: 'show_search', id, results: [{ title: 'a', site: 'b', text: '', picture: false }] });
+    const { create, sockets } = socketFactory();
+    const link = new JarvisLink({ createSocket: create });
+    link.start();
+    const socket = latest(sockets);
+    socket.open();
+    socket.receive(search(1));
+    expect([link.shownPanel, link.searchPanel?.id]).toEqual(['search', 1]);
+    socket.receive(search(2));
+    expect([link.shownPanel, link.searchPanel?.id]).toEqual(['search', 2]);
+    socket.receive(HIDE_PANEL);
+    expect([link.shownPanel, link.searchPanel]).toEqual([null, null]);
+    socket.receive(search(3));
+    socket.fail();
+    expect([link.shownPanel, link.searchPanel]).toEqual([null, null]);
   });
 });
 

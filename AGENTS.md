@@ -94,6 +94,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
 | `src/features/morning_summary/` | What the first tap or call of the day says of it, before Jarvis listens. |
 | `src/features/panel/` | Which panel the screen shows, and when it goes away. |
+| `src/features/search_pictures.rs` | The pictures of the search results: loaded from Google's small copies while that Panel shows, kept in memory only. |
 | `src/features/speech/` | Synthesis worker, playback, cleanup. |
 | `src/features/stats/` | The stats Dashboard's data: this Pi's readings and the 16 GB Pi's health checks. |
 | `src/features/timers/` | Proposing, confirming, ending and cancelling timers. |

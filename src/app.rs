@@ -15,6 +15,7 @@ use crate::clients::{
     health::HealthCheck,
     internet::{INTERNET_ADDRESSES, InternetCheck},
     local_llm::LocalLlm,
+    pictures::PictureClient,
     remote_embeddings::RemoteEmbeddings,
     speech_to_text::SpeechToText,
     web_search::WebSearch,
@@ -37,6 +38,7 @@ use crate::features::{
     memory::{FactNoter, MemoryService},
     morning_summary::Unprompted,
     panel::{self, PanelHandle, PanelInbox},
+    search_pictures::SearchPictures,
     speech::{Cue, CueSounds, SpeechOutput, run_state_cues},
     state::StateFeed,
     stats::{
@@ -105,6 +107,8 @@ pub struct App {
     bge_health: HealthCheck,
     /// Questions about the code, off without an OpenRouter key.
     code_questions: CodeQuestions,
+    /// Loads the pictures of search results, and sends nothing before a search shows.
+    picture_client: PictureClient,
     /// The login the menu opens the calendar with, shared with the tool.
     calendar: Option<CalendarAccess>,
     /// The last list of events read: the event warnings write it, the morning
@@ -212,6 +216,7 @@ impl App {
             llama_health: HealthCheck::new(&config.local_llm.base_url)?,
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
             code_questions,
+            picture_client: PictureClient::new()?,
             calendar,
             calendar_read,
             internet,
@@ -291,12 +296,15 @@ impl App {
             None => Taps::none(),
         };
         let (camera, camera_feed) = Camera::new(CAMERA_PROGRAM, self.panels.clone());
+        let (pictures, picture_feed) =
+            SearchPictures::new(self.picture_client.clone(), &self.panels);
         let feeds = OrbFeeds {
             states: &states,
             mic_level,
             speech_level: speech.as_ref().map(SpeechOutput::level),
             taps: tap_sender,
             camera: camera_feed,
+            pictures: picture_feed,
         };
         let serve_orb = async {
             let Some(orb) = orb else {
@@ -445,6 +453,12 @@ impl App {
             if films_for_orb {
                 camera.run(camera_failures).await;
             }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+
+        // The pictures of search results are loaded exactly while a search shows.
+        let serve_pictures = async {
+            pictures.run().await;
             std::future::pending::<std::convert::Infallible>().await
         };
 
@@ -609,6 +623,7 @@ impl App {
             never = serve_memory => match never {},
             never = serve_alerts => match never {},
             never = serve_camera => match never {},
+            never = serve_pictures => match never {},
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},
             never = ring_timers => match never {},

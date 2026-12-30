@@ -8,7 +8,7 @@
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or month, the board's cards, the latest answers, what Jarvis remembers or what he told by himself) and how many
+ *   the calendar's events or month, the board's cards, the latest answers, what Jarvis remembers, what he told by himself or what a search found) and how many
  *   alerts are not seen, which React reads with `useSyncExternalStore`. Only Panel messages, a new number, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
@@ -41,6 +41,7 @@ import {
   type PanelMessage,
   type PanelName,
   parseToOrb,
+  type SearchPanel,
   type Stats,
   type Timer,
   type WakeWordStatus,
@@ -63,10 +64,29 @@ const CAMERA_PATH = '/camera';
  * same host and port as the WebSocket at `socketUrl` (`ws:` becomes `http:`).
  */
 export function cameraUrl(socketUrl: string): string {
-  const url = new URL(CAMERA_PATH, socketUrl);
+  return besideSocket(CAMERA_PATH, socketUrl);
+}
+
+/** `path` on the host and port of the WebSocket at `socketUrl`, over HTTP. */
+function besideSocket(path: string, socketUrl: string): string {
+  const url = new URL(path, socketUrl);
   url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
   return url.href;
 }
+
+/** Where Jarvis keeps the pictures of a search, beside the WebSocket. It must match `PICTURE_PATH` in `src/interfaces/orb/picture.rs`. */
+const PICTURE_PATH = '/picture';
+
+/** The picture of one result of a search: what search it is, and the result's place from 0. */
+export type PictureUrl = (search: number, result: number) => string;
+
+/** Where the pictures of a search come from, on the same host and port as the WebSocket at `socketUrl`. */
+export function pictureUrls(socketUrl: string): PictureUrl {
+  return (search, result) => besideSocket(`${PICTURE_PATH}/${search}/${result}`, socketUrl);
+}
+
+/** The pictures beside the default WebSocket. */
+export const PICTURE_URL = pictureUrls(JARVIS_URL);
 
 /** The camera Panel's picture beside the default WebSocket. */
 export const CAMERA_URL = cameraUrl(JARVIS_URL);
@@ -157,6 +177,10 @@ export interface PanelSource {
   readonly restoreFact: (id: number) => void;
   /** What Jarvis told by himself while it shows; otherwise `null` (or absent, for a source that never shows it). */
   readonly alertsPanel?: AlertsPanel | null;
+  /** What a web search found while it shows; otherwise `null` (or absent, for a source that never shows one). */
+  readonly searchPanel?: SearchPanel | null;
+  /** Where the picture of a result comes from; default `PICTURE_URL`. */
+  readonly pictureUrl?: PictureUrl;
   /** How many alerts Darren has not seen, 0 while Jarvis is away. Only Jarvis changes it. */
   readonly unseenAlerts: number;
   /** Whether Jarvis is there to open a Panel. */
@@ -264,11 +288,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   readonly #createSocket: CreateSocket;
   /** The camera's picture, from the host and port this link connects to. */
   readonly cameraUrl: string;
+  /** The pictures of a search, from the same host and port. */
+  readonly pictureUrl: PictureUrl;
 
   constructor(options: LinkOptions = {}) {
     this.#url = options.url ?? JARVIS_URL;
     this.#createSocket = options.createSocket ?? browserSocket;
     this.cameraUrl = cameraUrl(this.#url);
+    this.pictureUrl = pictureUrls(this.#url);
   }
 
   get display(): Display {
@@ -328,6 +355,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   get alertsPanel(): AlertsPanel | null {
     return this.#panel.kind === 'alerts' ? this.#panel.panel : null;
+  }
+
+  get searchPanel(): SearchPanel | null {
+    return this.#panel.kind === 'search' ? this.#panel.panel : null;
   }
 
   get unseenAlerts(): number {
@@ -742,6 +773,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'show_activity':
         case 'show_memory':
         case 'show_alerts':
+        case 'show_search':
         case 'hide_panel':
         case 'stats':
           this.#receivePanel(message);

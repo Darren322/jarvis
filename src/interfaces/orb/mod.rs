@@ -6,7 +6,8 @@
 //! for the UI in Chromium, on `127.0.0.1` and for allowed origins only. Every
 //! client it serves gets the same messages from the same source (the [`hub`]).
 //! Beside it, on the same port, the [`camera`] route serves the camera Panel's
-//! picture while that Panel shows.
+//! picture and the [`mod@picture`] route the search Panel's, each while its Panel
+//! shows.
 //!
 //! This interface shares only `features/` with the terminal: it is handed a
 //! [`StateFeed`] observer, two loudness readers and the sending half of a tap
@@ -33,6 +34,7 @@
 
 mod camera;
 mod hub;
+mod picture;
 mod timers;
 mod wake_word;
 mod websocket;
@@ -56,6 +58,7 @@ use crate::{
         camera::CameraFeed,
         control::{MemoryTouch, MenuTap, Tap},
         listening::LEVEL_INTERVAL,
+        search_pictures::PictureFeed,
         speech::LevelReceiver,
         state::{AssistantState, StateFeed, StateObserver},
     },
@@ -120,6 +123,8 @@ pub(crate) struct OrbFeeds<'a> {
     pub(crate) taps: mpsc::Sender<Tap>,
     /// The camera Panel's picture, for the `/camera` route.
     pub(crate) camera: CameraFeed,
+    /// The search Panel's pictures, for the `/picture` route.
+    pub(crate) pictures: PictureFeed,
 }
 
 /// How a feature talks to the orbs, apart from state, loudness and taps.
@@ -324,7 +329,7 @@ impl OrbServer {
         tokio::select! {
             biased;
             never = publish_everything(&hub, states, messages, &feeds) => match never {},
-            never = websocket.serve(hub.handle(), inbox, allowed_origins, feeds.camera.clone()) => match never {},
+            never = websocket.serve(hub.handle(), inbox, allowed_origins, feeds.camera.clone(), feeds.pictures.clone()) => match never {},
         }
     }
 }

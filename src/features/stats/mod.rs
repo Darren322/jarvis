@@ -51,7 +51,8 @@ impl StatsVisibility {
                 | PanelName::Board
                 | PanelName::Activity
                 | PanelName::Memory
-                | PanelName::Alerts,
+                | PanelName::Alerts
+                | PanelName::Search,
             )
             | None => Self::Hidden,
         }

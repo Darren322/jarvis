@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory`, `alerts` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory`, `alerts`, `search` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -40,6 +40,9 @@
  *   and puts back.
  * - `alerts`: what he told by himself, one of `ALERTS` in `fixtures.ts`: `eight` (default, three of them new), `none`, `one`,
  *   `fifty` (and older ones not sent) or `longest`.
+ * - `search`: what a web search found, one of `SEARCHES` in `fixtures.ts`: `eight` (default), `some` (three without a picture),
+ *   `bare` (none has one), `one`, `one-bare`, `two`, `three` or `longest`. The pictures are drawn (`pretendPictures.ts`). Add
+ *   `broken` for the places, from 0, whose picture fails: `broken=0,3`.
  * - `unseen`: how many alerts are not seen, as the menu says (default 0). Not with a pretend Jarvis.
  * - `answers`: how each pretend Jarvis does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  *   Given on the home screen or with a Panel that has no pretend Jarvis of its own, one opens what is tapped in the menu
@@ -69,10 +72,11 @@ import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { SIDEBAR_WIDTH } from '../panels/layout';
 import { Screen } from '../panels/Screen';
-import { ACTIVITIES, ALERTS, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, TIMER_FIXTURES } from './fixtures';
+import { ACTIVITIES, ALERTS, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, SEARCHES, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
 import { PretendMemory } from './pretendMemory';
 import { PretendMenu } from './pretendMenu';
+import { BROKEN_PICTURE, pretendPicture } from './pretendPictures';
 import { type Answers, isAnswers, PretendJarvis, withWakeWord } from './pretendJarvis';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
@@ -121,19 +125,20 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory', 'alerts'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory', 'alerts', 'search'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
 }
 
 function isMenuPanel(value: string | null): value is MenuPanel {
-  return isPanelName(value) && value !== 'built';
+  return isPanelName(value) && value !== 'built' && value !== 'search';
 }
 
 /** A Panel source that shows `panel` (or none) with the fixtures the URL names and never changes; a tap logs what Jarvis would get. */
 function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSearchParams): PanelSource {
   const busy = params.get('busy');
+  const broken = params.get('broken')?.split(',') ?? [];
   const name = params.get('reading') ?? 'typical';
   const stats = Object.hasOwn(READINGS, name) ? (READINGS[name] ?? null) : null;
   return {
@@ -144,6 +149,8 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
     activityPanel: panel === 'activity' ? (ACTIVITIES[params.get('activity') ?? 'many'] ?? null) : null,
     alertsPanel: panel === 'alerts' ? (ALERTS[params.get('alerts') ?? 'eight'] ?? null) : null,
+    searchPanel: panel === 'search' ? (SEARCHES[params.get('search') ?? 'eight'] ?? null) : null,
+    pictureUrl: (_, result) => (broken.includes(`${result}`) ? BROKEN_PICTURE : pretendPicture(result)),
     unseenAlerts: isConnected ? (numberParam(params, 'unseen') ?? 0) : 0,
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
@@ -215,7 +222,7 @@ function pretendJarvis(panel: PanelName | null, timers: readonly Timer[], params
     const week = fixture(CALENDARS, 'ring-week');
     return (answers) => new PretendCalendar(month, week, timers, answers);
   }
-  if (params.has('answers') && panel !== 'built') {
+  if (params.has('answers') && panel !== 'built' && panel !== 'search') {
     return (answers) => new PretendMenu(panel, timers, answers);
   }
   return null;

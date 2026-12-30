@@ -1,11 +1,11 @@
 //! The panel on the orb screen: which one shows, and when it goes away.
 //!
 //! One panel shows at a time. Whatever asks for one (the `show_panel`,
-//! `build_panel` and `calendar` tools, the "show the board", "show the
+//! `build_panel`, `calendar` and `web_search` tools, the "show the board", "show the
 //! activity" and "what do you remember about me" phrases) or closes it (the
 //! "close it" phrase) uses a [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
 //! `ShowBuiltPanel`, `ShowCalendar`, `ShowMonth`, `ShowBoard`, `ShowActivity`,
-//! `ShowMemory`, `ShowAlerts` and `HidePanel` through the orb handle, hears `PanelClosed` and
+//! `ShowMemory`, `ShowAlerts`, `ShowSearch` and `HidePanel` through the orb handle, hears `PanelClosed` and
 //! `PanelTouched` from the orb and hides a panel whose time is up. A touch starts
 //! that time again.
 //!
@@ -24,11 +24,11 @@
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
 
-use std::{convert::Infallible, future, time::Duration};
+use std::{convert::Infallible, future, sync::Arc, time::Duration};
 
 use orb_protocol::{
     ActivityPanel, AlertsPanel, BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel,
-    FromOrb, MemoryPanel, MonthPanel, PanelName, ToOrb,
+    FromOrb, MemoryPanel, MonthPanel, PanelName, SearchPanel, ToOrb,
 };
 use thiserror::Error;
 use tokio::{
@@ -36,12 +36,13 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
+use crate::clients::pictures::PictureAddress;
 use crate::interfaces::orb::OrbHandle;
 use crate::storage::AlertId;
 
-/// How long the stats panel, a built one, the calendar or the work board stays up
-/// when nobody closes it (spec proposal P2, jarvis-ui 12 G6, calendar 04,
-/// work-board B5).
+/// How long the stats panel, a built one, the calendar, the work board or what a
+/// search found stays up when nobody closes it (spec proposal P2, jarvis-ui 12 G6,
+/// calendar 04, work-board B5).
 /// The default of the configurable value.
 pub(crate) const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -49,16 +50,18 @@ pub(crate) const PANEL_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_QUEUE: usize = 4;
 
 /// How long `panel` stays up, if it times out at all. A built Panel (G6), the
-/// calendar and the board time out like the stats one; the camera returns
+/// calendar, the board and the search time out like the stats one; the camera returns
 /// `None`: it stays until closed (jarvis-ui D8), and so do the activity page,
 /// which is read at leisure (observability 02), and the memory page, where a
 /// deleted fact can be put back until it closes (memory-quality 11), and the
 /// alerts page (speaks-first 07).
 pub(crate) fn timeout_for(panel: PanelName, dashboard_timeout: Duration) -> Option<Duration> {
     match panel {
-        PanelName::Stats | PanelName::Built | PanelName::Calendar | PanelName::Board => {
-            Some(dashboard_timeout)
-        }
+        PanelName::Stats
+        | PanelName::Built
+        | PanelName::Calendar
+        | PanelName::Board
+        | PanelName::Search => Some(dashboard_timeout),
         PanelName::Camera | PanelName::Activity | PanelName::Memory | PanelName::Alerts => None,
     }
 }
@@ -93,6 +96,9 @@ pub(crate) enum PanelError {
     /// The alerts page opens with its alerts (`show_alerts`), never by name.
     #[error("the alerts page is shown with its alerts, not by name")]
     AlertsByName,
+    /// A search opens with its results (`show_search`), never by name.
+    #[error("a search is shown with its results, not by name")]
+    SearchByName,
 }
 
 /// The most of a panel's title that [`ShownPanel::described`] repeats.
@@ -125,6 +131,11 @@ pub(crate) enum ShownPanel {
     Alerts {
         seen_up_to: AlertId,
     },
+    /// What a web search found, and where each result's picture is.
+    Search {
+        id: u64,
+        pictures: Arc<[Option<PictureAddress>]>,
+    },
 }
 
 impl ShownPanel {
@@ -138,6 +149,7 @@ impl ShownPanel {
             Self::Activity => PanelName::Activity,
             Self::Memory { .. } => PanelName::Memory,
             Self::Alerts { .. } => PanelName::Alerts,
+            Self::Search { .. } => PanelName::Search,
         }
     }
 
@@ -150,7 +162,8 @@ impl ShownPanel {
             | Self::Camera
             | Self::Built { .. }
             | Self::Calendar { .. }
-            | Self::Board => true,
+            | Self::Board
+            | Self::Search { .. } => true,
             Self::Activity | Self::Memory { .. } | Self::Alerts { .. } => false,
         }
     }
@@ -173,6 +186,8 @@ impl ShownPanel {
             Self::Activity => "the activity page".to_owned(),
             Self::Memory { .. } => "the memory page".to_owned(),
             Self::Alerts { .. } => "the alerts page".to_owned(),
+            // The model reads this, so it holds no web text and nothing he said.
+            Self::Search { .. } => "a panel called Web search".to_owned(),
         }
     }
 }
@@ -226,11 +241,12 @@ pub(crate) struct PanelHandle {
 
 impl PanelHandle {
     /// Shows `panel`, replacing the one already shown. The built Panel, the
-    /// calendar, the board and the activity, memory and alerts pages have no
-    /// content to show by name, so asking for one is
+    /// calendar, the board, the activity, memory and alerts pages and a search
+    /// have no content to show by name, so asking for one is
     /// [`PanelError::BuiltByName`], [`PanelError::CalendarByName`],
     /// [`PanelError::BoardByName`], [`PanelError::ActivityByName`],
-    /// [`PanelError::MemoryByName`] or [`PanelError::AlertsByName`].
+    /// [`PanelError::MemoryByName`], [`PanelError::AlertsByName`] or
+    /// [`PanelError::SearchByName`].
     pub(crate) async fn show(&self, panel: PanelName) -> Result<Showing, PanelError> {
         let shown = match panel {
             PanelName::Stats => ShownPanel::Stats,
@@ -241,6 +257,7 @@ impl PanelHandle {
             PanelName::Activity => return Err(PanelError::ActivityByName),
             PanelName::Memory => return Err(PanelError::MemoryByName),
             PanelName::Alerts => return Err(PanelError::AlertsByName),
+            PanelName::Search => return Err(PanelError::SearchByName),
         };
         self.open(shown, ToOrb::ShowPanel { panel }).await
     }
@@ -264,6 +281,22 @@ impl PanelHandle {
             ShownPanel::Built { title },
             ToOrb::ShowBuiltPanel(built),
             Some(stays),
+        )
+        .await
+    }
+
+    /// Shows what a search found, replacing the panel already shown, with the
+    /// stats timeout. `pictures` says where each result's picture is; they are
+    /// loaded only while it shows (`features::search_pictures`).
+    pub(crate) async fn show_search(
+        &self,
+        search: SearchPanel,
+        pictures: Arc<[Option<PictureAddress>]>,
+    ) -> Result<Showing, PanelError> {
+        let id = search.id();
+        self.open(
+            ShownPanel::Search { id, pictures },
+            ToOrb::ShowSearch(search),
         )
         .await
     }

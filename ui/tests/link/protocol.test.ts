@@ -984,6 +984,45 @@ describe('the memory', () => {
   });
 });
 
+describe('a search', () => {
+  const EXAMPLE = `{"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr",
+ "text":"Palaces, markets and food.","picture":true}]}`;
+  const result = (changes: object = {}) => ({ title: 'a', site: 'b', text: '', picture: false, ...changes });
+  const search = (results: unknown, changes: object = {}) => JSON.stringify({ type: 'show_search', id: 1, results, ...changes });
+  const many = (count: number) => search(Array.from({ length: count }, () => result()));
+
+  test('is read as Jarvis sends it', () => {
+    expect(parseToOrb(EXAMPLE)).toEqual({
+      type: 'show_search',
+      panel: { id: 1_767_100_000_000, results: [{ title: 'Things to do in Seoul', site: 'visitkorea.or.kr', text: 'Palaces, markets and food.', hasPicture: true }] },
+    });
+  });
+
+  // The limits of `orb_protocol`: 1 to 8 results, 120, 40 and 300 characters.
+  test.each([
+    ['no results', many(0), false],
+    ['1 result', many(1), true],
+    ['8 results', many(8), true],
+    ['9 results', many(9), false],
+    ['a title of 120', search([result({ title: '🍜'.repeat(120) })]), true],
+    ['a title of 121', search([result({ title: 'a'.repeat(121) })]), false],
+    ['a site of 40', search([result({ site: 'a'.repeat(40) })]), true],
+    ['a site of 41', search([result({ site: 'a'.repeat(41) })]), false],
+    ['a text of 300', search([result({ text: 'é'.repeat(300) })]), true],
+    ['a text of 301', search([result(), result({ text: 'a'.repeat(301) })]), false],
+    ['a picture that is an address', search([result({ picture: 'https://example.com/a.jpg' })]), false],
+    ['an unknown field', search([result({ url: 'https://example.com' })]), false],
+    ['no picture field', search([{ title: 'a', site: 'b', text: '' }]), false],
+    ['an unknown field beside the results', search([result()], { query: 'a' }), false],
+    ['a negative id', search([result()], { id: -1 }), false],
+    ['an id that JavaScript cannot hold', search([result()], { id: 2 ** 53 }), false],
+    ['results that are no list', search({}), false],
+    ['a search by name', '{"type":"show_panel","panel":"search"}', false],
+  ])('%s', (_, line, isRead) => {
+    expect(parseToOrb(line) !== null).toBe(isRead);
+  });
+});
+
 describe('the alerts', () => {
   // The example of speaks-first 07, word for word: the contract with Jarvis.
   const TICKET_ALERTS = `{"type":"show_alerts",

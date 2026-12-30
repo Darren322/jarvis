@@ -283,6 +283,17 @@ pub const MAX_ALERT_WHEN_CHARS: usize = 40;
 /// The most alerts the screen is told are not seen; more are counted as this.
 pub const MAX_ALERTS_UNSEEN: u8 = 99;
 
+/// The fewest results a search Panel shows (web-search 04).
+pub const MIN_SEARCH_RESULTS: usize = 1;
+/// The most results a search Panel shows.
+pub const MAX_SEARCH_RESULTS: usize = 8;
+/// The most characters in a result's title.
+pub const MAX_SEARCH_TITLE_CHARS: usize = 120;
+/// The most characters in the site a result is on.
+pub const MAX_SEARCH_SITE_CHARS: usize = 40;
+/// The most characters in a result's text, which its opened card shows.
+pub const MAX_SEARCH_TEXT_CHARS: usize = 300;
+
 /// The digits of the widest time, token count or id.
 const WIDEST_AMOUNT_BYTES: usize = u64::MAX.ilog10() as usize + 1;
 
@@ -377,6 +388,23 @@ const WIDEST_ALERTS_LINE_BYTES: usize = r#"{"type":"show_alerts","alerts":["#.le
     + (MAX_ALERTS - 1)
     + r#"],"has_more":false}"#.len();
 
+/// The widest search result.
+const WIDEST_SEARCH_RESULT_BYTES: usize = r#"{"title":"#.len()
+    + widest_string(MAX_SEARCH_TITLE_CHARS)
+    + r#","site":"#.len()
+    + widest_string(MAX_SEARCH_SITE_CHARS)
+    + r#","text":"#.len()
+    + widest_string(MAX_SEARCH_TEXT_CHARS)
+    + r#","picture":false}"#.len();
+
+/// The bytes of the widest [`ToOrb::ShowSearch`].
+const WIDEST_SEARCH_LINE_BYTES: usize = r#"{"type":"show_search","id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","results":["#.len()
+    + MAX_SEARCH_RESULTS * WIDEST_SEARCH_RESULT_BYTES
+    + (MAX_SEARCH_RESULTS - 1)
+    + "]}".len();
+
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
 const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","title":"#.len()
@@ -389,8 +417,8 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
 /// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`],
-/// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`], [`ToOrb::ShowAlerts`] and
-/// [`ToOrb::Timers`] the limits allow. A bound by construction; tests build the widest line and check
+/// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`], [`ToOrb::ShowAlerts`],
+/// [`ToOrb::ShowSearch`] and [`ToOrb::Timers`] the limits allow. A bound by construction; tests build the widest line and check
 /// it equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
     WIDEST_BOARD_LINE_BYTES,
@@ -404,7 +432,10 @@ pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
                     WIDEST_ACTIVITY_LINE_BYTES,
                     wider(
                         WIDEST_MEMORY_LINE_BYTES,
-                        wider(WIDEST_ALERTS_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                        wider(
+                            WIDEST_ALERTS_LINE_BYTES,
+                            wider(WIDEST_SEARCH_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                        ),
                     ),
                 ),
             ),
@@ -545,7 +576,7 @@ impl From<CpuPercent> for f32 {
 }
 
 /// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
-/// `"calendar"`, `"board"`, `"activity"`, `"memory"` or `"alerts"`.
+/// `"calendar"`, `"board"`, `"activity"`, `"memory"`, `"alerts"` or `"search"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -582,6 +613,11 @@ pub enum PanelName {
     /// name.
     #[serde(skip_deserializing)]
     Alerts,
+    /// What a web search found ([`SearchPanel`]). It opens with
+    /// [`ToOrb::ShowSearch`], which carries the results, and like `Built` never
+    /// by name.
+    #[serde(skip_deserializing)]
+    Search,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -2183,6 +2219,96 @@ fn alerts_unseen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8
     }
 }
 
+/// One result of a web search. Its texts are a stranger's: they are shown as
+/// text, never as markup.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchResult {
+    pub title: String,
+    /// The host it is on. A name to read, not an address to open.
+    pub site: String,
+    /// Empty when the search engine gave none.
+    pub text: String,
+    /// Whether Jarvis's `/picture` route may have a picture of it. Where that
+    /// picture is on the internet never travels in these messages.
+    pub picture: bool,
+}
+
+/// What a web search found, best first. Within its limits by construction;
+/// decoding checks them too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedSearchPanel")]
+pub struct SearchPanel {
+    /// Names this search in the address of its pictures. Another search has
+    /// another one, also after Jarvis starts again: a browser may show the
+    /// picture it had at an address before.
+    id: u64,
+    results: Vec<SearchResult>,
+}
+
+/// Search results as they arrive, before their limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedSearchPanel {
+    id: u64,
+    results: Vec<SearchResult>,
+}
+
+/// Why results are not a Panel. `result` counts from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum SearchPanelError {
+    #[error(
+        "a search Panel shows {MIN_SEARCH_RESULTS} to {MAX_SEARCH_RESULTS} results, not {results}"
+    )]
+    ResultCount { results: usize },
+    #[error(
+        "result {result}: a title has at most {MAX_SEARCH_TITLE_CHARS} characters, not {chars}"
+    )]
+    TitleTooLong { result: usize, chars: usize },
+    #[error("result {result}: a site has at most {MAX_SEARCH_SITE_CHARS} characters, not {chars}")]
+    SiteTooLong { result: usize, chars: usize },
+    #[error("result {result}: a text has at most {MAX_SEARCH_TEXT_CHARS} characters, not {chars}")]
+    TextTooLong { result: usize, chars: usize },
+}
+
+impl SearchPanel {
+    pub fn new(id: u64, results: Vec<SearchResult>) -> Result<Self, SearchPanelError> {
+        if !(MIN_SEARCH_RESULTS..=MAX_SEARCH_RESULTS).contains(&results.len()) {
+            return Err(SearchPanelError::ResultCount {
+                results: results.len(),
+            });
+        }
+        for (content, result) in results.iter().zip(1..) {
+            if let Some(chars) = over_limit(&content.title, MAX_SEARCH_TITLE_CHARS) {
+                return Err(SearchPanelError::TitleTooLong { result, chars });
+            }
+            if let Some(chars) = over_limit(&content.site, MAX_SEARCH_SITE_CHARS) {
+                return Err(SearchPanelError::SiteTooLong { result, chars });
+            }
+            if let Some(chars) = over_limit(&content.text, MAX_SEARCH_TEXT_CHARS) {
+                return Err(SearchPanelError::TextTooLong { result, chars });
+            }
+        }
+        Ok(Self { id, results })
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn results(&self) -> &[SearchResult] {
+        &self.results
+    }
+}
+
+impl TryFrom<UncheckedSearchPanel> for SearchPanel {
+    type Error = SearchPanelError;
+
+    fn try_from(unchecked: UncheckedSearchPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.id, unchecked.results)
+    }
+}
+
 /// A value that may be left out, but not sent as `null`.
 fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -2427,6 +2553,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"memory_refused","reason":"The list is full. Forget something first."}
 /// {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],"has_more":false}
 /// {"type":"alerts_unseen","count":2}
+/// {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr","text":"Palaces, markets and food.","picture":true}]}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"wake_word","status":"on"}
@@ -2442,8 +2569,8 @@ pub enum ToOrb {
     Level { level: Level, source: LevelSource },
     /// Opens a panel over the orb. Never `PanelName::Built`,
     /// `PanelName::Calendar`, `PanelName::Board`, `PanelName::Activity`,
-    /// `PanelName::Memory` or `PanelName::Alerts`: those open with the message that carries their
-    /// content.
+    /// `PanelName::Memory`, `PanelName::Alerts` or `PanelName::Search`: those
+    /// open with the message that carries their content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
@@ -2494,6 +2621,10 @@ pub enum ToOrb {
         #[serde(deserialize_with = "alerts_unseen")]
         count: u8,
     },
+    /// Opens what a web search found over the orb, replacing any panel.
+    /// `HidePanel` closes it. The pictures do not travel in this message: the UI
+    /// loads them from Jarvis's `/picture` route while this panel shows.
+    ShowSearch(SearchPanel),
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An

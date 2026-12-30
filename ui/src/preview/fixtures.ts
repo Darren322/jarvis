@@ -1,5 +1,5 @@
 /**
- * Fixed Stats readings, a built Panel, calendars, boards, answers, facts, alerts and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards, answers, facts, alerts, searches and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
@@ -20,6 +20,8 @@ import type {
   Fact,
   FactOrigin,
   MemoryPanel,
+  SearchPanel,
+  SearchResult,
   Stats,
   StorageSpace,
   Timer,
@@ -610,6 +612,48 @@ export const ALERTS: Readonly<Record<string, AlertsPanel>> = {
       alert('timer', 'Your tea is ready, sir.', words('Wednesday 30 December, 12:47 PM ', 40), words('Wednesday 30 December ', 40), true),
     ],
     hasMore: true,
+  },
+};
+
+const found = (title: string, site: string, text: string, hasPicture = true): SearchResult => ({ title, site, text, hasPicture });
+
+const KOREA: readonly SearchResult[] = [
+  found(
+    '15 Best Things to Do in Seoul, From Palaces to Night Markets',
+    'visitkorea.or.kr',
+    'Walk through Gyeongbokgung Palace in the morning, then follow the old city wall up to Naksan Park for the view. In the evening Gwangjang Market has mung bean pancakes, knife-cut noodles and a seat beside the cooks.',
+  ),
+  found('Gwangjang Market: what to eat and when to go', 'seoulfoodguide.example', 'Open from 9 AM to 11 PM, though the food alley is at its best after six. Bring cash, and share: the portions are large.'),
+  found('Where to find the best ramyeon in Seoul', 'eater.com', 'Eleven shops, from a counter with six seats in Mapo to an all-night place by the station.'),
+  found('N Seoul Tower', 'en.wikipedia.org', 'N Seoul Tower, officially the YTN Seoul Tower, is a communication and observation tower on Namsan Mountain in central Seoul, South Korea. It marks the second highest point in the city.'),
+  found('Jeju Island: a five day itinerary', 'lonelyplanet.com', 'Beaches in the north, the crater of Hallasan in the middle, and waterfalls that fall into the sea in the south.'),
+  found('Seoraksan National Park in autumn', 'english.knps.or.kr', 'The leaves turn from late September at the peaks to late October in the valleys. The cable car sells out by ten.'),
+  found('제주도 여행 코스 추천 \u{1f34a}', 'tripadvisor.co.kr', '가족과 함께 가기 좋은 곳을 모았습니다.'),
+  found('Is a Korea Rail Pass worth it?', 'seat61.com', 'It pays for itself with one return from Seoul to Busan. Reserve a seat at any station.'),
+];
+
+const without = (...places: readonly number[]) => KOREA.map((result, index) => (places.includes(index) ? { ...result, hasPicture: false } : result));
+
+/** What a search found by its `search` URL parameter. */
+export const SEARCHES: Readonly<Record<string, SearchPanel>> = {
+  eight: { id: 1, results: KOREA },
+  some: { id: 1, results: without(1, 2, 5) },
+  bare: { id: 1, results: without(0, 1, 2, 3, 4, 5, 6, 7) },
+  one: { id: 1, results: KOREA.slice(0, 1) },
+  'one-bare': { id: 1, results: without(0).slice(0, 1) },
+  two: { id: 1, results: KOREA.slice(0, 2) },
+  three: { id: 1, results: without(1).slice(0, 3) },
+  // Every text at its limit, one of them one word; no text at all; and what looks like markup.
+  longest: {
+    id: 1,
+    results: [
+      found(words('The complete guide to the best things to do in Seoul with children, on a budget, in winter and at night, ', 120), 'a.very.long.name.of.a.website.example.or', words('Palaces, markets, mountains and food, by people who live there. ', 300)),
+      found(words('Donaudampfschifffahrtsgesellschaft', 120), 'w'.repeat(40), words('Rindfleischetikettierung', 300), false),
+      found('No text', 'example.org', ''),
+      found('No text and no picture', 'example.org', '', false),
+      found('<b>Bold</b> & "quoted" <img src=x onerror=alert(1)>', 'example.com', '<script>alert(1)</script> is text.'),
+      found('مطاعم سيول الأفضل', 'example.com', 'هذا نص يُقرأ من اليمين إلى اليسار.', false),
+    ],
   },
 };
 

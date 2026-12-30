@@ -1,6 +1,7 @@
 //! The WebSocket door, for the UI in Chromium. It listens on `127.0.0.1` only and
-//! serves two routes: `/`, which upgrades to a WebSocket, and `/camera`, the
-//! camera Panel's picture ([`super::camera`]). Each text message in either
+//! serves three routes: `/`, which upgrades to a WebSocket, `/camera`, the camera
+//! Panel's picture ([`super::camera`]), and `/picture`, the search Panel's
+//! pictures ([`super::picture`]). Each text message in either
 //! direction is one `orb-protocol` JSON object, with no newline.
 //!
 //! A browser lets any web page open a WebSocket to localhost, and a tap starts the
@@ -44,8 +45,9 @@ use super::{
     Inbox, MAX_CONNECTIONS, OrbError, WRITE_TIMEOUT,
     camera::{CAMERA_PATH, camera},
     hub::{Gone, HubHandle, Outbox},
+    picture::{PICTURE_PATH, picture},
 };
-use crate::features::camera::CameraFeed;
+use crate::features::{camera::CameraFeed, search_pictures::PictureFeed};
 
 /// The bound port. Dropping it (or the `serve` future) stops accepting; the
 /// connections already open end with the hub.
@@ -95,6 +97,7 @@ impl WebSocketEndpoint {
         inbox: Inbox,
         allowed_origins: Vec<String>,
         camera_feed: CameraFeed,
+        picture_feed: PictureFeed,
     ) -> Infallible {
         let shared = Arc::new(Shared {
             hub,
@@ -105,6 +108,7 @@ impl WebSocketEndpoint {
         let app = Router::new()
             .route("/", get(upgrade))
             .route(CAMERA_PATH, get(camera).with_state(camera_feed))
+            .route(PICTURE_PATH, get(picture).with_state(picture_feed))
             .with_state(shared);
         // `axum::serve` retries failed accepts itself and only returns on an error
         // that cannot be fixed by trying again; there is nothing left to serve then.

@@ -27,6 +27,8 @@
  *   {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],
  *    "has_more":false}   ("kind" is also "summary", "timer" and "notice")
  *   {"type":"alerts_unseen","count":2}
+ *   {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr",
+ *    "text":"Palaces, markets and food.","picture":true}]}
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -49,7 +51,7 @@
  *   {"type":"forget_fact","id":16}   (also "restore_fact")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's, the calendar's, the board's, the activity's, the memory's and the alerts' limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's, the board's, the activity's, the memory's, the alerts' and the search's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -61,20 +63,20 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity, the memory and the alerts open with
- * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, `show_memory` and `show_alerts`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity, the memory, the alerts and a search open with
+ * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, `show_memory`, `show_alerts` and `show_search`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'search';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'search'>;
 
 /**
  * What a button can ask for: every Panel but a built one, which only the model
- * makes. The calendar opens at this month, `calendar_week` at the ring of the
+ * makes, and a search, which needs a question. The calendar opens at this month, `calendar_week` at the ring of the
  * coming week. Mirrors `orb_protocol::MenuPanel`.
  */
-export type MenuPanel = Exclude<PanelName, 'built'> | 'calendar_week';
+export type MenuPanel = Exclude<PanelName, 'built' | 'search'> | 'calendar_week';
 
 /** A live figure a gauge shows, filled from the latest Stats. Mirrors `orb_protocol::GaugeSource`. */
 export type GaugeSource = 'cpu' | 'temperature' | 'ram' | 'storage' | 'llama' | 'bge';
@@ -372,6 +374,31 @@ export const MAX_ALERT_CHARS = 200;
 export const MAX_ALERT_LABEL_CHARS = 40;
 export const MAX_ALERTS_UNSEEN = 99;
 
+/** One result of a web search. Mirrors `orb_protocol`, as all of the search. Its words are a stranger's: shown as text, never as markup. */
+export interface SearchResult {
+  readonly title: string;
+  /** The host it is on: a name to read, not an address. Nothing here can be opened. */
+  readonly site: string;
+  /** Empty when the search engine gave none. */
+  readonly text: string;
+  /** Whether Jarvis's `/picture` route may have a picture of it. */
+  readonly hasPicture: boolean;
+}
+
+/** What a web search found, best first, within the limits below. */
+export interface SearchPanel {
+  /** Names this search in the address of its pictures. No other search has it. */
+  readonly id: number;
+  readonly results: readonly SearchResult[];
+}
+
+/** The fewest and most results, and the most characters in a title, a site and a text. Mirror the same names of `orb_protocol`. */
+export const MIN_SEARCH_RESULTS = 1;
+export const MAX_SEARCH_RESULTS = 8;
+export const MAX_SEARCH_TITLE_CHARS = 120;
+export const MAX_SEARCH_SITE_CHARS = 40;
+export const MAX_SEARCH_TEXT_CHARS = 300;
+
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
 
@@ -469,6 +496,7 @@ export type PanelMessage =
   | { readonly type: 'show_activity'; readonly panel: ActivityPanel }
   | { readonly type: 'show_memory'; readonly panel: MemoryPanel }
   | { readonly type: 'show_alerts'; readonly panel: AlertsPanel }
+  | { readonly type: 'show_search'; readonly panel: SearchPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
@@ -1105,6 +1133,33 @@ function parseAlerts(record: Record<string, unknown>): PanelMessage | null {
   return alerts.some((alert) => alert === null) ? null : { type: 'show_alerts', panel: { alerts: alerts as Alert[], hasMore: record.has_more } };
 }
 
+/** One result, or `null`. */
+function parseResult(value: unknown): SearchResult | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['title', 'site', 'text', 'picture']) &&
+    isText(value.title, MAX_SEARCH_TITLE_CHARS) &&
+    isText(value.site, MAX_SEARCH_SITE_CHARS) &&
+    isText(value.text, MAX_SEARCH_TEXT_CHARS) &&
+    typeof value.picture === 'boolean'
+    ? { title: value.title, site: value.site, text: value.text, hasPicture: value.picture }
+    : null;
+}
+
+/** A ShowSearch within every limit; otherwise `null`. */
+function parseSearch(record: Record<string, unknown>): PanelMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'id', 'results']) ||
+    !isWireInteger(record.id) ||
+    !Array.isArray(record.results) ||
+    record.results.length < MIN_SEARCH_RESULTS ||
+    record.results.length > MAX_SEARCH_RESULTS
+  ) {
+    return null;
+  }
+  const results = record.results.map(parseResult);
+  return results.some((result) => result === null) ? null : { type: 'show_search', panel: { id: record.id, results: results as SearchResult[] } };
+}
+
 /** An AlertsUnseen: how many; otherwise `null`. */
 function parseAlertsUnseen(record: Record<string, unknown>): AlertsUnseenMessage | null {
   return hasExactKeys(record, ['type', 'count']) && isWireInteger(record.count) && record.count <= MAX_ALERTS_UNSEEN
@@ -1233,7 +1288,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * missing or extra field (in an object of a Stats reading or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
- * month, board, activity, memory or list of alerts over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * month, board, activity, memory, list of alerts or search over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -1285,6 +1340,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseMemoryRefusal(record);
     case 'show_alerts':
       return parseAlerts(record);
+    case 'show_search':
+      return parseSearch(record);
     case 'alerts_unseen':
       return parseAlertsUnseen(record);
     case 'board_refused':

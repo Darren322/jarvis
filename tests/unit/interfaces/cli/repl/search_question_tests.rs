@@ -549,7 +549,7 @@ async fn the_promises_darren_heard_about_korea_end_in_a_search_on_the_screen() {
     assert_eq!(sent(&server).await, cases.map(|(_, sent, _)| sent));
     let mut lists = 0;
     while let Ok(message) = screen.try_recv() {
-        lists += usize::from(matches!(message, orb_protocol::ToOrb::ShowBuiltPanel(_)));
+        lists += usize::from(matches!(message, orb_protocol::ToOrb::ShowSearch(_)));
     }
     assert_eq!(lists, cases.len());
     assert_eq!(harness.model.requests().len(), 6);

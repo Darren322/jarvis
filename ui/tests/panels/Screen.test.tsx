@@ -770,6 +770,25 @@ describe('the memory Panel', () => {
   });
 });
 
+describe('a search', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('opens as a Panel with a name, and another one starts anew with nothing opened', async () => {
+    const search = (id: number) =>
+      JSON.stringify({ type: 'show_search', id, results: ['a', 'b'].map((title) => ({ title, site: 'example.com', text: '', picture: true })) });
+    const { receive } = await mountScreen();
+    await receive(search(1));
+    const panelOf = () => container.querySelector<HTMLElement>('section[aria-label="Web search"]');
+    expect([...(panelOf()?.querySelectorAll('img') ?? [])].map((image) => image.src)).toEqual(['http://127.0.0.1:8765/picture/1/0', 'http://127.0.0.1:8765/picture/1/1']);
+    await act(async () => panelOf()?.querySelector<HTMLButtonElement>('.search-tile')?.click());
+    expect(panelOf()?.querySelector('.search-open')).not.toBeNull();
+    await receive(search(2));
+    expect(panelOf()?.querySelector('.search-open')).toBeNull();
+    expect(panelOf()?.querySelector('img')?.src).toBe('http://127.0.0.1:8765/picture/2/0');
+  });
+});
+
 describe('the alerts Panel', () => {
   beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
   afterEach(() => vi.unstubAllGlobals());

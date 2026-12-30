@@ -1,0 +1,313 @@
+/*
+ * What a web search found (web-search 04). The pictures are Google's small
+ * copies, 160 to 320 pixels wide, so no box is wider than they stay sharp.
+ * Colours are the Panels' custom properties (`palette.ts`). Nothing moves by
+ * itself but a picture that fades in once.
+ */
+.panel-search:not(.panel-camera) {
+  /* The Panel's own fill over black, but solid: tiles scroll away under it. */
+  --panel-solid: #02060a;
+  --search-padding: 10px 14px 12px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: var(--search-padding);
+  background: var(--panel-solid);
+}
+
+.panel-search.panel-beside-timers:not(.panel-camera) {
+  --search-padding: 10px 10px 12px;
+  padding: var(--search-padding);
+}
+
+/* No specificity, so each part's own spacing wins, the shared ones' too. */
+:where(.panel-search) :where(h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-search .panel-heading {
+  flex: none;
+  line-height: 20px;
+}
+
+.panel-search .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.search-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+/* Two rows clear of the sign that there is more, which lies over the top of a third. */
+.search-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 164px;
+  gap: 10px;
+}
+
+.search-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--panel-track);
+  border-radius: 0;
+  background: rgb(110 190 230 / 6%);
+  color: var(--panel-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.search-tile:active {
+  border-color: var(--panel-reading);
+}
+
+.search-tile:focus-visible,
+.search-back:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.search-picture {
+  display: block;
+  opacity: 0;
+  /* No picture is dragged away or held for a menu. */
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+
+.search-picture-here {
+  opacity: 1;
+}
+
+.search-tile .search-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* The words lie over the bottom, so more of the top is kept. */
+  object-position: 50% 30%;
+  background: var(--panel-solid);
+}
+
+.search-text,
+.search-title {
+  overflow-wrap: anywhere;
+}
+
+.search-title {
+  color: var(--panel-ink);
+}
+
+.search-site {
+  color: var(--panel-label);
+}
+
+.search-tile .search-text,
+.search-tile .search-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+}
+
+.search-tile .search-text {
+  margin: 10px 12px 0;
+  font-size: 16px;
+  line-height: 21px;
+  color: var(--panel-ink-dim);
+  -webkit-line-clamp: 3;
+}
+
+.search-tile .search-words {
+  position: relative;
+  padding: 0 12px 8px;
+}
+
+/* Dark behind the words, whatever the picture is: white on white stays readable. */
+.search-tile .search-picture-here + .search-words {
+  padding-top: 20px;
+  background: linear-gradient(transparent, rgb(2 6 10 / 66%) 26px, rgb(2 6 10 / 88%));
+}
+
+/* The label's blue is too faint over a white picture. */
+.search-tile:not(.search-wide *) .search-picture-here + .search-words .search-site {
+  color: var(--panel-reading);
+}
+
+.search-tile .search-title {
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 23px;
+  -webkit-line-clamp: 2;
+}
+
+.search-tile .search-site {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 21px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-wide {
+  grid-column: 1 / -1;
+}
+
+/* The words first, then the text, and the picture beside both: a tile's width. */
+.search-wide .search-tile {
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+
+.search-wide .search-tile-pictured {
+  padding-inline-start: calc(50% - 5px);
+}
+
+/* Where the picture comes, so its place is no hole until then. */
+.search-wide .search-tile-pictured::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(50% - 5px);
+  background: rgb(110 190 230 / 10%);
+  content: '';
+}
+
+.search-wide .search-tile .search-picture {
+  inset: 0 auto 0 0;
+  width: calc(50% - 5px);
+}
+
+.search-wide .search-tile .search-words,
+.search-wide .search-tile .search-picture-here + .search-words {
+  padding: 10px 12px 0;
+  background: none;
+}
+
+.search-wide .search-tile .search-text {
+  margin-top: 6px;
+}
+
+.search-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--search-padding);
+  background: var(--panel-solid);
+  outline: none;
+  animation: panel-in 160ms ease-out;
+}
+
+.search-result {
+  padding: 4px 4px 8px;
+}
+
+/* The text goes on under a low picture. */
+.search-frame {
+  float: left;
+  margin: 2px 18px 10px 0;
+}
+
+/* Kept free until then, so the words hardly move when the picture comes. */
+.search-frame:not(:has(.search-picture-here)) {
+  width: 272px;
+  height: 152px;
+  background: rgb(110 190 230 / 10%);
+}
+
+/* Whole, and never larger than it is. */
+.search-result .search-picture {
+  max-width: 272px;
+  max-height: 300px;
+}
+
+.search-result .search-title {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 30px;
+}
+
+.search-result .search-site {
+  /* All of it on one side of the picture. */
+  display: flow-root;
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.search-result .search-text {
+  margin-top: 12px;
+  font-size: 18px;
+  line-height: 26px;
+}
+
+/* No room beside it: over the words. */
+.panel-beside-timers .search-frame {
+  float: none;
+  width: auto;
+  margin: 0 0 12px;
+}
+
+.panel-beside-timers .search-result .search-picture {
+  max-width: 100%;
+  max-height: 190px;
+  margin-inline: auto;
+}
+
+.panel-beside-timers .search-result .search-title {
+  font-size: 21px;
+  line-height: 26px;
+}
+
+.search-back {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 0 14px 0 8px;
+  border: 1px solid var(--panel-line);
+  background: rgb(0 0 0 / 60%);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.search-back:active {
+  background: var(--panel-track);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-open {
+    animation: none;
+  }
+
+  .search-picture {
+    transition: none;
+  }
+}

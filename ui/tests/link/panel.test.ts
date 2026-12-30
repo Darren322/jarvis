@@ -4,7 +4,7 @@ import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/pane
 import { openMonth } from '../../src/link/month';
 import { DECEMBER } from './months';
 import { openBoard } from '../../src/link/board';
-import type { ActivityPanel, AlertsPanel, BoardPanel, BuiltPanel, CalendarPanel, MemoryPanel, PanelMessage, Stats } from '../../src/link/protocol';
+import type { ActivityPanel, AlertsPanel, BoardPanel, BuiltPanel, CalendarPanel, MemoryPanel, PanelMessage, SearchPanel, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
   cpuPercent: 12.5,
@@ -175,6 +175,8 @@ test.each<[string, PanelView, PanelMessage, PanelView]>([
 });
 
 const alerts = (text: string): AlertsPanel => ({ alerts: [{ kind: 'notice', text, day: 'Today', time: '1:30 PM', isNew: true }], hasMore: false });
+const search = (id: number): SearchPanel => ({ id, results: [{ title: 'a', site: 'b', text: '', hasPicture: true }] });
+const SEARCH: PanelView = { kind: 'search', panel: search(1) };
 const ALERTS: PanelView = { kind: 'alerts', panel: alerts('a') };
 
 test.each<[string, PanelView, PanelMessage, PanelView]>([
@@ -184,6 +186,11 @@ test.each<[string, PanelView, PanelMessage, PanelView]>([
   ['a reading while the alerts show is dropped', ALERTS, reading(FIRST), ALERTS],
   ['the Dashboard replaces the alerts', ALERTS, SHOW, WAITING],
   ['HidePanel closes the alerts', ALERTS, HIDE, NO_PANEL],
+  ['ShowSearch opens a search', NO_PANEL, { type: 'show_search', panel: search(1) }, SEARCH],
+  ['another search replaces the one that shows', SEARCH, { type: 'show_search', panel: search(2) }, { kind: 'search', panel: search(2) }],
+  ['a reading while a search shows is dropped', SEARCH, reading(FIRST), SEARCH],
+  ['the Dashboard replaces a search', SEARCH, SHOW, WAITING],
+  ['HidePanel closes a search', SEARCH, HIDE, NO_PANEL],
 ])('%s', (_, before, message, after) => {
   expect(applyPanelMessage(before, message)).toEqual(after);
 });

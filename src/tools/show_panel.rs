@@ -90,7 +90,8 @@ impl Tool for ShowPanelTool {
             | PanelName::Board
             | PanelName::Activity
             | PanelName::Memory
-            | PanelName::Alerts => "The panel is now shown on the screen.".to_owned(),
+            | PanelName::Alerts
+            | PanelName::Search => "The panel is now shown on the screen.".to_owned(),
         })
     }
 }

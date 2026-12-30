@@ -1,4 +1,4 @@
-use orb_protocol::{MAX_PART_TEXT_CHARS, PanelPart, ToOrb};
+use orb_protocol::{SearchPanel, ToOrb};
 use rig_agent::{
     AgentBuilder,
     tool::{Tool, ToolContext},
@@ -18,7 +18,7 @@ use crate::config::SearchConfig;
 use crate::features::{
     assistant::{Assistant, AssistantRun, ToolStageOutcome, ToolUse},
     internet::InternetHandle,
-    panel::{PanelHandle, channel},
+    panel::{PANEL_TIMEOUT, PanelHandle, ShownPanel, channel},
 };
 use crate::interfaces::orb::OrbHandle;
 use crate::tools::allowed_tool;
@@ -115,7 +115,7 @@ fn screen() -> Screen {
     };
     let inbox = tokio::spawn(async move {
         let _events = events;
-        inbox.run(Some(orb), Default::default()).await;
+        inbox.run(Some(orb), PANEL_TIMEOUT).await;
     });
     Screen {
         panels,
@@ -125,17 +125,12 @@ fn screen() -> Screen {
 }
 
 impl Screen {
-    /// The titles of the one list that was shown.
-    fn list(&mut self) -> Vec<String> {
-        let Ok(ToOrb::ShowBuiltPanel(built)) = self.sent.try_recv() else {
-            panic!("expected a built panel");
+    /// The results that were shown.
+    async fn found(&mut self) -> SearchPanel {
+        let Some(ToOrb::ShowSearch(search)) = self.sent.recv().await else {
+            panic!("expected a search");
         };
-        assert_eq!(built.title(), "Web search");
-        let [PanelPart::List { title, items }] = built.parts() else {
-            panic!("expected one list");
-        };
-        assert_eq!(title, "Results");
-        items.clone()
+        search
     }
 }
 
@@ -288,21 +283,84 @@ async fn a_long_title_and_site_leave_room_for_the_text() {
 }
 
 #[tokio::test]
-async fn the_screen_lists_eight_titles_with_their_sites() {
+async fn the_screen_shows_eight_results_with_their_sites_and_texts() {
     let mut body = results(9);
     body["results"][0]["title"] = json!("t".repeat(200));
+    body["results"][1]["title"] = json!(format!("{} bbbbb", "a".repeat(117)));
+    body["results"][2]["title"] = json!("<b>Söul</b>\u{202e} \u{1f35c}\n& \"more\"");
+    body["results"][3]["content"] = json!("é".repeat(300));
+    body["results"][4]["content"] = json!(format!("{} bbbbb", "é".repeat(297)));
     let server = serving(body).await;
     let mut screen = screen();
     let tool = tool(&server.uri(), screen.panels.clone(), online().await);
 
     let read = call(&tool, Some(KOREA)).await.expect("a search");
 
-    let items = screen.list();
-    assert_eq!(items.len(), 8);
-    assert_eq!(items[0].chars().count(), MAX_PART_TEXT_CHARS);
-    assert!(items[0].ends_with("t (site1.example)"), "{}", items[0]);
-    assert_eq!(items[7], "Result 8 (site8.example)");
+    let search = screen.found().await;
+    let found = search.results();
+    assert_eq!(found.len(), 8);
+    // What does not fit ends at a word, and says that there was more.
+    assert_eq!(found[0].title, format!("{}…", "t".repeat(119)));
+    assert_eq!(found[1].title, format!("{}…", "a".repeat(117)));
+    assert_eq!(found[2].title, "bSöul/b \u{1f35c} & \"more\"");
+    assert_eq!(found[3].text, "é".repeat(300));
+    assert_eq!(found[4].text, format!("{}…", "é".repeat(297)));
+    assert_eq!(found[7].title, "Result 8");
+    assert_eq!(found[7].site, "site8.example");
+    assert_eq!(found[7].text, "Text 8.");
+    assert!(found.iter().all(|result| !result.picture));
     assert!(read.ends_with(&format!("{ON_SCREEN}\n{ANSWER}")), "{read}");
+}
+
+#[tokio::test]
+async fn only_googles_pictures_are_announced_and_the_screen_gets_no_address() {
+    let google = "https://encrypted-tbn0.gstatic.com/images?q=tbn:palace";
+    let mut body = results(3);
+    body["results"][0]["thumbnail"] = json!(google);
+    body["results"][1]["thumbnail"] = json!("https://www.site2.example/palace.jpg");
+    let server = serving(body).await;
+    let mut screen = screen();
+    let tool = tool(&server.uri(), screen.panels.clone(), online().await);
+
+    let with_pictures = call(&tool, Some(KOREA)).await.expect("a search");
+
+    let search = screen.found().await;
+    let pictures: Vec<bool> = search.results().iter().map(|one| one.picture).collect();
+    assert_eq!(pictures, [true, false, false]);
+    let line = ToOrb::ShowSearch(search.clone()).encode().expect("a line");
+    assert!(
+        !line.contains("gstatic") && !line.contains("palace"),
+        "{line}"
+    );
+    let Some(ShownPanel::Search { id, pictures }) = screen.panels.on_screen() else {
+        panic!("expected a search");
+    };
+    assert_eq!(id, search.id());
+    let wanted = crate::clients::pictures::PictureAddress::parse(google);
+    assert_eq!(*pictures, [wanted, None, None]);
+
+    // Gemma reads the same with and without them.
+    let server = serving(results(3)).await;
+    let tool = self::tool(&server.uri(), screen.panels.clone(), online().await);
+    assert_eq!(call(&tool, Some(KOREA)).await, Ok(with_pictures));
+}
+
+#[tokio::test]
+async fn each_search_has_an_id_of_its_own() {
+    let server = serving(results(1)).await;
+    let mut screen = screen();
+    let tool = tool(&server.uri(), screen.panels.clone(), online().await);
+    let started = jiff::Timestamp::now().as_millisecond();
+
+    call(&tool, Some(KOREA)).await.expect("a search");
+    let first = screen.found().await.id();
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    call(&tool, Some(KOREA)).await.expect("a search");
+    let second = screen.found().await.id();
+
+    // The time, so that no search before Jarvis started again had it either.
+    assert!(first >= u64::try_from(started).expect("after 1970"));
+    assert!(second > first);
 }
 
 #[tokio::test]

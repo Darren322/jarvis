@@ -112,6 +112,32 @@ async fn it_reads_title_site_and_text_and_skips_a_result_without_a_title_or_a_we
 }
 
 #[tokio::test]
+async fn googles_picture_is_read_and_any_other_is_no_picture_and_no_error() {
+    let google = "https://encrypted-tbn0.gstatic.com/images?q=tbn:a";
+    let thumbnails = [
+        json!(google),
+        json!("https://example.com/a.jpg"),
+        json!(""),
+        json!(null),
+        json!(7),
+        json!({"src": google}),
+    ];
+    let results: Vec<Value> = thumbnails
+        .iter()
+        .map(|thumbnail| json!({"title": "a", "url": "https://a.example/", "thumbnail": thumbnail}))
+        .collect();
+
+    let results = search_against(reply(json!({"results": results})))
+        .await
+        .expect("results");
+
+    let pictures: Vec<_> = results.into_iter().map(|result| result.picture).collect();
+    let first = PictureAddress::parse(google);
+    assert!(first.is_some());
+    assert_eq!(pictures, [first, None, None, None, None, None]);
+}
+
+#[tokio::test]
 async fn no_result_is_an_empty_list_unless_an_engine_did_not_answer() {
     for body in [
         json!({}),
@@ -245,6 +271,7 @@ fn a_result_is_not_printed() {
         title: "private title".to_owned(),
         site: "private.example".to_owned(),
         text: "private text".to_owned(),
+        picture: PictureAddress::parse("https://encrypted-tbn0.gstatic.com/private"),
     };
 
     assert!(!format!("{result:?}").contains("private"));

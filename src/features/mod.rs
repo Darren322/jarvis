@@ -10,6 +10,7 @@ pub(crate) mod listening;
 pub(crate) mod memory;
 pub(crate) mod morning_summary;
 pub(crate) mod panel;
+pub(crate) mod search_pictures;
 pub(crate) mod speech;
 pub(crate) mod state;
 pub(crate) mod stats;

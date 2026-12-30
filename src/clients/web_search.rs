@@ -8,8 +8,12 @@ use std::{fmt, time::Duration};
 
 use reqwest::{Response, StatusCode, Url, redirect::Policy};
 use serde::{Deserialize, de::IgnoredAny};
+use serde_json::Value;
 
-use super::local_endpoint::{LocalEndpointError, LocalEndpointResolver, validate_local_endpoint};
+use super::{
+    local_endpoint::{LocalEndpointError, LocalEndpointResolver, validate_local_endpoint},
+    pictures::PictureAddress,
+};
 use crate::config::SearchConfig;
 
 /// Bounds one search, from connecting to the last byte of the reply.
@@ -59,6 +63,8 @@ pub(crate) struct SearchResult {
     pub(crate) site: String,
     /// Empty when the engine gave none.
     pub(crate) text: String,
+    /// Google's small copy of its picture. Any other picture is none (W11).
+    pub(crate) picture: Option<PictureAddress>,
 }
 
 impl fmt::Debug for SearchResult {
@@ -82,6 +88,8 @@ struct WireResult {
     title: Option<String>,
     url: Option<String>,
     content: Option<String>,
+    /// Of any type: a reply is not refused for its pictures.
+    thumbnail: Option<Value>,
 }
 
 impl WireResult {
@@ -97,6 +105,11 @@ impl WireResult {
             title,
             site: host.strip_prefix("www.").unwrap_or(host).to_owned(),
             text: self.content.unwrap_or_default(),
+            picture: self
+                .thumbnail
+                .as_ref()
+                .and_then(Value::as_str)
+                .and_then(PictureAddress::parse),
         })
     }
 }
