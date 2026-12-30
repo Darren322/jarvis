@@ -274,6 +274,15 @@ pub const MAX_MEMORY_DAY_CHARS: usize = 40;
 /// The most characters of why a change to the facts was not made.
 pub const MAX_MEMORY_REASON_CHARS: usize = 120;
 
+/// The most alerts the Alerts page lists (speaks-first 07).
+pub const MAX_ALERTS: usize = 50;
+/// The most characters of an alert's text.
+pub const MAX_ALERT_TEXT_CHARS: usize = 200;
+/// The most characters in an alert's day or time.
+pub const MAX_ALERT_WHEN_CHARS: usize = 40;
+/// The most alerts the screen is told are not seen; more are counted as this.
+pub const MAX_ALERTS_UNSEEN: u8 = 99;
+
 /// The digits of the widest time, token count or id.
 const WIDEST_AMOUNT_BYTES: usize = u64::MAX.ilog10() as usize + 1;
 
@@ -353,6 +362,21 @@ const WIDEST_MEMORY_LINE_BYTES: usize = r#"{"type":"show_memory","facts":["#.len
     + widest_string(MAX_MEMORY_FACT_CHARS)
     + "}}".len();
 
+/// The widest alert.
+const WIDEST_ALERT_BYTES: usize = r#"{"kind":"summary","text":"#.len()
+    + widest_string(MAX_ALERT_TEXT_CHARS)
+    + r#","day":"#.len()
+    + widest_string(MAX_ALERT_WHEN_CHARS)
+    + r#","time":"#.len()
+    + widest_string(MAX_ALERT_WHEN_CHARS)
+    + r#","new":false}"#.len();
+
+/// The bytes of the widest [`ToOrb::ShowAlerts`].
+const WIDEST_ALERTS_LINE_BYTES: usize = r#"{"type":"show_alerts","alerts":["#.len()
+    + MAX_ALERTS * WIDEST_ALERT_BYTES
+    + (MAX_ALERTS - 1)
+    + r#"],"has_more":false}"#.len();
+
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
 const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","title":"#.len()
@@ -365,8 +389,8 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
 /// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`],
-/// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`] and [`ToOrb::Timers`] the
-/// limits allow. A bound by construction; tests build the widest line and check
+/// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`], [`ToOrb::ShowAlerts`] and
+/// [`ToOrb::Timers`] the limits allow. A bound by construction; tests build the widest line and check
 /// it equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
     WIDEST_BOARD_LINE_BYTES,
@@ -378,7 +402,10 @@ pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
                 WIDEST_CALENDAR_LINE_BYTES,
                 wider(
                     WIDEST_ACTIVITY_LINE_BYTES,
-                    wider(WIDEST_MEMORY_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                    wider(
+                        WIDEST_MEMORY_LINE_BYTES,
+                        wider(WIDEST_ALERTS_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                    ),
                 ),
             ),
         ),
@@ -518,7 +545,7 @@ impl From<CpuPercent> for f32 {
 }
 
 /// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
-/// `"calendar"`, `"board"`, `"activity"` or `"memory"`.
+/// `"calendar"`, `"board"`, `"activity"`, `"memory"` or `"alerts"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -550,6 +577,11 @@ pub enum PanelName {
     /// name.
     #[serde(skip_deserializing)]
     Memory,
+    /// What Jarvis told Darren by himself ([`AlertsPanel`]). It opens with
+    /// [`ToOrb::ShowAlerts`], which carries them, and like `Built` never by
+    /// name.
+    #[serde(skip_deserializing)]
+    Alerts,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -2036,6 +2068,121 @@ impl TryFrom<UncheckedMemoryPanel> for MemoryPanel {
     }
 }
 
+/// What an alert is of. On the wire: `"event"`, `"summary"`, `"timer"` or
+/// `"notice"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertKind {
+    /// A calendar event that was near.
+    Event,
+    /// The summary of the day, at the first tap.
+    Summary,
+    /// A timer that ended, was missed or ran out unanswered.
+    Timer,
+    /// Something else Jarvis announced.
+    Notice,
+}
+
+/// One row of the Alerts page. `day` and `time` are Jarvis's words.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alert {
+    pub kind: AlertKind,
+    pub text: String,
+    pub day: String,
+    pub time: String,
+    /// Not seen before this opening of the page.
+    pub new: bool,
+}
+
+/// The Alerts page: what Jarvis told by himself, newest first. Within its limits
+/// by construction; decoding checks them too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedAlertsPanel")]
+pub struct AlertsPanel {
+    alerts: Vec<Alert>,
+    /// Older alerts were left out.
+    has_more: bool,
+}
+
+/// An alerts page as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedAlertsPanel {
+    alerts: Vec<Alert>,
+    has_more: bool,
+}
+
+/// Why alerts are not a page. `alert` counts from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum AlertsPanelError {
+    #[error("the alerts page lists at most {MAX_ALERTS} alerts, not {alerts}")]
+    TooManyAlerts { alerts: usize },
+    #[error("alert {alert}: a text has at most {MAX_ALERT_TEXT_CHARS} characters, not {chars}")]
+    TextTooLong { alert: usize, chars: usize },
+    #[error("alert {alert}: a day has at most {MAX_ALERT_WHEN_CHARS} characters, not {chars}")]
+    DayTooLong { alert: usize, chars: usize },
+    #[error("alert {alert}: a time has at most {MAX_ALERT_WHEN_CHARS} characters, not {chars}")]
+    TimeTooLong { alert: usize, chars: usize },
+}
+
+impl AlertsPanel {
+    pub fn new(alerts: Vec<Alert>, has_more: bool) -> Result<Self, AlertsPanelError> {
+        if alerts.len() > MAX_ALERTS {
+            return Err(AlertsPanelError::TooManyAlerts {
+                alerts: alerts.len(),
+            });
+        }
+        for (index, alert) in alerts.iter().enumerate() {
+            let number = index + 1;
+            if let Some(chars) = over_limit(&alert.text, MAX_ALERT_TEXT_CHARS) {
+                return Err(AlertsPanelError::TextTooLong {
+                    alert: number,
+                    chars,
+                });
+            }
+            if let Some(chars) = over_limit(&alert.day, MAX_ALERT_WHEN_CHARS) {
+                return Err(AlertsPanelError::DayTooLong {
+                    alert: number,
+                    chars,
+                });
+            }
+            if let Some(chars) = over_limit(&alert.time, MAX_ALERT_WHEN_CHARS) {
+                return Err(AlertsPanelError::TimeTooLong {
+                    alert: number,
+                    chars,
+                });
+            }
+        }
+        Ok(Self { alerts, has_more })
+    }
+
+    pub fn alerts(&self) -> &[Alert] {
+        &self.alerts
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+}
+
+impl TryFrom<UncheckedAlertsPanel> for AlertsPanel {
+    type Error = AlertsPanelError;
+
+    fn try_from(unchecked: UncheckedAlertsPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.alerts, unchecked.has_more)
+    }
+}
+
+fn alerts_unseen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    match u8::deserialize(deserializer)? {
+        count if count <= MAX_ALERTS_UNSEEN => Ok(count),
+        count => Err(serde::de::Error::custom(format_args!(
+            "at most {MAX_ALERTS_UNSEEN} unseen alerts are counted, not {count}"
+        ))),
+    }
+}
+
 /// A value that may be left out, but not sent as `null`.
 fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -2278,6 +2425,8 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_activity","today":{"answers":1,"failed":0,"average_ms":3400},"answers":[{"id":491,"day":"Today","time":"2:31 PM","kind":"question","outcome":"answered","asked":"What time is it?","replied":"Half past two, sir.","total_ms":3400,"steps":[{"kind":"model","ms":1200}]}]}
 /// {"type":"show_memory","facts":[{"id":13,"text":"The user has a job.","origin":"noted","day":"29 December"}],"removed":{"id":16,"text":"The user is weak."}}
 /// {"type":"memory_refused","reason":"The list is full. Forget something first."}
+/// {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],"has_more":false}
+/// {"type":"alerts_unseen","count":2}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"wake_word","status":"on"}
@@ -2292,8 +2441,8 @@ pub enum ToOrb {
     /// Sent about 30 times a second while there is something to hear.
     Level { level: Level, source: LevelSource },
     /// Opens a panel over the orb. Never `PanelName::Built`,
-    /// `PanelName::Calendar`, `PanelName::Board`, `PanelName::Activity` or
-    /// `PanelName::Memory`: those open with the message that carries their
+    /// `PanelName::Calendar`, `PanelName::Board`, `PanelName::Activity`,
+    /// `PanelName::Memory` or `PanelName::Alerts`: those open with the message that carries their
     /// content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
@@ -2334,6 +2483,16 @@ pub enum ToOrb {
     MemoryRefused {
         #[serde(deserialize_with = "refusal_reason::<_, MAX_MEMORY_REASON_CHARS>")]
         reason: String,
+    },
+    /// Opens the Alerts page over the orb, replacing any panel, with what Jarvis
+    /// told by himself. `HidePanel` closes it. While the page shows, it is an
+    /// update of it.
+    ShowAlerts(AlertsPanel),
+    /// How many alerts are not seen, for the menu's button: sent when the UI
+    /// connects and at every change.
+    AlertsUnseen {
+        #[serde(deserialize_with = "alerts_unseen")]
+        count: u8,
     },
     /// Closes whatever panel is open.
     HidePanel {},
@@ -2388,6 +2547,7 @@ pub enum ToOrb {
 /// {"type":"open_panel","panel":"calendar"}
 /// {"type":"open_panel","panel":"calendar_week"}
 /// {"type":"open_panel","panel":"activity"}
+/// {"type":"open_panel","panel":"alerts"}
 /// {"type":"open_month","month":"2027-01"}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
@@ -2474,6 +2634,8 @@ pub enum MenuPanel {
     Activity,
     /// The facts Jarvis holds (memory-quality 11).
     Memory,
+    /// What Jarvis told by himself (speaks-first 07).
+    Alerts,
 }
 
 fn refusal_reason<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(

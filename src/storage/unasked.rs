@@ -5,6 +5,7 @@
 use rusqlite::{ToSql, params, types::ToSqlOutput};
 use tokio_rusqlite::Connection;
 
+use super::alerts::AlertsRepository;
 use super::error::StorageError;
 
 /// How a thing was told.
@@ -40,6 +41,11 @@ pub(crate) struct UnaskedRepository {
 }
 
 impl UnaskedRepository {
+    /// The words of what was told, on the same SQLite worker.
+    pub(crate) fn alerts(&self) -> AlertsRepository {
+        AlertsRepository::new(self.connection.clone())
+    }
+
     pub(crate) async fn told(&self) -> Result<ToldRows, StorageError> {
         let rows = self
             .connection

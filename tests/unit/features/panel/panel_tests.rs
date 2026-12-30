@@ -650,7 +650,7 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
             PanelName::Built => rig.show_built().await,
             PanelName::Calendar => rig.show_calendar().await,
             PanelName::Board => rig.show_board().await,
-            PanelName::Camera | PanelName::Activity | PanelName::Memory => {
+            PanelName::Camera | PanelName::Activity | PanelName::Memory | PanelName::Alerts => {
                 unreachable!("it has no time to start again")
             }
         }
@@ -1289,4 +1289,64 @@ async fn an_update_or_a_refusal_never_opens_the_memory_page() {
             reason: "no".to_owned()
         })
     );
+}
+
+fn an_empty_alerts_page() -> orb_protocol::AlertsPanel {
+    orb_protocol::AlertsPanel::new(Vec::new(), false).expect("an empty page is one")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_alerts_page_stays_until_it_is_closed_and_the_model_is_not_told() {
+    let mut rig = start();
+    let showing = rig
+        .panels
+        .show_alerts(an_empty_alerts_page(), crate::storage::AlertId(7))
+        .await;
+    assert!(matches!(showing, Ok(Showing::OnScreen)));
+    assert_eq!(
+        rig.shown_to_orb.recv().await,
+        Some(ToOrb::ShowAlerts(an_empty_alerts_page()))
+    );
+
+    rig.touch().await;
+    tokio::time::advance(OVER_AN_HOUR).await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), Some(PanelName::Alerts));
+    let shown = rig.panels.on_screen().expect("it shows");
+    assert!(!shown.is_told_to_the_model());
+    assert_eq!(shown.described(), "the alerts page");
+    rig.nothing_sent();
+    let by_name = rig.panels.show(PanelName::Alerts).await;
+    assert!(matches!(by_name, Err(PanelError::AlertsByName)));
+}
+
+/// An update says whether it was sent, so that nothing is marked as seen that
+/// no screen was given.
+#[tokio::test(start_paused = true)]
+async fn an_update_of_the_alerts_page_says_whether_it_was_sent() {
+    let mut rig = start();
+    let update = async |rig: &Rig| {
+        rig.panels
+            .update_alerts(an_empty_alerts_page())
+            .await
+            .expect("the service runs")
+    };
+    assert_eq!(update(&rig).await, Showing::NoScreen, "nothing shows");
+
+    let showing = rig
+        .panels
+        .show_alerts(an_empty_alerts_page(), crate::storage::AlertId(0))
+        .await;
+    assert!(matches!(showing, Ok(Showing::OnScreen)));
+    rig.shown_to_orb.recv().await;
+
+    assert_eq!(update(&rig).await, Showing::OnScreen);
+    assert_eq!(
+        rig.shown_to_orb.recv().await,
+        Some(ToOrb::ShowAlerts(an_empty_alerts_page()))
+    );
+    rig.show_stats().await;
+    assert_eq!(update(&rig).await, Showing::NoScreen, "another panel shows");
+    rig.nothing_sent();
 }

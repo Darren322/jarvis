@@ -47,9 +47,10 @@ use crate::{
         morning_summary::Unprompted,
         state::AssistantState,
         stats::backup::BackupReader,
+        unasked::Alerts,
         wake_word::Calls,
     },
-    storage::{ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
+    storage::{AlertKind, ArchiveOutcome, ConversationArchive, MemoryEligibility, Speaker},
 };
 
 use super::super::input::{Announcements, Taps};
@@ -4480,4 +4481,307 @@ async fn a_tap_on_the_page_is_answered_while_jarvis_is_speaking() {
     .await;
 
     assert_eq!(facts.list().await.expect("facts"), []);
+}
+
+/// The alerts of the harness's own archive, told the time by [`Noon`].
+async fn alerts_of(harness: &Harness) -> Alerts {
+    let repository = harness
+        .session
+        .unasked_repository()
+        .expect("the archive is open")
+        .alerts();
+    let (alerts, error) = Alerts::open(Some(repository), Noon, jiff::tz::TimeZone::UTC).await;
+    assert!(error.is_none(), "{error:?}");
+    alerts
+}
+
+/// Each kept alert's kind and text, newest first.
+async fn kept(alerts: &Alerts) -> Vec<(AlertKind, String)> {
+    let listed = alerts.newest(100).await.expect("an archive").expect("read");
+    listed
+        .into_iter()
+        .map(|alert| (alert.kind, alert.text))
+        .collect()
+}
+
+/// An event warning as the calendar makes it, with a title only the Panel holds.
+fn titled_warning() -> crate::features::unasked::Saying {
+    let panel = orb_protocol::BuiltPanel::new(
+        "Coming up".to_owned(),
+        vec![orb_protocol::PanelPart::List {
+            title: "12:30 PM".to_owned(),
+            items: vec![SECRET_TITLE.to_owned()],
+        }],
+    )
+    .expect("within limits");
+    crate::features::unasked::Saying {
+        panel: Some(panel),
+        ..event_warning()
+    }
+}
+
+const SECRET_TITLE: &str = "Zebrafish appointment";
+
+/// Speaks-first 07: opening the page takes no model run, and the alert's title
+/// reaches neither the next model request nor the archive.
+#[tokio::test]
+async fn an_alerts_title_reaches_the_screen_and_no_model_request_or_archive() {
+    let mut harness = harness().await;
+    let mut screen = with_screens(&mut harness, 1);
+    let alerts = alerts_of(&harness).await;
+    let (sayings, unasked) = unasked_at_noon().await;
+    sayings.publish(
+        crate::features::unasked::Topic::Events,
+        vec![titled_warning()],
+    );
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        no_announcements(),
+        None,
+        None,
+        Some(unasked.with_alerts(alerts.clone())),
+        async |user| {
+            user.wait_for_notice_containing(EVENT_LINE).await;
+            user.type_(b"Did I miss anything?\n").await;
+            user.wait_for_notice_containing("on the screen").await;
+            user.type_(b"/alerts\n").await;
+            user.wait_for_notice_containing("Nothing new").await;
+            user.type_(b"What did I miss in the meeting?\n").await;
+            user.wait_for(AssistantState::Thinking).await;
+            user.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+
+    assert_eq!(
+        notices(&shown),
+        [
+            EVENT_LINE,
+            "One thing, sir. It is on the screen.",
+            "Nothing new, sir."
+        ]
+    );
+    let text = format!("{SECRET_TITLE}, 12:30 PM");
+    assert_eq!(kept(&alerts).await, [(AlertKind::Event, text.clone())]);
+    let mut paged = Vec::new();
+    while let Ok(message) = screen.try_recv() {
+        if let orb_protocol::ToOrb::ShowAlerts(page) = message {
+            paged.push(page.alerts()[0].text.clone());
+        }
+    }
+    assert_eq!(paged, [text.clone(), text], "the screen has the title");
+
+    let requests = harness.model.requests();
+    assert_eq!(requests.len(), 1, "only the longer question runs the model");
+    let request = format!("{:?}", requests[0]);
+    assert!(request.contains("in the meeting"), "{request}");
+    assert!(!request.contains("Zebrafish"), "{request}");
+    let archive = rusqlite::Connection::open(archive_file(&harness)).expect("opens");
+    let leaked: i64 = archive
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM turns
+                     WHERE user_text LIKE '%Zebrafish%' OR assistant_text LIKE '%Zebrafish%')
+                  + (SELECT COUNT(*) FROM memories WHERE text LIKE '%Zebrafish%')
+                  + (SELECT COUNT(*) FROM facts WHERE text LIKE '%Zebrafish%')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("counts");
+    assert_eq!(leaked, 0);
+}
+
+#[tokio::test]
+async fn with_no_screen_an_alert_of_an_event_is_said_by_its_time_and_never_its_title() {
+    let mut harness = harness().await;
+    let _screen = with_screens(&mut harness, 0);
+    let mut speech = speech_for_one_reply();
+    let alerts = alerts_of(&harness).await;
+    alerts
+        .keep_telling(&crate::features::unasked::Telling::Say(titled_warning()))
+        .await
+        .expect("kept");
+    let (_sayings, unasked) = unasked_at_noon().await;
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut speech,
+        Taps::none(),
+        no_announcements(),
+        None,
+        None,
+        Some(unasked.with_alerts(alerts.clone())),
+        async |user| {
+            user.type_(b"What did I miss?\n").await;
+            user.wait_for_notice_containing("Something at").await;
+        },
+    )
+    .await;
+
+    let said = ["One thing, sir.", "Something at 12:30 PM."];
+    assert_eq!(notices(&shown), said);
+    assert_eq!(speech.expect("kept by the caller").calls, said);
+    assert!(harness.model.requests().is_empty());
+    let listed = alerts.newest(1).await.expect("an archive").expect("read");
+    assert!(!listed[0].is_seen);
+}
+
+#[tokio::test]
+async fn an_alert_that_cannot_be_saved_is_still_told() {
+    let mut harness = harness().await;
+    let alerts = alerts_of(&harness).await;
+    rusqlite::Connection::open(archive_file(&harness))
+        .expect("opens")
+        .execute_batch("DROP TABLE alerts;")
+        .expect("dropped");
+    let (sayings, unasked) = unasked_at_noon().await;
+    sayings.publish(
+        crate::features::unasked::Topic::Events,
+        vec![event_warning()],
+    );
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        no_announcements(),
+        None,
+        None,
+        Some(unasked.with_alerts(alerts)),
+        async |user| user.wait_for_notice_containing(EVENT_LINE).await,
+    )
+    .await;
+
+    assert_eq!(notices(&shown), [EVENT_LINE]);
+}
+
+#[tokio::test]
+async fn the_first_taps_summary_is_an_alert_and_one_asked_for_is_not() {
+    let mut harness = harness().await;
+    let alerts = alerts_of(&harness).await;
+    let morning = a_morning().await;
+    let morning = Unprompted {
+        unasked: morning.unasked.with_alerts(alerts.clone()),
+        ..morning
+    };
+    let (tap, taps) = tap_queue();
+    let asked = alerts.clone();
+
+    run_with_unprompted(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(morning),
+        async |user| {
+            user.type_(b"Give me my summary.\n").await;
+            user.wait_for_notice_containing(MORNING_LINE).await;
+            assert_eq!(kept(&asked).await, [], "he asked for it");
+            tap.send(Tap).await.expect("the loop reads taps");
+            user.wait_for_notice_containing(NOT_CONFIGURED).await;
+        },
+    )
+    .await;
+
+    assert_eq!(
+        kept(&alerts).await,
+        [(AlertKind::Summary, MORNING_LINE.to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn an_announcement_nobody_asked_for_is_an_alert_and_an_answer_to_a_tap_is_not() {
+    let mut harness = harness().await;
+    let _screen = with_screens(&mut harness, 0);
+    let alerts = alerts_of(&harness).await;
+    let (_sayings, unasked) = unasked_at_noon().await;
+    let (_camera, announcements) = one_announcement();
+    let (answers, answered) = mpsc::channel(1);
+    answers
+        .try_send(Notice::Info("Okay, no timer.".to_owned()))
+        .expect("room");
+
+    let shown = run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        announcements.and_answers(answered),
+        None,
+        None,
+        Some(unasked.with_alerts(alerts.clone())),
+        async |user| {
+            // The two come in either order.
+            loop {
+                let both = {
+                    let shown = user.screen.shown.borrow();
+                    let said = notices(&shown);
+                    [CAMERA_LINE, "Okay, no timer."]
+                        .iter()
+                        .all(|line| said.contains(line))
+                };
+                if both {
+                    break;
+                }
+                user.screen.changed.notified().await;
+            }
+            user.type_(b"/alerts\n").await;
+            user.wait_for_notice_containing("sir").await;
+        },
+    )
+    .await;
+
+    let notices = notices(&shown);
+    for line in [CAMERA_LINE, "Okay, no timer."] {
+        assert!(notices.contains(&line), "{notices:?}");
+    }
+    assert_eq!(
+        kept(&alerts).await,
+        [(AlertKind::Notice, CAMERA_LINE.to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_timer_that_ends_is_an_alert_by_its_label_and_not_by_the_models_words() {
+    let mut harness = harness_answering(vec![vec![
+        MockStreamEvent::text("Time to sleep, sir."),
+        MockStreamEvent::final_response(Usage::new()),
+    ]])
+    .await;
+    let alerts = alerts_of(&harness).await;
+    let (_sayings, unasked) = unasked_at_noon().await;
+    let (link, service, _timers_directory) = timer_link().await;
+    let handle = link.handle.clone();
+    let proposed = handle
+        .propose(
+            Some("Tea".to_owned()),
+            jiff::Timestamp::now().as_millisecond() + 300,
+        )
+        .await
+        .expect("proposed");
+    handle.confirm(proposed.id).await.expect("confirmed");
+
+    run_with_unasked(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        Taps::none(),
+        no_announcements(),
+        None,
+        Some(link),
+        Some(unasked.with_alerts(alerts.clone())),
+        async |driver| {
+            driver.wait_for(AssistantState::Thinking).await;
+            driver.wait_for(AssistantState::Idle).await;
+        },
+    )
+    .await;
+    service.abort();
+
+    assert_eq!(
+        kept(&alerts).await,
+        [(AlertKind::Timer, "'Tea' is up.".to_owned())]
+    );
 }

@@ -4,8 +4,11 @@
 use orb_protocol::{CalendarMonth, MenuPanel, PanelName};
 use tokio::sync::mpsc;
 
-use super::{Notice, memory_page, show_activity, show_board, show_memory, show_panel};
-use crate::features::{board::Board, panel::PanelHandle};
+use super::{
+    Notice, alerts_page, memory_page, show_activity, show_alerts, show_board, show_memory,
+    show_panel,
+};
+use crate::features::{board::Board, panel::PanelHandle, unasked::Alerts};
 use crate::storage::{ActivityRepository, FactsRepository};
 use crate::tools::calendar::{
     CalendarAccess, CalendarFailure, month_can_be_opened, open_calendar_month, open_calendar_week,
@@ -30,7 +33,13 @@ pub(crate) enum MenuTap {
 /// goes to `said`, for the loop to say once it is idle; a full queue drops it.
 ///
 /// Safe to drop at any `.await`: opening a Panel stores nothing but the removal
-/// of the board's finished rows, one transaction.
+/// of the board's finished rows and the marking of the alerts as seen, one
+/// transaction each. Dropped between showing the alerts and marking them, they
+/// count as new once more.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one for each Panel it can fill, and the two queues"
+)]
 pub(crate) async fn serve_menu(
     mut taps: mpsc::Receiver<MenuTap>,
     panels: &PanelHandle,
@@ -38,6 +47,7 @@ pub(crate) async fn serve_menu(
     board: &Board,
     activity: Option<&ActivityRepository>,
     facts: Option<&FactsRepository>,
+    alerts: &Alerts,
     said: mpsc::Sender<Notice>,
 ) {
     let mut next = next_tap(&mut taps).await;
@@ -45,7 +55,7 @@ pub(crate) async fn serve_menu(
         next = tokio::select! {
             biased;
             newer = next_tap(&mut taps) => newer,
-            () = open(tap, panels, calendar, board, activity, facts, &said) => {
+            () = open(tap, panels, calendar, board, activity, facts, alerts, &said) => {
                 next_tap(&mut taps).await
             }
         };
@@ -65,6 +75,7 @@ async fn next_tap(taps: &mut mpsc::Receiver<MenuTap>) -> Option<MenuTap> {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one for each Panel it can fill")]
 async fn open(
     tap: MenuTap,
     panels: &PanelHandle,
@@ -72,6 +83,7 @@ async fn open(
     board: &Board,
     activity: Option<&ActivityRepository>,
     facts: Option<&FactsRepository>,
+    alerts: &Alerts,
     said: &mpsc::Sender<Notice>,
 ) {
     let panel = match tap {
@@ -103,6 +115,13 @@ async fn open(
             Err(warning) => {
                 eprintln!("Warning: {warning}");
                 Some(memory_page::unreadable())
+            }
+        },
+        MenuPanel::Alerts => match show_alerts(panels, alerts).await {
+            Ok(_) => None,
+            Err(unread) => {
+                eprintln!("Warning: {}", unread.warning);
+                Some(alerts_page::unreadable())
             }
         },
         MenuPanel::Calendar => match calendar {

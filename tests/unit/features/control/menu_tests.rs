@@ -61,6 +61,16 @@ impl Menu {
         activity: Option<ActivityRepository>,
         facts: Option<FactsRepository>,
     ) -> Self {
+        Self::with_alerts(calendar, board, activity, facts, Alerts::default())
+    }
+
+    fn with_alerts(
+        calendar: Option<CalendarAccess>,
+        board: Board,
+        activity: Option<ActivityRepository>,
+        facts: Option<FactsRepository>,
+        alerts: Alerts,
+    ) -> Self {
         let (panels, inbox) = channel();
         let (to_orb, shown) = mpsc::channel(16);
         let (events, from_orb) = mpsc::channel(16);
@@ -85,6 +95,7 @@ impl Menu {
                 &board,
                 activity.as_ref(),
                 facts.as_ref(),
+                &alerts,
                 say,
             )
             .await;
@@ -557,4 +568,34 @@ async fn a_memory_page_that_cannot_be_read_is_said() {
     menu.tap(MenuTap::Open(MenuPanel::Memory)).await;
 
     assert_eq!(menu.said().await.text(), "I cannot read what I remember.");
+}
+
+#[tokio::test]
+async fn the_alerts_page_opens_from_the_menu_and_nothing_is_said() {
+    let files = TempDir::new().expect("a directory");
+    let archive = ConversationArchive::open(files.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let (alerts, _) = Alerts::open(
+        Some(archive.unasked_repository().alerts()),
+        crate::features::timers::SystemClock,
+        jiff::tz::TimeZone::UTC,
+    )
+    .await;
+    let board = Board::new(files.path().to_owned(), None);
+    let mut menu = Menu::with_alerts(None, board, None, None, alerts);
+
+    menu.tap(MenuTap::Open(MenuPanel::Alerts)).await;
+
+    assert!(matches!(menu.shown().await, ToOrb::ShowAlerts(_)));
+    assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_alerts_page_that_cannot_be_read_is_said() {
+    let mut menu = Menu::new(None, &one_ticket());
+
+    menu.tap(MenuTap::Open(MenuPanel::Alerts)).await;
+
+    assert_eq!(menu.said().await.text(), "I cannot read the alerts.");
 }

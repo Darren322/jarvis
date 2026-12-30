@@ -89,7 +89,8 @@ impl Tool for ShowPanelTool {
             | PanelName::Calendar
             | PanelName::Board
             | PanelName::Activity
-            | PanelName::Memory => "The panel is now shown on the screen.".to_owned(),
+            | PanelName::Memory
+            | PanelName::Alerts => "The panel is now shown on the screen.".to_owned(),
         })
     }
 }

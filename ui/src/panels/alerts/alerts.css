@@ -1,0 +1,126 @@
+/*
+ * What Jarvis told by himself (speaks-first 07): a list that scrolls, in the
+ * memory's frame. When and what kind stand in a column of their own, as an
+ * event's text has a time too. Colours are the Panels' custom properties
+ * (`palette.ts`). Nothing moves by itself.
+ */
+.panel-alerts:not(.panel-camera) {
+  /* The Panel's own fill over black, but solid: text scrolls away under it. */
+  --panel-solid: #02060a;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  background: var(--panel-solid);
+}
+
+.panel-alerts.panel-beside-timers:not(.panel-camera) {
+  padding-inline: 10px;
+}
+
+/* No specificity, so each part's own spacing wins, the shared ones' too. */
+:where(.panel-alerts) :where(h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-alerts .panel-heading {
+  flex: none;
+  line-height: 20px;
+}
+
+.panel-alerts .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+/*
+ * There is nothing in it to press, so a finger holds the list itself, not a row:
+ * the oldest row may go while the finger still scrolls.
+ */
+.alerts-list {
+  pointer-events: none;
+}
+
+.alert-day {
+  padding: 14px 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+li:first-child > .alert-day {
+  padding-top: 0;
+}
+
+.alert-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 14px;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 9px 0 10px;
+  border-top: 1px solid var(--panel-track);
+}
+
+.alert-time {
+  font-size: 18px;
+  line-height: 24px;
+  color: var(--panel-label);
+  overflow-wrap: anywhere;
+}
+
+.alert-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+.alert-kind svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+
+.alert-text {
+  font-size: 20px;
+  line-height: 26px;
+  overflow-wrap: anywhere;
+}
+
+/* As the number in the menu that it is a part of. */
+.alert-new {
+  padding: 0 7px;
+  background: var(--panel-reading);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--panel-solid);
+}
+
+.alerts-more {
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--panel-track);
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--panel-ink-dim);
+}
+
+/* It is all there is to show: large, in the middle, as an empty day of the calendar. */
+.alerts-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding-bottom: 24px;
+  font-size: 34px;
+  line-height: 42px;
+  text-align: center;
+}

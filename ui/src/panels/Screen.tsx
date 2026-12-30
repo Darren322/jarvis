@@ -5,6 +5,7 @@ import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
 import type { CreateOrbRenderer } from '../orb/renderer';
 import { Activity } from './activity/Activity';
+import { Alerts } from './alerts/Alerts';
 import { Board } from './board/Board';
 import { Built } from './Built';
 import { Calendar } from './Calendar';
@@ -99,6 +100,12 @@ function LiveMemory({ source }: { readonly source: PanelSource }) {
   return view === null ? null : <Memory view={view} onForget={source.forgetFact} onRestore={source.restoreFact} />;
 }
 
+/** What Jarvis told by himself, fed from the source. Another list while it shows is an update: it keeps its place. */
+function LiveAlerts({ source }: { readonly source: PanelSource }) {
+  const panel = useSyncExternalStore(source.subscribePanel, () => source.alertsPanel ?? null);
+  return panel === null ? null : <Alerts panel={panel} />;
+}
+
 /** What the Panel shows inside its frame. */
 function PanelContent({
   panel,
@@ -126,6 +133,8 @@ function PanelContent({
       return <LiveActivity source={source} />;
     case 'memory':
       return <LiveMemory source={source} />;
+    case 'alerts':
+      return <LiveAlerts source={source} />;
   }
 }
 
@@ -187,6 +196,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   board: 'Work board',
   activity: 'Activity',
   memory: 'Memory',
+  alerts: 'Alerts',
 };
 
 export interface ScreenProps {

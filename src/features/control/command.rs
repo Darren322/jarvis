@@ -28,6 +28,8 @@ pub(crate) enum Command {
     /// "show the activity", its fixed variants and `/activity`: the latest
     /// answers and where the time went. No model call.
     ShowActivity,
+    /// What Jarvis told Darren by himself (speaks-first 07).
+    ShowAlerts,
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
@@ -126,6 +128,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("are you online",   "hear whether there is internet, and what must wait without it"),
     ("/backup",          "hear when the database and your files were last copied (\"when was the last backup\" works too)"),
     ("/summary",         "hear what is left today and what waits for you (\"give me my summary\" works too)"),
+    ("/alerts",          "show what I told you by myself (\"what did I miss\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
@@ -158,6 +161,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/help" => return Command::Help,
         "/report" => return Command::Report,
         "/activity" => return Command::ShowActivity,
+        "/alerts" => return Command::ShowAlerts,
         "/backup" => return Command::Backup,
         "/summary" => return Command::Summary,
         "/recall" => return Command::Usage(RECALL_USAGE),
@@ -193,6 +197,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_activity_request(trimmed) {
         return Command::ShowActivity;
+    }
+    if is_alerts_request(trimmed) {
+        return Command::ShowAlerts;
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
@@ -665,6 +672,37 @@ const SHOW_ACTIVITY_PHRASES: &[&str] = &[
 /// Whether the whole line asks to see the activity page.
 fn is_activity_request(trimmed: &str) -> bool {
     SHOW_ACTIVITY_PHRASES.contains(&request_core(trimmed).as_str())
+}
+
+/// The whole questions and requests that ask what Jarvis told by himself, after
+/// `question_core` and without the words of a request. A longer one ("what did I
+/// miss in the meeting?") is left to the model.
+const ALERTS_PHRASES: &[&str] = &[
+    "what did i miss",
+    "what did i miss today",
+    "what have i missed",
+    "did i miss anything",
+    "did i miss something",
+    "have i missed anything",
+    "show me my alerts",
+    "show my alerts",
+    "show the alerts",
+    "show me the alerts",
+    "show alerts",
+    "show me alerts",
+    "show the alerts page",
+    "open the alerts",
+    "open my alerts",
+    "open alerts",
+    "what are my alerts",
+    "do i have any alerts",
+    "any alerts",
+];
+
+/// Whether the whole line asks what Jarvis told by himself.
+fn is_alerts_request(trimmed: &str) -> bool {
+    let core = question_core(trimmed);
+    ALERTS_PHRASES.contains(&strip_request_prefixes(&core))
 }
 
 /// The whole questions that ask what Jarvis can do.

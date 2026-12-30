@@ -9,6 +9,7 @@
 
 mod abilities;
 mod activity;
+mod alerts_page;
 mod backup;
 mod board;
 mod code_question;
@@ -27,6 +28,7 @@ mod tool_request;
 
 pub(crate) use abilities::{SwitchedOn, show_abilities};
 pub(crate) use activity::show_activity;
+pub(crate) use alerts_page::{serve_alerts, show_alerts};
 pub(crate) use backup::backup;
 pub(crate) use board::{serve_board, show_board};
 pub(crate) use code_question::{asks_about_the_code, code_model};
@@ -41,7 +43,8 @@ pub(crate) use panel::{close_panel, show_panel, what_is_shown};
 pub(crate) use report::show_report;
 pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
-    AnswerOutcome, TimerReaction, TimerTap, answer_tap, answer_timer, proposal_line, react_to,
+    AnswerOutcome, TimerReaction, TimerTap, alert_of_timer, answer_tap, answer_timer,
+    proposal_line, react_to,
 };
 pub(crate) use tool_request::{asks_the_calendar, is_time_remark, must_call_tool};
 

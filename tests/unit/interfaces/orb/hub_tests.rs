@@ -218,3 +218,18 @@ fn a_screen_is_counted_from_its_subscription_until_its_outbox_is_dropped() {
     drop(second);
     assert_eq!(*screens.borrow(), 0);
 }
+
+#[tokio::test]
+async fn a_new_orb_is_told_how_many_alerts_are_not_seen() {
+    let hub = Hub::new(OrbState::Idle);
+    hub.publish(ToOrb::AlertsUnseen { count: 1 });
+    hub.publish(timers(&[1]));
+    hub.publish(ToOrb::AlertsUnseen { count: 2 });
+
+    let mut outbox = hub.handle().subscribe().expect("the hub runs");
+
+    assert_eq!(outbox.next().await, Ok(state(OrbState::Idle)));
+    assert_eq!(outbox.next().await, Ok(timers(&[1])));
+    assert_eq!(outbox.next().await, Ok(ToOrb::AlertsUnseen { count: 2 }));
+    assert!(is_quiet(&mut outbox).await);
+}

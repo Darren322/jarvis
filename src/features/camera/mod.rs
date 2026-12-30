@@ -48,8 +48,8 @@ pub(crate) const FRAME_RATE: u32 = 30;
 pub(crate) const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 /// What Jarvis says when the camera cannot be shown (C6).
 pub(crate) const CAMERA_UNAVAILABLE: &str = "The camera isn't available.";
-/// The camera's share of the announcements queue (`app.rs` adds the timers'):
-/// one failure waiting to be told is enough, since a second says the same thing.
+/// The camera's queue of announcements: one failure waiting to be told is
+/// enough, since a second says the same thing.
 pub(crate) const FAILURE_QUEUE: usize = 1;
 
 /// One JPEG, as `rpicam-vid` wrote it.
@@ -78,7 +78,8 @@ pub(crate) fn is_camera(shown: Option<&ShownPanel>) -> bool {
             | ShownPanel::Calendar { .. }
             | ShownPanel::Board
             | ShownPanel::Activity
-            | ShownPanel::Memory { .. },
+            | ShownPanel::Memory { .. }
+            | ShownPanel::Alerts { .. },
         )
         | None => false,
     }

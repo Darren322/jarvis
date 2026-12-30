@@ -24,6 +24,9 @@
  *   {"type":"show_memory","facts":[{"id":13,"text":"The user has a job.","origin":"noted","day":"29 December"}],
  *    "removed":{"id":16,"text":"The user is weak."}}   ("origin" is also "told"; "removed" only while it can be put back)
  *   {"type":"memory_refused","reason":"The list is full."}
+ *   {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],
+ *    "has_more":false}   ("kind" is also "summary", "timer" and "notice")
+ *   {"type":"alerts_unseen","count":2}
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -35,7 +38,7 @@
  *    ("state" is also "old", and "none", which has no "last"; "backup" and "disk" only where Jarvis has a backup disk)
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
- *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "calendar" and "calendar_week")
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "alerts", "calendar" and "calendar_week")
  *   {"type":"open_month","month":"2027-01"}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
@@ -46,7 +49,7 @@
  *   {"type":"forget_fact","id":16}   (also "restore_fact")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's, the calendar's, the board's, the activity's and the memory's limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's, the board's, the activity's, the memory's and the alerts' limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -58,13 +61,13 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity and the memory open with
- * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, and `show_memory`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity, the memory and the alerts open with
+ * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, `show_memory` and `show_alerts`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts'>;
 
 /**
  * What a button can ask for: every Panel but a built one, which only the model
@@ -342,6 +345,33 @@ export const MAX_FACT_CHARS = 200;
 export const MAX_FACT_DAY_CHARS = 40;
 export const MAX_MEMORY_REASON_CHARS = 120;
 
+/** What Jarvis told by himself: an event that was near, the summary of the day, a timer, or a notice such as "no internet". Mirrors `orb_protocol`, as all of the alerts. */
+export type AlertKind = 'event' | 'summary' | 'timer' | 'notice';
+
+/** One thing Jarvis told by himself. Its text may be a stranger's words: shown as text, never as markup. */
+export interface Alert {
+  readonly kind: AlertKind;
+  readonly text: string;
+  /** When he told it, in his words, e.g. "Today" and "1:30 PM". */
+  readonly day: string;
+  readonly time: string;
+  /** Whether Darren had not seen it before this opening. */
+  readonly isNew: boolean;
+}
+
+/** What Jarvis told by himself, newest first, within the limits below. */
+export interface AlertsPanel {
+  readonly alerts: readonly Alert[];
+  /** Whether older ones are not sent. */
+  readonly hasMore: boolean;
+}
+
+/** The most alerts, the most characters in the text of one and in its day or time (`MAX_ALERT_TEXT_CHARS` and `MAX_ALERT_WHEN_CHARS` of `orb_protocol`), and the highest number not seen. */
+export const MAX_ALERTS = 50;
+export const MAX_ALERT_CHARS = 200;
+export const MAX_ALERT_LABEL_CHARS = 40;
+export const MAX_ALERTS_UNSEEN = 99;
+
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
 
@@ -438,6 +468,7 @@ export type PanelMessage =
   | { readonly type: 'show_board'; readonly panel: BoardPanel }
   | { readonly type: 'show_activity'; readonly panel: ActivityPanel }
   | { readonly type: 'show_memory'; readonly panel: MemoryPanel }
+  | { readonly type: 'show_alerts'; readonly panel: AlertsPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
@@ -452,6 +483,9 @@ export type MonthMessage =
   | { readonly type: 'show_month'; readonly panel: MonthPanel }
   | { readonly type: 'month_refused'; readonly month: string; readonly reason: string };
 
+/** How many alerts Darren has not seen, sent on connecting and at every change. */
+export type AlertsUnseenMessage = { readonly type: 'alerts_unseen'; readonly count: number };
+
 /** Every timer to show, as Jarvis sends it on each change; an empty list clears the strip. */
 export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly Timer[] };
 
@@ -459,7 +493,7 @@ export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly 
 export type WakeWordMessage = { readonly type: 'wake_word'; readonly status: WakeWordStatus };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | TimerMessage | WakeWordMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | AlertsUnseenMessage | TimerMessage | WakeWordMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -492,6 +526,7 @@ const WAKE_WORD_STATUSES: readonly string[] = ['on', 'off', 'failed'];
 const ANSWER_KINDS: readonly string[] = ['question', 'reminder', 'code'];
 const ANSWER_OUTCOMES: readonly string[] = ['answered', 'failed', 'stopped'];
 const TOOL_OUTCOMES: readonly string[] = ['done', 'failed', 'refused', 'not_finished'];
+const ALERT_KINDS: readonly string[] = ['event', 'summary', 'timer', 'notice'];
 
 const STATS_KEYS = ['type', 'cpu_percent', 'ram_used_bytes', 'ram_total_bytes', 'llama', 'bge'] as const;
 /** Optional in Stats: a Pi without a sensor reading omits it. */
@@ -559,6 +594,10 @@ function isAnswerOutcome(value: unknown): value is AnswerOutcome {
 
 function isToolOutcome(value: unknown): value is ToolOutcome {
   return typeof value === 'string' && TOOL_OUTCOMES.includes(value);
+}
+
+function isAlertKind(value: unknown): value is AlertKind {
+  return typeof value === 'string' && ALERT_KINDS.includes(value);
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -1039,6 +1078,40 @@ function parseMemoryRefusal(record: Record<string, unknown>): MemoryRefusalMessa
     : null;
 }
 
+/** One alert, or `null`. */
+function parseAlert(value: unknown): Alert | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['kind', 'text', 'day', 'time', 'new']) &&
+    isAlertKind(value.kind) &&
+    isText(value.text, MAX_ALERT_CHARS) &&
+    isText(value.day, MAX_ALERT_LABEL_CHARS) &&
+    isText(value.time, MAX_ALERT_LABEL_CHARS) &&
+    typeof value.new === 'boolean'
+    ? { kind: value.kind, text: value.text, day: value.day, time: value.time, isNew: value.new }
+    : null;
+}
+
+/** A ShowAlerts within every limit; otherwise `null`. */
+function parseAlerts(record: Record<string, unknown>): PanelMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'alerts', 'has_more']) ||
+    !Array.isArray(record.alerts) ||
+    record.alerts.length > MAX_ALERTS ||
+    typeof record.has_more !== 'boolean'
+  ) {
+    return null;
+  }
+  const alerts = record.alerts.map(parseAlert);
+  return alerts.some((alert) => alert === null) ? null : { type: 'show_alerts', panel: { alerts: alerts as Alert[], hasMore: record.has_more } };
+}
+
+/** An AlertsUnseen: how many; otherwise `null`. */
+function parseAlertsUnseen(record: Record<string, unknown>): AlertsUnseenMessage | null {
+  return hasExactKeys(record, ['type', 'count']) && isWireInteger(record.count) && record.count <= MAX_ALERTS_UNSEEN
+    ? { type: 'alerts_unseen', count: record.count }
+    : null;
+}
+
 /** A BoardRefused: which card, and why; otherwise `null`. */
 function parseRefusal(record: Record<string, unknown>): RefusalMessage | null {
   return hasExactKeys(record, ['type', 'card', 'reason']) && isCardId(record.card) && isText(record.reason, MAX_REFUSAL_CHARS)
@@ -1160,7 +1233,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * missing or extra field (in an object of a Stats reading or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
- * month, board, activity or memory over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * month, board, activity, memory or list of alerts over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -1210,6 +1283,10 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseMemory(record);
     case 'memory_refused':
       return parseMemoryRefusal(record);
+    case 'show_alerts':
+      return parseAlerts(record);
+    case 'alerts_unseen':
+      return parseAlertsUnseen(record);
     case 'board_refused':
       return parseRefusal(record);
     case 'hide_panel':

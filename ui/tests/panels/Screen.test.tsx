@@ -770,6 +770,30 @@ describe('the memory Panel', () => {
   });
 });
 
+describe('the alerts Panel', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const alertsPanel = () => container.querySelector<HTMLElement>('section[aria-label="Alerts"]');
+  const show = (texts: readonly string[]) =>
+    JSON.stringify({ type: 'show_alerts', alerts: texts.map((text) => ({ kind: 'notice', text, day: 'Today', time: '1:30 PM', new: true })), has_more: false });
+
+  test('it opens over another Panel, and one that arrives while it shows comes on top and keeps the place', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_STATS);
+    await receive(show(['Old']));
+    expect([panel(), alertsPanel() !== null, orbBox()]).toEqual([null, true, CORNER]);
+    const area = alertsPanel()?.querySelector('.scroll-content');
+    if (area === null || area === undefined) {
+      throw new Error('nothing scrolls');
+    }
+    area.scrollTop = 120;
+    await receive(show(['Newer', 'Old']));
+    expect([...area.querySelectorAll('.alert-text')].map((text) => text.textContent)).toEqual(['Newer', 'Old']);
+    expect([alertsPanel()?.querySelector('.scroll-content') === area, area.scrollTop]).toEqual([true, 120]);
+  });
+});
+
 describe('the ring of days', () => {
   let ringFrames: ManualFrames;
   let now: number;

@@ -11,6 +11,7 @@
 //! not chosen here, but it is noted here, so it too is said once and counts for
 //! the wait between two sentences.
 
+mod alerts;
 mod decide;
 
 use std::{collections::BTreeMap, time::Duration};
@@ -23,6 +24,8 @@ use crate::features::timers::WallClock;
 use crate::storage::{StorageError, ToldHow, UnaskedRepository};
 
 use decide::{Told, choose};
+
+pub(crate) use alerts::Alerts;
 
 /// How long after one unasked sentence the next may come (S7), unless it is
 /// [`Urgency::Near`].
@@ -127,6 +130,8 @@ pub(crate) struct Unasked {
     told: Told,
     clock: Box<dyn WallClock>,
     zone: TimeZone,
+    /// Where the words of what is told are kept (speaks-first 07).
+    alerts: Alerts,
 }
 
 impl Unasked {
@@ -152,8 +157,19 @@ impl Unasked {
             told,
             clock: Box::new(clock),
             zone,
+            alerts: Alerts::default(),
         };
         (unasked, error)
+    }
+
+    /// Keeps the words of what is told in `alerts`; without it they are not kept.
+    pub(crate) fn with_alerts(mut self, alerts: Alerts) -> Self {
+        self.alerts = alerts;
+        self
+    }
+
+    pub(crate) fn alerts(&self) -> &Alerts {
+        &self.alerts
     }
 
     /// Waits until there is something to tell. It is chosen as this returns, from

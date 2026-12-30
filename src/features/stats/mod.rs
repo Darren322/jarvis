@@ -50,7 +50,8 @@ impl StatsVisibility {
                 | PanelName::Calendar
                 | PanelName::Board
                 | PanelName::Activity
-                | PanelName::Memory,
+                | PanelName::Memory
+                | PanelName::Alerts,
             )
             | None => Self::Hidden,
         }

@@ -38,6 +38,7 @@ test.each([
   [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
   [{ type: 'open_panel', panel: 'activity' }, '{"type":"open_panel","panel":"activity"}'],
   [{ type: 'open_panel', panel: 'memory' }, '{"type":"open_panel","panel":"memory"}'],
+  [{ type: 'open_panel', panel: 'alerts' }, '{"type":"open_panel","panel":"alerts"}'],
   [{ type: 'forget_fact', id: 16 }, '{"type":"forget_fact","id":16}'],
   [{ type: 'restore_fact', id: 16 }, '{"type":"restore_fact","id":16}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
@@ -979,6 +980,79 @@ describe('the memory', () => {
     ['a refusal without a reason', refusal({ reason: undefined }), false],
     ['the memory by name', '{"type":"show_panel","panel":"memory"}', false],
   ])('%s', (_, line, accepted) => {
+    expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});
+
+describe('the alerts', () => {
+  // The example of speaks-first 07, word for word: the contract with Jarvis.
+  const TICKET_ALERTS = `{"type":"show_alerts",
+ "alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],
+ "has_more":false}`;
+
+  test("the ticket's examples parse", () => {
+    expect(parseToOrb(TICKET_ALERTS)).toEqual({
+      type: 'show_alerts',
+      panel: { alerts: [{ kind: 'event', text: 'Dentist, 2:00 PM', day: 'Today', time: '1:30 PM', isNew: true }], hasMore: false },
+    });
+    expect(parseToOrb('{"type":"alerts_unseen","count":2}')).toEqual({ type: 'alerts_unseen', count: 2 });
+  });
+
+  // Each replaces the first match in the ticket's example.
+  test.each([
+    ['"kind":"event",', ''],
+    ['"kind":"event"', '"kind":"Event"'],
+    ['"kind":"event"', '"kind":"warning"'],
+    ['"kind":"event"', '"id":1,"kind":"event"'],
+    ['"text":"Dentist, 2:00 PM",', ''],
+    ['"text":"Dentist, 2:00 PM"', '"text":null'],
+    ['"day":"Today",', ''],
+    ['"day":"Today"', '"day":29'],
+    ['"time":"1:30 PM",', ''],
+    ['"time":"1:30 PM"', '"time":1330'],
+    [',"new":true', ''],
+    ['"new":true', '"new":1'],
+    ['{"kind"', 'null,{"kind"'],
+    ['"alerts":[', '"alerts":{},"x":['],
+    ['"alerts":', '"total":1,"alerts":'],
+    [',\n "has_more":false', ''],
+    ['"has_more":false', '"has_more":0'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = TICKET_ALERTS.replace(from, to);
+    expect(line).not.toBe(TICKET_ALERTS);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  const text = (count: number) => '🍎'.repeat(count);
+  const alert = (changes: object = {}) => ({ kind: 'notice', text: 'x', day: 'Today', time: '1:30 PM', new: false, ...changes });
+  const alerts = (list: readonly object[]) => JSON.stringify({ type: 'show_alerts', alerts: list, has_more: true });
+  /** Alerts whose second one has these changes. */
+  const second = (changes: object) => alerts([alert(), alert(changes)]);
+  const many = (count: number) => alerts(Array.from({ length: count }, () => alert()));
+  const unseen = (changes: object) => JSON.stringify({ type: 'alerts_unseen', count: 1, ...changes });
+
+  // The ticket sets 50 alerts, 200 characters and 99; a day and a time are as long as the activity's.
+  test.each([
+    ['no alerts', many(0), true],
+    ['50 alerts', many(50), true],
+    ['51 alerts', many(51), false],
+    ...['event', 'summary', 'timer', 'notice'].map((kind) => [`a kind of ${kind}`, second({ kind }), true] as const),
+    ['a text of 200', second({ text: text(200) }), true],
+    ['a text of 201', second({ text: text(201) }), false],
+    ['a day of 40', second({ day: text(40) }), true],
+    ['a day of 41', second({ day: text(41) }), false],
+    ['a time of 40', second({ time: text(40) }), true],
+    ['a time of 41', second({ time: text(41) }), false],
+    ['none not seen', unseen({ count: 0 }), true],
+    ['99 not seen', unseen({ count: 99 }), true],
+    ['100 not seen', unseen({ count: 100 }), false],
+    ['-1 not seen', unseen({ count: -1 }), false],
+    ['one and a half not seen', unseen({ count: 1.5 }), false],
+    ['a number in words', unseen({ count: '2' }), false],
+    ['no number', unseen({ count: undefined }), false],
+    ['a number with more', unseen({ new: 1 }), false],
+    ['the alerts by name', '{"type":"show_panel","panel":"alerts"}', false],
+  ] as const)('%s', (_, line, accepted) => {
     expect(parseToOrb(line) !== null).toBe(accepted);
   });
 });

@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory`, `alerts` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -38,12 +38,15 @@
  * - `memory`: what he remembers, one of `MEMORIES` in `fixtures.ts`: `eight` (default), `none`, `one`, `full` (30 facts),
  *   `most` (400), `longest`, `deleted` (one can be put back) or `last-deleted`. A pretend Jarvis (`pretendMemory.ts`) deletes
  *   and puts back.
+ * - `alerts`: what he told by himself, one of `ALERTS` in `fixtures.ts`: `eight` (default, three of them new), `none`, `one`,
+ *   `fifty` (and older ones not sent) or `longest`.
+ * - `unseen`: how many alerts are not seen, as the menu says (default 0). Not with a pretend Jarvis.
  * - `answers`: how each pretend Jarvis does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  *   Given on the home screen or with a Panel that has no pretend Jarvis of its own, one opens what is tapped in the menu
  *   (`pretendMenu.ts`); without it such a tap is only logged.
  * - `menu`: `open`, or `half` for one that a finger holds half drawn. It closes after 10 seconds without a touch, as always.
  *   For the home screen use `timers=none`, with `state=offline` for entries that are off.
- * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity` or `memory`: with `menu=open`, that entry waits.
+ * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity`, `memory` or `alerts`: with `menu=open`, that entry waits.
  * - `wake`: the button of the wake word: `on`, `off`, `failed` or `away` (use that with `state=offline`); by default
  *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board, a month or the memory the pretend
  *   Jarvis switches it, as `answers` says.
@@ -66,7 +69,7 @@ import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { SIDEBAR_WIDTH } from '../panels/layout';
 import { Screen } from '../panels/Screen';
-import { ACTIVITIES, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, TIMER_FIXTURES } from './fixtures';
+import { ACTIVITIES, ALERTS, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
 import { PretendMemory } from './pretendMemory';
 import { PretendMenu } from './pretendMenu';
@@ -118,7 +121,7 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory', 'alerts'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
@@ -140,6 +143,8 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     builtPanel: panel === 'built' ? BUILT_PANEL : null,
     calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
     activityPanel: panel === 'activity' ? (ACTIVITIES[params.get('activity') ?? 'many'] ?? null) : null,
+    alertsPanel: panel === 'alerts' ? (ALERTS[params.get('alerts') ?? 'eight'] ?? null) : null,
+    unseenAlerts: isConnected ? (numberParam(params, 'unseen') ?? 0) : 0,
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
     openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),

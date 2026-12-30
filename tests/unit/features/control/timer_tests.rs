@@ -13,12 +13,12 @@ use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
 use super::{
-    AnswerOutcome, REJECTED_LINE, TimerAnswer, TimerReaction, TimerTap, answer_tap, answer_timer,
-    cancelled_line, expired_line, proposal_line, react_to, set_line,
+    AnswerOutcome, REJECTED_LINE, TimerAnswer, TimerReaction, TimerTap, alert_of_timer, answer_tap,
+    answer_timer, cancelled_line, expired_line, proposal_line, react_to, set_line,
 };
 use crate::features::control::Notice;
 use crate::features::timers::{TimerEvent, TimersHandle, WallClock, channel};
-use crate::storage::{ConversationArchive, Timer, TimerId, TimerState};
+use crate::storage::{AlertKind, ConversationArchive, StorageError, Timer, TimerId, TimerState};
 
 /// A Sunday evening in Singapore.
 const NOW: &str = "2026-11-22T18:00:00[Asia/Singapore]";
@@ -471,4 +471,44 @@ async fn yes_at_30_seconds_sets_the_timer_and_just_after_is_for_the_model() {
             "after {waited_ms} ms the timer is no longer pending"
         );
     }
+}
+
+/// Speaks-first 07: what of a timer is kept for the Alerts page.
+#[test]
+fn a_timer_that_ended_was_missed_or_ran_out_is_an_alert_and_a_failure_is_none() {
+    let sleep = timer(Some("Time to sleep"), 10);
+    let key = |how: &str| format!("timer:{}:{}:{how}", sleep.id.0, sleep.ends_at_unix_ms);
+    let cases = [
+        (
+            TimerEvent::Ended {
+                timer: sleep.clone(),
+                late_by: None,
+            },
+            "ended",
+            "'Time to sleep' is up.".to_owned(),
+        ),
+        (
+            TimerEvent::Missed {
+                timer: sleep.clone(),
+            },
+            "missed",
+            "'Time to sleep' ended over an hour ago, while I was off, so I let it go.".to_owned(),
+        ),
+        (
+            TimerEvent::Expired {
+                timer: sleep.clone(),
+            },
+            "expired",
+            expired_line(&sleep),
+        ),
+    ];
+    for (event, how, text) in cases {
+        let alert = alert_of_timer(&event).expect("an alert");
+        assert_eq!(
+            (alert.kind, alert.key, &alert.text, &alert.aloud),
+            (AlertKind::Timer, key(how), &text, &text)
+        );
+    }
+    let failed = TimerEvent::Failed(StorageError::UnsupportedSchemaVersion(99));
+    assert_eq!(alert_of_timer(&failed), None);
 }

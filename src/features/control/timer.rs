@@ -10,7 +10,7 @@ use jiff::{Timestamp, Zoned};
 
 use super::Notice;
 use crate::features::timers::{TimerEvent, TimerServiceError, TimersHandle};
-use crate::storage::{Timer, TimerError, TimerId, TimerState};
+use crate::storage::{AlertKind, NewAlert, Timer, TimerError, TimerId, TimerState};
 use crate::tools::timers::resolve::{SPOKEN_TIME_FORMAT, spoken_at};
 
 /// Darren's answer to the timer Jarvis just proposed.
@@ -185,15 +185,42 @@ pub(crate) fn react_to(event: &TimerEvent, now: &Zoned) -> TimerReaction {
         TimerEvent::Ended { timer, late_by } => {
             TimerReaction::Remind(reminder_prompt(timer, *late_by, now))
         }
-        TimerEvent::Missed { timer } => TimerReaction::Show(Notice::Info(format!(
-            "{} ended over an hour ago, while I was off, so I let it go.",
-            capitalised(&name(timer))
-        ))),
+        TimerEvent::Missed { timer } => TimerReaction::Show(Notice::Info(missed_line(timer))),
         TimerEvent::Expired { timer } => TimerReaction::Say(Notice::Info(expired_line(timer))),
         TimerEvent::Failed(error) => TimerReaction::Show(Notice::Warning(format!(
             "the timers could not be read: {error}"
         ))),
     }
+}
+
+/// What is kept of `event` for the Alerts page (speaks-first 07): the line that
+/// was said, and for a reminder a line with the timer's label, never the model's
+/// words. A storage failure is nothing told.
+pub(crate) fn alert_of_timer(event: &TimerEvent) -> Option<NewAlert> {
+    let (timer, how, text) = match event {
+        TimerEvent::Ended { timer, .. } => (
+            timer,
+            "ended",
+            format!("{} is up.", capitalised(&name(timer))),
+        ),
+        TimerEvent::Missed { timer } => (timer, "missed", missed_line(timer)),
+        TimerEvent::Expired { timer } => (timer, "expired", expired_line(timer)),
+        TimerEvent::Failed(_) => return None,
+    };
+    Some(NewAlert {
+        kind: AlertKind::Timer,
+        key: format!("timer:{}:{}:{how}", timer.id.0, timer.ends_at_unix_ms),
+        aloud: text.clone(),
+        text,
+    })
+}
+
+/// Shown of a timer that ended long before Jarvis started (D9).
+fn missed_line(timer: &Timer) -> String {
+    format!(
+        "{} ended over an hour ago, while I was off, so I let it go.",
+        capitalised(&name(timer))
+    )
 }
 
 /// The prompt of a timer's reminder run (D6): Jarvis's own line, sent in the

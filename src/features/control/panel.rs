@@ -32,7 +32,8 @@ pub(crate) async fn show_panel(panels: &PanelHandle, panel: PanelName) -> Notice
             | PanelName::Calendar
             | PanelName::Board
             | PanelName::Activity
-            | PanelName::Memory => "Showing the panel.".to_owned(),
+            | PanelName::Memory
+            | PanelName::Alerts => "Showing the panel.".to_owned(),
         }),
         Err(error) => Notice::Warning(format!("could not show the panel: {error}")),
     }

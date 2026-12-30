@@ -18,7 +18,6 @@ const UNREADABLE: &str = "I cannot read what I remember.";
 const NOT_SAVED: &str = "I cannot save that right now.";
 const LIST_FULL: &str = "The list is full. Tell me to forget something first.";
 const NOTHING: &str = "Nothing yet, sir.";
-const ONE_THING: &str = "One thing, sir. It is on the screen.";
 /// The counts that are said as words, from two up.
 const COUNT_WORDS: [&str; 11] = [
     "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
@@ -274,14 +273,21 @@ fn day(at_unix_ms: i64, zone: &TimeZone) -> String {
 fn said_of(facts: usize) -> String {
     match facts {
         0 => NOTHING.to_owned(),
-        1 => ONE_THING.to_owned(),
-        _ => {
-            let count = COUNT_WORDS
-                .get(facts - 2)
-                .map_or_else(|| facts.to_string(), |word| (*word).to_owned());
-            format!("{count} things, sir. They are on the screen.")
-        }
+        1 => format!("{}, sir. It is on the screen.", things(facts)),
+        _ => format!("{}, sir. They are on the screen.", things(facts)),
     }
+}
+
+/// "One thing", "Two things" and so on, for one or more.
+pub(super) fn things(count: usize) -> String {
+    if count == 1 {
+        return "One thing".to_owned();
+    }
+    let word = count
+        .checked_sub(2)
+        .and_then(|index| COUNT_WORDS.get(index));
+    let count = word.map_or_else(|| count.to_string(), |word| (*word).to_owned());
+    format!("{count} things")
 }
 
 #[cfg(test)]

@@ -26,9 +26,11 @@ use crate::features::{
     wake_word::{CallRecording, Calls, NameHeard},
 };
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
-use crate::interfaces::cli::input::{Announcements, InputLine, InputReader, Taps, read_input_line};
+use crate::interfaces::cli::input::{
+    Announced, Announcements, InputLine, InputReader, Taps, read_input_line,
+};
 use crate::interfaces::cli::presentation::AssistantPresenter;
-use crate::storage::{Speaker, TurnId};
+use crate::storage::{Speaker, StorageError, TurnId};
 
 mod code_question;
 mod idle;
@@ -228,8 +230,22 @@ where
                     | TapAction::DropAnswerThenListen
                     | TapAction::StopSpeakingThenListen => continue,
                 },
-                notice = announcements.next() => Wake::Announcement(notice),
+                announced = announcements.next() => match announced {
+                    Announced::ByHimself(notice) => {
+                        if let Some(unprompted) = &unprompted {
+                            let kept = unprompted.unasked.alerts().keep_notice(notice.text());
+                            warn_if_not_kept(kept.await);
+                        }
+                        Wake::Announcement(notice)
+                    }
+                    Announced::Answer(notice) => Wake::Announcement(notice),
+                },
                 Some(event) = next_timer_event(&mut timers) => {
+                    if let Some(unprompted) = &unprompted
+                        && let Some(alert) = control::alert_of_timer(&event)
+                    {
+                        warn_if_not_kept(unprompted.unasked.alerts().keep(alert).await);
+                    }
                     match control::react_to(&event, &jiff::Zoned::now()) {
                         TimerReaction::Remind(prompt) => Wake::Reminder(prompt),
                         TimerReaction::Say(notice) => Wake::Announcement(notice),
@@ -281,6 +297,11 @@ where
             Wake::Unasked(telling) => {
                 println!();
                 prompt_is_visible = false;
+                // Kept first: after a crash before the record it is told again,
+                // and is still one alert.
+                if let Some(unprompted) = &unprompted {
+                    warn_if_not_kept(unprompted.unasked.alerts().keep_telling(&telling).await);
+                }
                 // Before it is told: a crash may lose it, but never repeats it.
                 if let Some(unprompted) = unprompted.as_mut()
                     && let Err(error) = unprompted.unasked.record(&telling).await
@@ -544,6 +565,30 @@ where
                         presenter.notice(said.text())?;
                         if let Some(speech) = available(speech, speech_available) {
                             speak_lines(speech, &[said.text()]).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
+                    }
+                    Command::ShowAlerts => {
+                        let alerts = unprompted
+                            .as_ref()
+                            .map(|unprompted| unprompted.unasked.alerts().clone())
+                            .unwrap_or_default();
+                        let said = match control::show_alerts(panels, &alerts).await {
+                            Ok(said) => said,
+                            Err(unread) => {
+                                eprintln!("Warning: {}", unread.warning);
+                                vec![unread.said]
+                            }
+                        };
+                        for notice in &said {
+                            presenter.notice(notice.text())?;
+                        }
+                        if let Some(speech) = available(speech, speech_available) {
+                            let lines: Vec<&str> = said.iter().map(Notice::text).collect();
+                            speak_lines(speech, &lines).await;
                             if speech.is_disabled() {
                                 speech_available = false;
                             }
@@ -949,6 +994,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Show(_)
         | Command::ShowBoard
         | Command::ShowActivity
+        | Command::ShowAlerts
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Online
@@ -963,6 +1009,17 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Remember(_)
         | Command::Usage(_)
         | Command::TimerAnswer { .. } => RecallMode::Skip,
+    }
+}
+
+/// A save for the Alerts page that failed is a warning; the thing is told all
+/// the same (speaks-first 07).
+fn warn_if_not_kept(kept: Result<(), StorageError>) {
+    if let Err(error) = kept {
+        eprintln!(
+            "Warning: what was told could not be kept for the alerts page: {}",
+            error_chain(&error)
+        );
     }
 }
 
@@ -1078,6 +1135,13 @@ where
     for warning in &summary.warnings {
         eprintln!("Warning: {warning}");
     }
+    warn_if_not_kept(
+        unprompted
+            .unasked
+            .alerts()
+            .keep_summary(&summary.line)
+            .await,
+    );
     tell(
         summary.panel,
         &summary.line,

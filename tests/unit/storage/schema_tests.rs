@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 14);
+    assert_eq!(SCHEMA_VERSION + 1, 15);
 }
 
 #[test]
@@ -1025,4 +1025,59 @@ fn migrating_a_database_with_no_report_marks_no_code_question() {
     initialize(&mut connection, 800).expect("migration runs");
 
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM code_runs"), 0);
+}
+
+/// A v13 database as Jarvis has run it, with what he told unasked, a timer and a
+/// code question.
+fn v13_database() -> Connection {
+    let connection = v12_database();
+    connection
+        .execute_batch(super::MIGRATE_V12_TO_V13)
+        .expect("schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO unasked_told (key, how, at_unix_ms)
+             VALUES ('event:1798610400000', 'shown', 720),
+                    ('event:1798610400000', 'said', 730),
+                    ('summary:2026-12-30', 'said', 740);
+             INSERT INTO timers (label, ends_at_unix_ms, created_at_unix_ms, state)
+             VALUES ('Tea', 760, 750, 'ended');",
+        )
+        .expect("rows of version 13");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 13);
+    connection
+}
+
+#[test]
+fn migrates_v13_to_v14_keeping_every_row_and_making_up_no_alert() {
+    let mut connection = v13_database();
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM unasked_told ORDER BY key, how",
+        "SELECT * FROM timers ORDER BY id",
+        "SELECT * FROM code_runs ORDER BY id",
+        "SELECT * FROM facts ORDER BY id",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    assert!(before.iter().all(|table| !table.is_empty()));
+
+    assert!(matches!(
+        initialize(&mut connection, 800).expect("migration runs"),
+        OpenResult::Ready(_)
+    ));
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    // An event told before has no words to show.
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM alerts"), 0);
+
+    let insert = |key: &str, kind: &str| {
+        connection.execute(
+            "INSERT INTO alerts (key, kind, text, aloud, at_unix_ms) VALUES (?1, ?2, 't', 'a', 1)",
+            [key, kind],
+        )
+    };
+    assert!(insert("k", "timer").is_ok());
+    assert!(insert("k", "timer").is_err(), "a key is kept once");
+    assert!(insert("l", "answer").is_err(), "there are four kinds");
 }

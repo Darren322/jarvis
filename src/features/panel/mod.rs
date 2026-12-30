@@ -5,7 +5,7 @@
 //! activity" and "what do you remember about me" phrases) or closes it (the
 //! "close it" phrase) uses a [`PanelHandle`]; the [`PanelInbox`] owns the state, sends `ShowPanel`,
 //! `ShowBuiltPanel`, `ShowCalendar`, `ShowMonth`, `ShowBoard`, `ShowActivity`,
-//! `ShowMemory` and `HidePanel` through the orb handle, hears `PanelClosed` and
+//! `ShowMemory`, `ShowAlerts` and `HidePanel` through the orb handle, hears `PanelClosed` and
 //! `PanelTouched` from the orb and hides a panel whose time is up. A touch starts
 //! that time again.
 //!
@@ -16,10 +16,10 @@
 //! dropped, the panel still goes once no screen is left. So a shown panel is one
 //! somebody can see, and nothing else has to check.
 //!
-//! The work board, the calendar and the memory page are updated in place
-//! (work-board 03, calendar 08, memory-quality 11): a new board, month or list,
-//! or a refusal, is sent only while that panel shows, so none of them can open
-//! it again.
+//! The work board, the calendar, the memory page and the alerts page are updated
+//! in place (work-board 03, calendar 08, memory-quality 11, speaks-first 07): a
+//! new board, month or list, or a refusal, is sent only while that panel shows,
+//! so none of them can open it again.
 //!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
@@ -27,8 +27,8 @@
 use std::{convert::Infallible, future, time::Duration};
 
 use orb_protocol::{
-    ActivityPanel, BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel, FromOrb,
-    MemoryPanel, MonthPanel, PanelName, ToOrb,
+    ActivityPanel, AlertsPanel, BoardCardId, BoardPanel, BuiltPanel, CalendarMonth, CalendarPanel,
+    FromOrb, MemoryPanel, MonthPanel, PanelName, ToOrb,
 };
 use thiserror::Error;
 use tokio::{
@@ -37,6 +37,7 @@ use tokio::{
 };
 
 use crate::interfaces::orb::OrbHandle;
+use crate::storage::AlertId;
 
 /// How long the stats panel, a built one, the calendar or the work board stays up
 /// when nobody closes it (spec proposal P2, jarvis-ui 12 G6, calendar 04,
@@ -51,13 +52,14 @@ const REQUEST_QUEUE: usize = 4;
 /// calendar and the board time out like the stats one; the camera returns
 /// `None`: it stays until closed (jarvis-ui D8), and so do the activity page,
 /// which is read at leisure (observability 02), and the memory page, where a
-/// deleted fact can be put back until it closes (memory-quality 11).
+/// deleted fact can be put back until it closes (memory-quality 11), and the
+/// alerts page (speaks-first 07).
 pub(crate) fn timeout_for(panel: PanelName, dashboard_timeout: Duration) -> Option<Duration> {
     match panel {
         PanelName::Stats | PanelName::Built | PanelName::Calendar | PanelName::Board => {
             Some(dashboard_timeout)
         }
-        PanelName::Camera | PanelName::Activity | PanelName::Memory => None,
+        PanelName::Camera | PanelName::Activity | PanelName::Memory | PanelName::Alerts => None,
     }
 }
 
@@ -88,6 +90,9 @@ pub(crate) enum PanelError {
     /// The memory page opens with its facts (`show_memory`), never by name.
     #[error("the memory page is shown with its facts, not by name")]
     MemoryByName,
+    /// The alerts page opens with its alerts (`show_alerts`), never by name.
+    #[error("the alerts page is shown with its alerts, not by name")]
+    AlertsByName,
 }
 
 /// The most of a panel's title that [`ShownPanel::described`] repeats.
@@ -115,6 +120,11 @@ pub(crate) enum ShownPanel {
     Memory {
         opening: u64,
     },
+    /// The alerts page. `seen_up_to` is the newest alert seen before this
+    /// opening, so that the later ones stay marked as new until it closes.
+    Alerts {
+        seen_up_to: AlertId,
+    },
 }
 
 impl ShownPanel {
@@ -127,12 +137,13 @@ impl ShownPanel {
             Self::Board => PanelName::Board,
             Self::Activity => PanelName::Activity,
             Self::Memory { .. } => PanelName::Memory,
+            Self::Alerts { .. } => PanelName::Alerts,
         }
     }
 
     /// Whether a model run is told that this panel shows. It is not told of the
-    /// activity or the memory page: nothing it sees changed with those pages
-    /// (observability 02, memory-quality 11).
+    /// activity, the memory or the alerts page: nothing it sees changed with
+    /// those pages (observability 02, memory-quality 11, speaks-first 07).
     pub(crate) const fn is_told_to_the_model(&self) -> bool {
         match self {
             Self::Stats
@@ -140,7 +151,7 @@ impl ShownPanel {
             | Self::Built { .. }
             | Self::Calendar { .. }
             | Self::Board => true,
-            Self::Activity | Self::Memory { .. } => false,
+            Self::Activity | Self::Memory { .. } | Self::Alerts { .. } => false,
         }
     }
 
@@ -161,6 +172,7 @@ impl ShownPanel {
             Self::Board => "the work board".to_owned(),
             Self::Activity => "the activity page".to_owned(),
             Self::Memory { .. } => "the memory page".to_owned(),
+            Self::Alerts { .. } => "the alerts page".to_owned(),
         }
     }
 }
@@ -199,6 +211,8 @@ enum Request {
     Update {
         panel: PanelName,
         message: ToOrb,
+        /// Told whether it was sent, when whoever asked needs to know.
+        sent: Option<oneshot::Sender<Showing>>,
     },
     Close,
 }
@@ -212,10 +226,11 @@ pub(crate) struct PanelHandle {
 
 impl PanelHandle {
     /// Shows `panel`, replacing the one already shown. The built Panel, the
-    /// calendar, the board and the activity and memory pages have no content to
-    /// show by name, so asking for one is [`PanelError::BuiltByName`],
-    /// [`PanelError::CalendarByName`], [`PanelError::BoardByName`],
-    /// [`PanelError::ActivityByName`] or [`PanelError::MemoryByName`].
+    /// calendar, the board and the activity, memory and alerts pages have no
+    /// content to show by name, so asking for one is
+    /// [`PanelError::BuiltByName`], [`PanelError::CalendarByName`],
+    /// [`PanelError::BoardByName`], [`PanelError::ActivityByName`],
+    /// [`PanelError::MemoryByName`] or [`PanelError::AlertsByName`].
     pub(crate) async fn show(&self, panel: PanelName) -> Result<Showing, PanelError> {
         let shown = match panel {
             PanelName::Stats => ShownPanel::Stats,
@@ -225,6 +240,7 @@ impl PanelHandle {
             PanelName::Board => return Err(PanelError::BoardByName),
             PanelName::Activity => return Err(PanelError::ActivityByName),
             PanelName::Memory => return Err(PanelError::MemoryByName),
+            PanelName::Alerts => return Err(PanelError::AlertsByName),
         };
         self.open(shown, ToOrb::ShowPanel { panel }).await
     }
@@ -325,6 +341,30 @@ impl PanelHandle {
             .await
     }
 
+    /// Shows the alerts page, replacing the panel already shown, until it is
+    /// closed.
+    pub(crate) async fn show_alerts(
+        &self,
+        alerts: AlertsPanel,
+        seen_up_to: AlertId,
+    ) -> Result<Showing, PanelError> {
+        self.open(ShownPanel::Alerts { seen_up_to }, ToOrb::ShowAlerts(alerts))
+            .await
+    }
+
+    /// Sends the alerts anew to the screen that shows them; it opens nothing.
+    /// Says whether it was sent.
+    pub(crate) async fn update_alerts(&self, alerts: AlertsPanel) -> Result<Showing, PanelError> {
+        let (sent, showing) = oneshot::channel();
+        self.send(Request::Update {
+            panel: PanelName::Alerts,
+            message: ToOrb::ShowAlerts(alerts),
+            sent: Some(sent),
+        })
+        .await?;
+        showing.await.map_err(|_| PanelError::Unavailable)
+    }
+
     /// Which opening of the memory page shows now; `None` when it does not.
     pub(crate) fn memory_opening(&self) -> Option<u64> {
         let Some(ShownPanel::Memory { opening }) = *self.shown.borrow() else {
@@ -350,7 +390,12 @@ impl PanelHandle {
     }
 
     async fn update(&self, panel: PanelName, message: ToOrb) -> Result<(), PanelError> {
-        self.send(Request::Update { panel, message }).await
+        self.send(Request::Update {
+            panel,
+            message,
+            sent: None,
+        })
+        .await
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
@@ -521,7 +566,7 @@ impl PanelInbox {
                         let _ = answer.send(Showing::OnScreen);
                         let _ = to_orb.send(message).await;
                     }
-                    Request::Update { panel, message } => {
+                    Request::Update { panel, message, sent } => {
                         // The screen may have closed the panel in a message that
                         // still waits; sent now, the update would open it again.
                         while let Ok(heard) = from_orb.try_recv() {
@@ -532,6 +577,7 @@ impl PanelInbox {
                             .borrow()
                             .as_ref()
                             .is_some_and(|shown| shown.name() == panel);
+                        let mut showing = Showing::NoScreen;
                         if shows_it && *screens.borrow() > 0 {
                             // The prompt names the calendar by its title, which
                             // another month changes.
@@ -539,7 +585,12 @@ impl PanelInbox {
                                 let title = month.title().to_owned();
                                 self.shown.send_replace(Some(ShownPanel::Calendar { title }));
                             }
-                            let _ = to_orb.send(message).await;
+                            if to_orb.send(message).await.is_ok() {
+                                showing = Showing::OnScreen;
+                            }
+                        }
+                        if let Some(sent) = sent {
+                            let _ = sent.send(showing);
                         }
                     }
                     Request::Close => {

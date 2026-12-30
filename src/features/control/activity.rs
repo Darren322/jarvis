@@ -179,8 +179,8 @@ fn answer(past: &PastAnswer, now: &Zoned) -> ActivityAnswer {
     }
 }
 
-/// The day and the time of an answer, in Jarvis's words.
-fn when(at_unix_ms: i64, now: &Zoned) -> (String, String) {
+/// The day and the time of an answer or an alert, in Jarvis's words.
+pub(super) fn when(at_unix_ms: i64, now: &Zoned) -> (String, String) {
     let Ok(at) = Timestamp::from_millisecond(at_unix_ms) else {
         return ("Unknown day".to_owned(), "Unknown time".to_owned());
     };

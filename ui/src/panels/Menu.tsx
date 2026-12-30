@@ -19,6 +19,7 @@ const ENTRIES: readonly { readonly entry: Entry; readonly name: string }[] = [
   { entry: 'camera', name: 'Camera' },
   { entry: 'activity', name: 'Activity' },
   { entry: 'memory', name: 'Memory' },
+  { entry: 'alerts', name: 'Alerts' },
 ];
 
 /**
@@ -69,6 +70,7 @@ export interface MenuProps {
 export function Menu({ source, shown, frames = animationFrames }: MenuProps) {
   const isConnected = useSyncExternalStore(source.subscribePanel, () => source.isConnected);
   const opening = useSyncExternalStore(source.subscribePanel, () => source.openingPanel);
+  const unseen = useSyncExternalStore(source.subscribePanel, () => source.unseenAlerts);
   const [state, setState] = useState<SidebarState>(CLOSED);
   const { kind } = state;
   const menuRef = useRef<HTMLElement>(null);
@@ -236,19 +238,24 @@ export function Menu({ source, shown, frames = animationFrames }: MenuProps) {
         {kind === 'closed' ? null : (
           <div className="menu-body">
             <ScrollArea areaRef={areaRef} frames={frames}>
-              {ENTRIES.map(({ entry, name }) => (
-                <button
-                  key={entry}
-                  type="button"
-                  className="menu-button menu-entry"
-                  disabled={!isConnected}
-                  aria-current={entry === here ? 'true' : undefined}
-                  aria-busy={entry === opening}
-                  onClick={() => choose(entry)}
-                >
-                  {name}
-                </button>
-              ))}
+              {ENTRIES.map(({ entry, name }) => {
+                const count = entry === 'alerts' ? unseen : 0;
+                return (
+                  <button
+                    key={entry}
+                    type="button"
+                    className="menu-button menu-entry"
+                    disabled={!isConnected}
+                    aria-label={count === 0 ? undefined : `${name}, ${count} not seen`}
+                    aria-current={entry === here ? 'true' : undefined}
+                    aria-busy={entry === opening}
+                    onClick={() => choose(entry)}
+                  >
+                    {name}
+                    {count === 0 ? null : <span className="menu-count">{count}</span>}
+                  </button>
+                );
+              })}
             </ScrollArea>
           </div>
         )}

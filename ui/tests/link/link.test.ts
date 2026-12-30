@@ -842,6 +842,66 @@ describe('the memory', () => {
   });
 });
 
+describe('the alerts', () => {
+  const alerts = (...texts: readonly string[]) =>
+    JSON.stringify({ type: 'show_alerts', alerts: texts.map((text) => ({ kind: 'notice', text, day: 'Today', time: '1:30 PM', new: true })), has_more: false });
+  const unseen = (count: number) => JSON.stringify({ type: 'alerts_unseen', count });
+
+  function withAlerts() {
+    const { link, sockets } = connectedLink();
+    let changes = 0;
+    link.subscribePanel(() => {
+      changes += 1;
+    });
+    return { link, socket: latest(sockets), changes: () => changes, texts: () => link.alertsPanel?.alerts.map(({ text }) => text) };
+  }
+
+  test('open with what Jarvis told, another list replaces it, and closing sends PanelClosed', () => {
+    const { link, socket, texts } = withAlerts();
+    socket.receive(alerts('a'));
+    expect([link.shownPanel, texts()]).toEqual(['alerts', ['a']]);
+    socket.receive(alerts('b', 'a'));
+    expect(texts()).toEqual(['b', 'a']);
+    link.closePanel();
+    expect([link.shownPanel, link.alertsPanel, socket.sent]).toEqual([null, null, ['{"type":"panel_closed"}']]);
+  });
+
+  test('how many are not seen is what Jarvis said last, with and without a Panel, and is told only when it changes', () => {
+    const { link, socket, changes } = withAlerts();
+    expect(link.unseenAlerts).toBe(0);
+    socket.receive(unseen(2));
+    socket.receive(unseen(2));
+    expect([link.unseenAlerts, link.shownPanel, changes()]).toEqual([2, null, 1]);
+    socket.receive(alerts('a'));
+    expect(link.unseenAlerts).toBe(2);
+    socket.receive(unseen(0));
+    expect([link.unseenAlerts, link.shownPanel, changes()]).toEqual([0, 'alerts', 3]);
+  });
+
+  test('when the connection drops the number is gone by the time that is told', () => {
+    const { link, socket } = withAlerts();
+    socket.receive(unseen(2));
+    const told: number[] = [];
+    link.subscribePanel(() => told.push(link.unseenAlerts));
+    socket.fail();
+    expect(told).toEqual([0]);
+  });
+
+  test('neither a number nor an alert that arrives ends the wait for another Panel the menu asked for; its own Panel does', () => {
+    const { link, socket } = withAlerts();
+    socket.receive(alerts('a'));
+    link.openPanel('calendar');
+    socket.receive(unseen(1));
+    socket.receive(alerts('b', 'a'));
+    expect(link.openingPanel).toBe('calendar');
+    link.openPanel('alerts');
+    socket.receive(unseen(0));
+    expect(link.openingPanel).toBe('alerts');
+    socket.receive(alerts('b', 'a'));
+    expect(link.openingPanel).toBeNull();
+  });
+});
+
 describe('the calendar of whole months', () => {
   const SHOW_RING = '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[]}],"has_more":false}';
   const REFUSED = '{"type":"month_refused","month":"2027-01","reason":"No."}';

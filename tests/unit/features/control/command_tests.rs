@@ -689,3 +689,32 @@ fn only_the_summary_of_the_day_is_asked_for() {
     }
     assert!(help_text().contains("/summary"));
 }
+
+#[test]
+fn what_jarvis_told_by_himself_is_asked_for_without_the_model() {
+    for line in [
+        "/alerts",
+        "What did I miss?",
+        "what have I missed",
+        "Did I miss anything?",
+        "Show me my alerts.",
+        "Show the alerts",
+        "Hey Jarvis, what did I miss?",
+        "Jarvis, can you show me my alerts please?",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::ShowAlerts, "{line}");
+    }
+    for line in [
+        "What did I miss in the meeting?",
+        "Did I miss anything about the trip?",
+        "show me my alerts from the bank",
+        "what is an alert",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+    assert!(help_text().contains("/alerts"));
+}

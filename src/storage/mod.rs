@@ -1,4 +1,5 @@
 mod activity;
+mod alerts;
 mod archive;
 mod board;
 mod chunking;
@@ -18,6 +19,7 @@ mod wake_word;
 pub(crate) use activity::{
     Activity, ActivityRepository, Ending, PastAnswer, PastAnswerId, PastRun, TodayAnswers,
 };
+pub(crate) use alerts::{Alert, AlertId, AlertKind, AlertsRepository, NewAlert};
 pub(crate) use archive::{ArchiveOutcome, ConversationArchive, MemoryEligibility};
 pub(crate) use board::{
     BoardEdit, BoardRepository, FinishedRows, KeptChanges, KeptMove, KeptPlace, KeptTick, MoveId,

@@ -19,13 +19,14 @@ const SHOW = {
     '{"type":"show_board","as_of":"Files of today","todo":{"total":0,"cards":[]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}',
   Activity: '{"type":"show_activity","today":{"answers":0,"failed":0},"answers":[]}',
   Memory: '{"type":"show_memory","facts":[]}',
+  Alerts: '{"type":"show_alerts","alerts":[],"has_more":false}',
 };
 const SHOW_BUILT = '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"}]}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
-const PANELS = ['Board', 'Calendar', 'Stats', 'Camera', 'Activity', 'Memory'] as const;
+const PANELS = ['Board', 'Calendar', 'Stats', 'Camera', 'Activity', 'Memory', 'Alerts'] as const;
 const open = (name: string) => `{"type":"open_panel","panel":"${name.toLowerCase()}"}`;
 
 let container: HTMLDivElement;
@@ -183,6 +184,41 @@ describe('the menu', () => {
   });
 });
 
+describe('how many alerts are not seen', () => {
+  const UNSEEN = (count: number) => `{"type":"alerts_unseen","count":${count}}`;
+  /** The entry of the alerts, always the last: what it shows, and its name for a screen reader. */
+  const alerts = () => [buttons().at(-1)?.textContent, buttons().at(-1)?.getAttribute('aria-label')];
+
+  beforeEach(connect);
+
+  test('stands on its entry, in its name too, and changes while the menu is open', async () => {
+    await openMenu();
+    expect(alerts()).toEqual(['Alerts', null]);
+    for (const count of [1, 99]) {
+      await receive(UNSEEN(count));
+      expect(alerts()).toEqual([`Alerts${count}`, `Alerts, ${count} not seen`]);
+    }
+    expect(names().slice(0, -1)).toEqual(['Home', ...PANELS.slice(0, -1)]);
+    await receive(UNSEEN(0));
+    expect(alerts()).toEqual(['Alerts', null]);
+  });
+
+  test('opens the alerts all the same, and stays until Jarvis says another number', async () => {
+    await receive(UNSEEN(2));
+    await openMenu();
+    await tap(buttons().at(-1) ?? container);
+    await receive(SHOW.Alerts);
+    expect([sent(), alerts()[0]]).toEqual([[open('Alerts')], 'Alerts2']);
+  });
+
+  test('is not known while Jarvis is away', async () => {
+    await receive(UNSEEN(2));
+    await drop();
+    await openMenu();
+    expect(alerts()).toEqual(['Alerts', null]);
+  });
+});
+
 describe('once Jarvis has answered', () => {
   beforeEach(connect);
 
@@ -334,7 +370,7 @@ describe('a finger from the left edge', () => {
 
   test.each([['the edge', () => edge()], ['the handle', () => handle()]])('draws the menu in from %s, and is no tap', async (_, target) => {
     await draw(target(), 150);
-    expect([names().length, isOpen()]).toEqual([7, false]);
+    expect([names().length, isOpen()]).toEqual([PANELS.length + 1, false]);
     await pointer(target(), 'pointerup', { x: 150, y: 400, timeMs: 2000 });
     await act(async () => target().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
     await pass(SETTLED);

@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 13;
+pub(super) const SCHEMA_VERSION: i64 = 14;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -77,6 +77,11 @@ const MIGRATE_V11_TO_V12: &str = include_str!("migrations/v12.sql");
 /// never fail on its own and cost Darren the turn.
 const MIGRATE_V12_TO_V13: &str = include_str!("migrations/v13.sql");
 
+/// v14 keeps the words of what Jarvis told by himself (speaks-first 07), `alerts`,
+/// for some days. It is its own table: `unasked_told` keeps keys for good, so that
+/// nothing is said twice. What was told before has no words, so none is made up.
+const MIGRATE_V13_TO_V14: &str = include_str!("migrations/v14.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -135,6 +140,9 @@ pub(super) fn initialize(
     }
     if version < 13 {
         transaction.execute_batch(MIGRATE_V12_TO_V13)?;
+    }
+    if version < 14 {
+        transaction.execute_batch(MIGRATE_V13_TO_V14)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

@@ -78,27 +78,58 @@ impl Taps {
     }
 }
 
-/// Lines a background feature has for Darren (the camera failing, C6 of jarvis-ui
-/// ticket 11), read only while the loop is idle: one that arrives during an answer
-/// or a recording waits in its bounded queue until the loop is idle again.
-pub(crate) struct Announcements(Option<mpsc::Receiver<Notice>>);
+/// Lines background features have for Darren, read only while the loop is idle:
+/// one that arrives during an answer or a recording waits in its bounded queue
+/// until the loop is idle again.
+pub(crate) struct Announcements {
+    /// What Jarvis tells by himself (the camera failing, C6 of jarvis-ui ticket
+    /// 11).
+    by_himself: Option<mpsc::Receiver<Notice>>,
+    /// What answers something Darren did on the screen.
+    answers: Option<mpsc::Receiver<Notice>>,
+}
+
+/// One line from a background feature, by whether Darren asked for it.
+pub(crate) enum Announced {
+    /// Nobody asked: it is kept for the Alerts page (speaks-first 07).
+    ByHimself(Notice),
+    Answer(Notice),
+}
 
 impl Announcements {
-    pub(crate) fn new(announcements: mpsc::Receiver<Notice>) -> Self {
-        Self(Some(announcements))
+    /// With what Jarvis tells by himself.
+    pub(crate) fn new(by_himself: mpsc::Receiver<Notice>) -> Self {
+        Self {
+            by_himself: Some(by_himself),
+            answers: None,
+        }
+    }
+
+    /// As well as the lines that answer a tap.
+    pub(crate) fn and_answers(mut self, answers: mpsc::Receiver<Notice>) -> Self {
+        self.answers = Some(answers);
+        self
     }
 
     /// The next line. Never completes once every sender is gone.
     /// Safe to drop at any `.await`: a line is only taken when this returns.
-    pub(crate) async fn next(&mut self) -> Notice {
-        if let Some(announcements) = self.0.as_mut() {
-            if let Some(notice) = announcements.recv().await {
-                return notice;
-            }
-            self.0 = None;
+    pub(crate) async fn next(&mut self) -> Announced {
+        tokio::select! {
+            notice = next_line(&mut self.by_himself) => Announced::ByHimself(notice),
+            notice = next_line(&mut self.answers) => Announced::Answer(notice),
         }
-        std::future::pending().await
     }
+}
+
+/// The next line of `lines`, or never once there is none to come.
+async fn next_line(lines: &mut Option<mpsc::Receiver<Notice>>) -> Notice {
+    if let Some(receiver) = lines.as_mut() {
+        if let Some(notice) = receiver.recv().await {
+            return notice;
+        }
+        *lines = None;
+    }
+    std::future::pending().await
 }
 
 pub(crate) struct InputReader<R> {

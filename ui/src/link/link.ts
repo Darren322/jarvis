@@ -8,7 +8,8 @@
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or month, the board's cards, the latest answers or what Jarvis remembers), which React reads with `useSyncExternalStore`. Only Panel messages, the
+ *   the calendar's events or month, the board's cards, the latest answers, what Jarvis remembers or what he told by himself) and how many
+ *   alerts are not seen, which React reads with `useSyncExternalStore`. Only Panel messages, a new number, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers;
@@ -28,6 +29,7 @@ import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, 
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
   type ActivityPanel,
+  type AlertsPanel,
   type BoardCheck,
   type BoardPlace,
   type BuiltPanel,
@@ -153,6 +155,10 @@ export interface PanelSource {
   readonly forgetFact: (id: number) => void;
   /** Darren tapped the fact deleted last back. */
   readonly restoreFact: (id: number) => void;
+  /** What Jarvis told by himself while it shows; otherwise `null` (or absent, for a source that never shows it). */
+  readonly alertsPanel?: AlertsPanel | null;
+  /** How many alerts Darren has not seen, 0 while Jarvis is away. Only Jarvis changes it. */
+  readonly unseenAlerts: number;
   /** Whether Jarvis is there to open a Panel. */
   readonly isConnected: boolean;
   /** The Panel the menu asked for last, while Jarvis has not answered; otherwise `null`. */
@@ -232,6 +238,7 @@ function deadlineOf(panel: PanelView): number | null {
 export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWordSource {
   #display: Display = OFFLINE;
   #panel: PanelView = NO_PANEL;
+  #unseenAlerts = 0;
   /** The Panel the menu asked for, and the timer that ends the wait for it. */
   #opening: { readonly panel: MenuPanel; readonly timer: ReturnType<typeof setTimeout> } | null = null;
   /**
@@ -317,6 +324,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   get memoryView(): MemoryView | null {
     return this.#panel.kind === 'memory' ? this.#panel.view : null;
+  }
+
+  get alertsPanel(): AlertsPanel | null {
+    return this.#panel.kind === 'alerts' ? this.#panel.panel : null;
+  }
+
+  get unseenAlerts(): number {
+    return this.#unseenAlerts;
   }
 
   get shownTimers(): ShownTimers {
@@ -651,7 +666,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     const isUpdate =
       message.type === 'stats' ||
       (message.type === 'show_board' && this.#panel.kind === 'board' && this.#opening?.panel !== 'board') ||
-      (message.type === 'show_memory' && this.#panel.kind === 'memory' && this.#opening?.panel !== 'memory');
+      (message.type === 'show_memory' && this.#panel.kind === 'memory' && this.#opening?.panel !== 'memory') ||
+      (message.type === 'show_alerts' && this.#panel.kind === 'alerts' && this.#opening?.panel !== 'alerts');
     const hasAnswered = !isUpdate && this.#endOpening();
     const next = applyPanelMessage(this.#panel, message);
     if (next !== this.#panel) {
@@ -725,6 +741,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'show_board':
         case 'show_activity':
         case 'show_memory':
+        case 'show_alerts':
         case 'hide_panel':
         case 'stats':
           this.#receivePanel(message);
@@ -744,6 +761,12 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'memory_refused':
           this.#updateMemory({ type: 'refused', reason: message.reason, nowMs: performance.now() });
           return;
+        case 'alerts_unseen':
+          if (message.count !== this.#unseenAlerts) {
+            this.#unseenAlerts = message.count;
+            this.#notifyPanel();
+          }
+          return;
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });
           return;
@@ -760,8 +783,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   }
 
   /**
-   * Forgets the socket (closing it if open), shows offline, hides the Panel and the timers, and forgets the wake word's
-   * status; Jarvis sends them again on connect.
+   * Forgets the socket (closing it if open), shows offline, hides the Panel and the timers, and forgets the number of alerts not
+   * seen and the wake word's status; Jarvis sends them again on connect.
    */
   #drop(): void {
     const socket = this.#socket;
@@ -769,6 +792,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     this.#socket = null;
     this.#status = 'offline';
     this.#display = OFFLINE;
+    this.#unseenAlerts = 0;
     this.#isMonthAsked = false;
     this.#turns = [];
     this.#endOpening();

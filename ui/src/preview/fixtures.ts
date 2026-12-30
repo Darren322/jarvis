@@ -1,11 +1,14 @@
 /**
- * Fixed Stats readings, a built Panel, calendars, boards, answers, facts and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards, answers, facts, alerts and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
 
 import type {
   ActivityPanel,
+  Alert,
+  AlertKind,
+  AlertsPanel,
   Answer,
   BackupCopies,
   BoardCard,
@@ -571,6 +574,43 @@ export const MEMORIES: Readonly<Record<string, MemoryPanel>> = {
   },
   deleted: { facts: EIGHT_FACTS.filter(({ id }) => id !== 16), removed: { id: 16, text: 'The user is weak.' } },
   'last-deleted': { facts: [], removed: { id: 16, text: 'The user is weak.' } },
+};
+
+const alert = (kind: AlertKind, text: string, time: string, day = 'Today', isNew = false): Alert => ({ kind, text, day, time, isNew });
+
+const EIGHT_ALERTS: readonly Alert[] = [
+  alert('event', 'Dentist, 2:00 PM', '1:30 PM', 'Today', true),
+  alert('timer', 'Your pasta is ready, sir.', '12:47 PM', 'Today', true),
+  alert('notice', 'I have no internet, sir. I can still talk, and set timers.', '11:20 AM', 'Today', true),
+  alert('summary', 'Good morning, sir. You have two things today, the first at two. One card waits for you.', '8:41 AM'),
+  alert('event', 'Stand-up with the Penang office, 7:30 AM', '7:00 AM'),
+  alert('timer', 'Time to sleep, sir.', '11:00 PM', 'Yesterday'),
+  alert('notice', 'The internet is back, sir.', '4:05 PM', 'Yesterday'),
+  alert('summary', 'Good afternoon, sir. Nothing more is planned today.', '1:12 PM', 'Monday 28 December'),
+];
+
+/** What Jarvis told by himself by its `alerts` URL parameter. */
+export const ALERTS: Readonly<Record<string, AlertsPanel>> = {
+  eight: { alerts: EIGHT_ALERTS, hasMore: false },
+  none: { alerts: [], hasMore: false },
+  one: { alerts: [alert('event', 'Dentist, 2:00 PM', '1:30 PM')], hasMore: false },
+  // As many as Jarvis sends (`MAX_ALERTS`), and older ones left out.
+  fifty: {
+    alerts: Array.from({ length: 50 }, (_, index) => {
+      const { kind, text, time } = EIGHT_ALERTS[index % 8] ?? alert('notice', '', '');
+      return alert(kind, text, time, ['Today', 'Yesterday', 'Monday 28 December', 'Sunday 27 December', 'Saturday 26 December'][Math.floor(index / 10)], index < 12);
+    }),
+    hasMore: true,
+  },
+  // Exactly `MAX_ALERT_CHARS` (200) characters: words, and one word; and the longest day and time.
+  longest: {
+    alerts: [
+      alert('event', words('Quarterly planning with the whole team about the new office in Penang and who moves, ', 200), '12:47 PM', 'Wednesday 30 December', true),
+      alert('summary', words('Donaudampfschifffahrtsgesellschaft', 200), '12:47 PM', 'Wednesday 30 December'),
+      alert('timer', 'Your tea is ready, sir.', words('Wednesday 30 December, 12:47 PM ', 40), words('Wednesday 30 December ', 40), true),
+    ],
+    hasMore: true,
+  },
 };
 
 const MINUTE_MS = 60_000;

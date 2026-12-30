@@ -28,7 +28,7 @@ use crate::features::{
     board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
-    control::{answer_tap, serve_board, serve_memory, serve_menu},
+    control::{answer_tap, serve_alerts, serve_board, serve_memory, serve_menu},
     conversation::ConversationSession,
     event_warnings::{LastRead, warn_of_events},
     internet::{self, InternetHandle, InternetMonitor},
@@ -44,7 +44,7 @@ use crate::features::{
     timers::{
         self, SystemClock, TimerEvent, TimerLink, TimersHandle, TimersInbox, ring_when_timers_end,
     },
-    unasked::{self, Unasked},
+    unasked::{self, Alerts, Unasked},
     wake_word::{self, CallService, Calls, WakeWord},
 };
 use crate::interfaces::cli::{
@@ -60,14 +60,15 @@ use crate::tools::{self, calendar::CalendarAccess, system_status_tool::AnswerRep
 /// The ALSA recording program; tests substitute a fake script.
 const CAPTURE_PROGRAM: &str = "arecord";
 
-/// Lines from taps on a timer that may wait for the REPL to be idle, beside the
-/// camera's one failure. A person taps a few rows, not dozens, in the time one
+/// Lines from taps on a timer that may wait for the REPL to be idle, beside one
+/// from the menu. A person taps a few rows, not dozens, in the time one
 /// answer takes.
 const TIMER_ANNOUNCEMENTS: usize = 3;
-/// Lines background features have for Darren (the camera failing, a tap on a timer)
-/// while the REPL is busy; it says them once it is idle. A full queue drops the
-/// newest line: telling is never worth making a feature wait.
-const ANNOUNCEMENT_QUEUE: usize = FAILURE_QUEUE + TIMER_ANNOUNCEMENTS;
+/// Lines that answer a tap (on a timer, or on a Panel the menu could not open)
+/// that may wait while the REPL is busy; it says them once it is idle. A full
+/// queue drops the newest line: telling is never worth making a feature wait.
+/// The camera's failure, which nobody asked for, has a queue of its own.
+const ANSWER_QUEUE: usize = TIMER_ANNOUNCEMENTS + 1;
 
 // LEARNING: `App` is like a Java class's related fields; its `impl` block below
 // supplies methods, while Rust declares data and behavior in separate blocks.
@@ -363,11 +364,26 @@ impl App {
 
         // The camera runs exactly while the camera panel is shown. Its failures
         // are told by the REPL, shown and said once it is idle (ticket 11, C6).
-        let (camera_failures, announcements) = mpsc::channel(ANNOUNCEMENT_QUEUE);
-        // What a tap on a timer says goes the same way, to be said once idle.
-        let tap_announcements = camera_failures.clone();
+        let (camera_failures, camera_announcements) = mpsc::channel(FAILURE_QUEUE);
+        // What a tap on a timer says is said once idle too.
+        let (tap_announcements, answers) = mpsc::channel(ANSWER_QUEUE);
         // And why a Panel tapped on the menu did not open.
-        let menu_announcements = camera_failures.clone();
+        let menu_announcements = tap_announcements.clone();
+        // What Jarvis tells by himself is kept for the Alerts page (speaks-first 07).
+        let (alerts, error) = Alerts::open(
+            session
+                .unasked_repository()
+                .map(|repository| repository.alerts()),
+            SystemClock,
+            TimeZone::system(),
+        )
+        .await;
+        if let Some(error) = error {
+            eprintln!(
+                "Warning: the old alerts could not be dropped: {}",
+                error_chain(&error)
+            );
+        }
         let activity = session.activity_repository();
         // Taken once: a new session keeps the same list and its changes.
         let facts = session.facts_repository();
@@ -380,6 +396,7 @@ impl App {
                     &board,
                     activity.as_ref(),
                     facts.as_ref(),
+                    &alerts,
                     menu_announcements,
                 )
                 .await;
@@ -400,6 +417,14 @@ impl App {
                 serve_memory(touches, &self.panels, facts.as_ref()).await;
             }
             std::future::pending::<std::convert::Infallible>().await
+        };
+        // The screen's count of unseen alerts, and the Alerts page while it shows.
+        let alerts_to_orb = timers_to_orb.clone();
+        let serve_alerts = async {
+            match alerts_to_orb {
+                Some(to_orb) => serve_alerts(&alerts, &self.panels, to_orb).await,
+                None => std::future::pending().await,
+            }
         };
         let serve_camera = async {
             if films_for_orb {
@@ -466,7 +491,7 @@ impl App {
         }
         // The morning summary reads the events the warnings read (speaks-first 03).
         let unprompted = Unprompted {
-            unasked,
+            unasked: unasked.with_alerts(alerts.clone()),
             calendar: self.calendar_read.subscribe(),
         };
         // Without a calendar that can be read there is nothing to warn of.
@@ -547,7 +572,7 @@ impl App {
                 &mut speech,
                 &mut input,
                 taps,
-                Announcements::new(announcements),
+                Announcements::new(camera_announcements).and_answers(answers),
                 Some(startup_warmup),
                 &mut presenter,
                 self.listener.as_ref(),
@@ -567,6 +592,7 @@ impl App {
             never = serve_menu => match never {},
             never = serve_board => match never {},
             never = serve_memory => match never {},
+            never = serve_alerts => match never {},
             never = serve_camera => match never {},
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},

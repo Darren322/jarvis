@@ -24,6 +24,7 @@ const PANELS: Readonly<Record<MenuPanel, object>> = {
   board: { type: 'show_board', as_of: 'Files of today', todo: NO_CARDS, doing: NO_CARDS, waiting: NO_CARDS, done: NO_CARDS, bin: NO_CARDS },
   activity: { type: 'show_activity', today: { answers: 0, failed: 0 }, answers: [] },
   memory: { type: 'show_memory', facts: [] },
+  alerts: { type: 'show_alerts', alerts: [], has_more: false },
 };
 
 export class PretendMenu implements SocketLike {
