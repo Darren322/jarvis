@@ -39,8 +39,11 @@
  *   `most` (400), `longest`, `deleted` (one can be put back) or `last-deleted`. A pretend Jarvis (`pretendMemory.ts`) deletes
  *   and puts back.
  * - `answers`: how each pretend Jarvis does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
- * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity` or `memory`: the menu waits for that Panel.
- *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
+ *   Given on the home screen or with a Panel that has no pretend Jarvis of its own, one opens what is tapped in the menu
+ *   (`pretendMenu.ts`); without it such a tap is only logged.
+ * - `menu`: `open`, or `half` for one that a finger holds half drawn. It closes after 10 seconds without a touch, as always.
+ *   For the home screen use `timers=none`, with `state=offline` for entries that are off.
+ * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity` or `memory`: with `menu=open`, that entry waits.
  * - `wake`: the button of the wake word: `on`, `off`, `failed` or `away` (use that with `state=offline`); by default
  *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board, a month or the memory the pretend
  *   Jarvis switches it, as `answers` says.
@@ -61,10 +64,12 @@ import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
+import { SIDEBAR_WIDTH } from '../panels/layout';
 import { Screen } from '../panels/Screen';
 import { ACTIVITIES, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
 import { PretendMemory } from './pretendMemory';
+import { PretendMenu } from './pretendMenu';
 import { type Answers, isAnswers, PretendJarvis, withWakeWord } from './pretendJarvis';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
@@ -205,6 +210,9 @@ function pretendJarvis(panel: PanelName | null, timers: readonly Timer[], params
     const week = fixture(CALENDARS, 'ring-week');
     return (answers) => new PretendCalendar(month, week, timers, answers);
   }
+  if (params.has('answers') && panel !== 'built') {
+    return (answers) => new PretendMenu(panel, timers, answers);
+  }
   return null;
 }
 
@@ -272,3 +280,22 @@ const screen =
   );
 // No StrictMode double effects for a frozen frame: they would step the clock twice.
 createRoot(root).render(frames === undefined ? <StrictMode>{screen}</StrictMode> : screen);
+
+const menu = params.get('menu');
+if (menu === 'open' || menu === 'half') {
+  // As a finger does it, once the screen is there.
+  const finger = (element: Element, type: string, clientX: number) =>
+    element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, buttons: 1, clientX, clientY: window.innerHeight / 2 }));
+  const wait = setInterval(() => {
+    const handle = root.querySelector<HTMLElement>('.menu-handle');
+    if (handle !== null) {
+      clearInterval(wait);
+      if (menu === 'open') {
+        handle.click();
+      } else {
+        finger(handle, 'pointerdown', 0);
+        finger(handle, 'pointermove', SIDEBAR_WIDTH / 2);
+      }
+    }
+  }, 50);
+}

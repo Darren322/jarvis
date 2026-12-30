@@ -1,29 +1,104 @@
 /*
- * The menu (panel-touch 01): the buttons of the Panels, in the Panels' HUD
- * look, in the column under the corner Orb. Colours are the Panels' custom
- * properties (`palette.ts`), set on `.menu`. Nothing moves at rest: only a
- * button that waits for its Panel has a light along its foot.
+ * The menu (panel-touch 02): a sidebar in the Panels' HUD look that slides in
+ * over the column of the corner Orb, and its handle, which is all there is at
+ * rest. Colours are the Panels' custom properties (`palette.ts`), set on `.menu`.
+ * Nothing moves at rest: only an entry that waits for its Panel has a light
+ * along its foot. The sidebar's own place is set by `Sidebar`, as a transform.
  *
  * There is no `:hover` look: on the Pi a finger arrives as a mouse, so the last
  * button touched would keep it.
  */
 
-/*
- * The box has the same place with and without a Panel, and takes every tap in
- * it: one between two buttons does not close the Panel, and the second of two
- * quick taps on Home does not start the microphone.
- */
+/* It has no size of its own. Over the timers and what a Panel lifts out of itself. */
 .menu {
+  --panel-solid: #02060a;
   position: absolute;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: end;
-  gap: 8px;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  outline: none;
   font-family: var(--panel-font, system-ui, 'Piboto', 'Roboto', 'Noto Sans', 'DejaVu Sans', sans-serif);
   -webkit-font-smoothing: antialiased;
-  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
+}
+
+/* Takes every tap beside the open sidebar. It draws nothing, so the Orb behind it costs no more. */
+.menu-beside,
+.menu-edge {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+}
+
+.menu-edge {
+  right: auto;
+}
+
+.menu-track {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--menu-width);
+  transform: translateX(-100%);
+  will-change: transform;
+}
+
+.menu-body {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--menu-top);
+  border-right: 1px solid var(--panel-line);
+  background: var(--panel-solid);
+  touch-action: none;
+}
+
+/* It takes a finger beyond what shows of it: `SIDEBAR_HANDLE` in `layout.ts`. */
+.menu-handle {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  transform: translateY(-50%);
+  touch-action: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.menu-handle::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: -1px;
+  box-sizing: border-box;
+  width: 13px;
+  border: 1px solid var(--panel-line);
+  border-left: 0;
+  background: var(--panel-solid);
+}
+
+.menu-handle::after {
+  content: '';
+  position: absolute;
+  top: 28px;
+  bottom: 28px;
+  left: 4px;
+  width: 3px;
+  background: var(--panel-accent);
+}
+
+.menu-handle:active::after {
+  background: var(--panel-reading);
+}
+
+.menu-handle:focus-visible::before {
+  outline: 2px solid var(--panel-reading);
 }
 
 .menu-button {
@@ -43,19 +118,29 @@
   cursor: pointer;
 }
 
-/* Half of the gap belongs to each button, also where the menu's box does not reach. */
+/* It takes a finger a little beyond its frame. */
 .menu-button::before {
   content: '';
   position: absolute;
   inset: -5px;
 }
 
-/*
- * Above an even number of Panels, Home has a row of its own: they are a whole
- * block without it, and stay where they are when a Panel opens.
- */
-.menu-home:nth-last-child(odd) {
-  grid-column: 1 / -1;
+/* One row of the sidebar, as wide as that. */
+.menu-entry {
+  display: block;
+  width: 100%;
+  height: 52px;
+  padding: 0 16px 0 24px;
+  border-width: 0 0 1px;
+  border-color: var(--panel-track);
+  background: none;
+  font-size: 19px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.menu-entry::before {
+  content: none;
 }
 
 /* The Panel that shows: the bar and the fill of what is next in the calendar. */
@@ -99,6 +184,16 @@
   border-color: var(--panel-track);
   color: rgb(236 248 255 / 0.3);
   cursor: default;
+}
+
+/* The sidebar's edge is close. */
+.menu-entry:focus-visible {
+  outline-offset: -3px;
+}
+
+/* A finger still draws the sidebar back from one that is off. */
+.menu-entry:disabled {
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

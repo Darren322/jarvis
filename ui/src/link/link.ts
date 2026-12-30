@@ -402,17 +402,23 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   };
 
   /**
-   * Hides the shown Panel and sends one PanelClosed; Jarvis answers nothing, so
-   * hiding it here is what closes it on screen. Returns false and does nothing
-   * when no Panel shows. A Panel shows only while connected (a drop hides it).
+   * Hides the shown Panel, forgets the one that was asked for, and sends one
+   * PanelClosed; Jarvis answers nothing, so hiding it here is what closes it on
+   * screen, and he drops what he was still reading. Returns false and does
+   * nothing with no Panel shown or asked for. A Panel shows only while connected
+   * (a drop hides it).
    */
   readonly closePanel = (): boolean => {
-    if (this.#panel.kind === 'none') {
+    const wasOpening = this.#endOpening();
+    if (this.#panel.kind === 'none' && !wasOpening) {
       return false;
     }
-    this.#endOpening();
     this.#isMonthAsked = false;
-    this.#setPanel(NO_PANEL);
+    if (this.#panel.kind === 'none') {
+      this.#notifyPanel();
+    } else {
+      this.#setPanel(NO_PANEL);
+    }
     return this.#send({ type: 'panel_closed' });
   };
 

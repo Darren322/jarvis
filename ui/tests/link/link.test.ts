@@ -324,6 +324,17 @@ describe('the Panel', () => {
     expect(latest(sockets).sent).toEqual([]);
   });
 
+  test('closing before the first Panel has come takes back what was asked for', () => {
+    const { link, sockets } = connectedLink();
+    link.openPanel('calendar');
+    const listener = vi.fn();
+    link.subscribePanel(listener);
+    expect(link.closePanel()).toBe(true);
+    expect(latest(sockets).sent).toEqual(['{"type":"open_panel","panel":"calendar"}', PANEL_CLOSED]);
+    expect([link.openingPanel, listener.mock.calls.length]).toEqual([null, 1]);
+    expect(link.closePanel()).toBe(false);
+  });
+
   test('touching the Panel sends one PanelTouched and changes nothing on the screen', () => {
     const { link, sockets } = connectedLink();
     const socket = latest(sockets);

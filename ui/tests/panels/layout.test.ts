@@ -5,11 +5,14 @@ import {
   calendarRows,
   CORNER_ORB_INSET,
   CORNER_ORB_SIDE,
-  MENU_BOX,
   orbPlacement,
   PANEL_INSETS,
   PANEL_LEFT,
   panelInsets,
+  SIDEBAR_EDGE,
+  SIDEBAR_HANDLE,
+  SIDEBAR_TOP,
+  SIDEBAR_WIDTH,
   TIMER_STRIP_BOX,
   TIMER_STRIP_INSET,
   WAKE_WORD_BOX,
@@ -109,66 +112,75 @@ test.each([
   expect(calendarRows(lines)).toBe(rows);
 });
 
-test('the menu stands under the corner Orb and left of the Panel, clear of both', () => {
-  const { size, position } = orbPlacement(KIOSK, 'stats');
-  expect(MENU_BOX).toEqual({ left: 12, top: 184, bottom: 12, width: 160 });
-  expect(MENU_BOX.top).toBeGreaterThan(position.top + size.height);
-  expect(MENU_BOX.left + MENU_BOX.width).toBeLessThan(PANEL_LEFT);
-});
+/** What a finger needs, in pixels. */
+const FINGER = 48;
 
-describe('the buttons of the menu', () => {
-  const css = cssSource('panels/menu.css');
-  const height = Number(/\.menu-button \{[^}]*?height: (\d+)px/.exec(css)?.[1]);
-  const gap = Number(/\.menu \{[^}]*?gap: (\d+)px/.exec(css)?.[1]);
-  /** How high `rows` rows are: they stand at the bottom of the box. */
-  const heightOf = (rows: number) => rows * height + (rows - 1) * gap;
+/** How far a button takes a finger beyond its frame: `.menu-button::before` in `menu.css`. */
+const REACH = 5;
+const WAKE_WORD: Edges = {
+  left: WAKE_WORD_BOX.left,
+  top: WAKE_WORD_BOX.top,
+  right: WAKE_WORD_BOX.left + WAKE_WORD_BOX.width + REACH,
+  bottom: WAKE_WORD_BOX.top + WAKE_WORD_BOX.height + REACH,
+};
 
-  /** Home and seven Panels, in twos: the one after Memory is on its way. */
-  const ROWS = (1 + 7) / 2;
+/** How far the middle of the Orb's face is from the nearest point of `box`, over the face's radius: more than 1 is clear of it. */
+function faceDistance(box: Edges, panel: 'stats' | null): number {
+  const { size, position } = orbPlacement(KIOSK, panel);
+  const middle = { x: position.left + size.width / 2, y: position.top + size.height / 2 };
+  const near = { x: Math.min(box.right, Math.max(box.left, middle.x)), y: Math.min(box.bottom, Math.max(box.top, middle.y)) };
+  return Math.hypot(middle.x - near.x, middle.y - near.y) / (Math.min(size.width, size.height) * CORE_RING_RADIUS);
+}
 
-  test('are large enough for a finger, and Home with seven Panels fits the box', () => {
-    expect(height).toBeGreaterThanOrEqual(48);
-    expect(heightOf(ROWS)).toBeLessThanOrEqual(KIOSK.height - MENU_BOX.bottom - MENU_BOX.top);
+describe("the menu's sidebar", () => {
+  const HANDLE: Edges = {
+    left: 0,
+    top: (KIOSK.height - SIDEBAR_HANDLE.height) / 2,
+    right: SIDEBAR_HANDLE.width,
+    bottom: (KIOSK.height + SIDEBAR_HANDLE.height) / 2,
+  };
+  const EDGE: Edges = { left: 0, top: 0, right: SIDEBAR_EDGE, bottom: KIOSK.height };
+
+  test('has a handle that is large enough for a finger, and clear of the wake word, of the Panel and of the face', () => {
+    expect(Math.min(SIDEBAR_HANDLE.width, SIDEBAR_HANDLE.height)).toBeGreaterThanOrEqual(FINGER);
+    expect(overlaps(HANDLE, WAKE_WORD)).toBe(false);
+    expect(HANDLE.right).toBeLessThan(PANEL_LEFT);
+    expect(Math.min(faceDistance(HANDLE, null), faceDistance(HANDLE, 'stats'))).toBeGreaterThan(1);
   });
 
-  test('are clear of the timer strip and, with no Panel, of the face of the full-size Orb', () => {
-    const right = MENU_BOX.left + MENU_BOX.width;
-    const middle = { x: KIOSK.width / 2, y: KIOSK.height / 2 };
-    const top = KIOSK.height - MENU_BOX.bottom - heightOf(ROWS);
-    expect(right).toBeLessThan(STRIP.left);
-    expect(Math.hypot(middle.x - right, middle.y - Math.max(top, middle.y))).toBeGreaterThan(KIOSK.height * CORE_RING_RADIUS);
+  test('is drawn from an edge that is clear of the Panel and of the face', () => {
+    expect(EDGE.right).toBeLessThan(PANEL_LEFT);
+    expect(Math.min(faceDistance(EDGE, null), faceDistance(EDGE, 'stats'))).toBeGreaterThan(1);
+  });
+
+  test('covers the corner Orb and leaves the Panel in sight', () => {
+    expect(SIDEBAR_WIDTH).toBeGreaterThanOrEqual(CORNER_ORB_INSET + CORNER_ORB_SIDE);
+    expect(SIDEBAR_WIDTH).toBeLessThan(PANEL_LEFT);
+  });
+
+  test('has its entries under the wake word, each large enough for a finger, and room for one more than the seven', () => {
+    const height = Number(/\.menu-entry \{[^}]*?height: (\d+)px/.exec(cssSource('panels/menu.css'))?.[1]);
+    expect(SIDEBAR_TOP).toBeGreaterThanOrEqual(WAKE_WORD.bottom);
+    expect(height).toBeGreaterThanOrEqual(FINGER);
+    expect(8 * height).toBeLessThanOrEqual(KIOSK.height - SIDEBAR_TOP);
   });
 });
 
 describe('the button of the wake word', () => {
-  /** How far a button takes a finger beyond its frame: `.menu-button::before` in `menu.css`. */
-  const REACH = 5;
-  const FINGER = 48;
-  const reach: Edges = {
-    left: WAKE_WORD_BOX.left,
-    top: WAKE_WORD_BOX.top,
-    right: WAKE_WORD_BOX.left + WAKE_WORD_BOX.width + REACH,
-    bottom: WAKE_WORD_BOX.top + WAKE_WORD_BOX.height + REACH,
-  };
-
   test('is large enough for a finger', () => {
     expect(Math.min(WAKE_WORD_BOX.width, WAKE_WORD_BOX.height)).toBeGreaterThanOrEqual(FINGER);
   });
 
-  test('is clear of the menu, which never stands higher than its box, and of the timer strip', () => {
-    const menu = { left: MENU_BOX.left, top: MENU_BOX.top, right: MENU_BOX.left + MENU_BOX.width, bottom: KIOSK.height };
-    expect([overlaps(reach, menu), overlaps(reach, STRIP)]).toEqual([false, false]);
+  test('is clear of the timer strip', () => {
+    expect(overlaps(WAKE_WORD, STRIP)).toBe(false);
   });
 
   test.each([false, true])('is clear of the Panel, with timers %s', (hasTimers) => {
     const { left, top, right, bottom } = panelInsets(hasTimers);
-    expect(overlaps(reach, { left, top, right: KIOSK.width - right, bottom: KIOSK.height - bottom })).toBe(false);
+    expect(overlaps(WAKE_WORD, { left, top, right: KIOSK.width - right, bottom: KIOSK.height - bottom })).toBe(false);
   });
 
   test.each([null, 'stats'] as const)('is clear of the face of the Orb with the Panel %s', (panel) => {
-    const { size, position } = orbPlacement(KIOSK, panel);
-    const middle = { x: position.left + size.width / 2, y: position.top + size.height / 2 };
-    const face = Math.min(size.width, size.height) * CORE_RING_RADIUS;
-    expect(Math.hypot(middle.x - reach.right, middle.y - reach.bottom)).toBeGreaterThan(face);
+    expect(faceDistance(WAKE_WORD, panel)).toBeGreaterThan(1);
   });
 });

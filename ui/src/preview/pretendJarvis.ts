@@ -93,7 +93,8 @@ export class PretendJarvis implements SocketLike {
       this.#isShown = false;
     } else if (message.type === 'open_panel') {
       this.#isShown = message.panel === 'board';
-      this.#showBoard();
+      // Not at once: the link waits for it only after it was sent.
+      setTimeout(() => this.#showBoard(), ANSWER_MS);
     } else if ((message.type === 'move_card' || message.type === 'tick_check') && this.#answers !== 'never') {
       setTimeout(() => this.#answer(message), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
     }

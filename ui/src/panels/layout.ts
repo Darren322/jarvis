@@ -67,16 +67,16 @@ export const TIMER_STRIP_BOX = {
 } as const;
 
 /**
- * The menu's box, as distances from the window's edges in CSS pixels: the free column
- * under the corner Orb, the same with and without a Panel. The timer strip never reaches it, nor does the face of the
- * full-size Orb.
+ * The menu's sidebar, in CSS pixels: the column of the corner Orb, up to just
+ * short of the Panel, so a Panel that opens beside it is seen at once.
  */
-export const MENU_BOX = {
-  left: CORNER_ORB_INSET,
-  top: CORNER_ORB_INSET + CORNER_ORB_SIDE + ORB_PANEL_GAP,
-  bottom: CORNER_ORB_INSET,
-  width: CORNER_ORB_SIDE,
-} as const;
+export const SIDEBAR_WIDTH = CORNER_ORB_INSET + CORNER_ORB_SIDE + ORB_PANEL_GAP / 2;
+
+/** What the sidebar's handle takes of a finger, in CSS pixels, half way down its right side; it shows less. */
+export const SIDEBAR_HANDLE = { width: 48, height: 96 } as const;
+
+/** A finger that lands this close to the window's left edge may draw the sidebar in, in CSS pixels. */
+export const SIDEBAR_EDGE = 20;
 
 /**
  * The button of the wake word, in CSS pixels: flush in the window's top-left
@@ -85,6 +85,9 @@ export const MENU_BOX = {
  * this much of its square's corner is clear of its face.
  */
 export const WAKE_WORD_BOX = { left: 0, top: 0, width: 52, height: 52 } as const;
+
+/** Where the sidebar's entries start, in CSS pixels: under the button of the wake word, which stays above it. */
+export const SIDEBAR_TOP = WAKE_WORD_BOX.height + 8;
 
 const ORIGIN: OrbPosition = { left: 0, top: 0 };
 const CORNER_POSITION: OrbPosition = { left: CORNER_ORB_INSET, top: CORNER_ORB_INSET };

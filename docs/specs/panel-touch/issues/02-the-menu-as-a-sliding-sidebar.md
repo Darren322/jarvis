@@ -1,6 +1,6 @@
 # 02: The menu as a sliding sidebar
 
-Status: ready-for-agent
+Status: in-review
 Assignee: Claude (an Opus agent for `ui/`)
 Blocked by: 01
 
@@ -24,16 +24,18 @@ Choices, easy to change:
 
 ## Acceptance criteria
 
-- [ ] The handle takes a finger of 48 px, and is clear of the wake word's button, the Panel and the face of the full-size Orb.
-- [ ] A tap and a draw from the edge both open it; a draw that goes back closes it. Only one finger counts.
-- [ ] No tap meant for the sidebar is also a Tap on the Orb or a tap outside the Panel, nor is the second of a quick double tap on an entry.
-- [ ] Two quick taps on different entries end on the last one.
-- [ ] While Jarvis is away the entries are off, and the sidebar still opens and closes.
-- [ ] Closed, its entries cannot be reached by key or by a screen reader; open, the focus goes in, and back to the handle after.
-- [ ] Only `transform` and `opacity` move, and nothing moves at rest. With reduced motion it appears at once.
-- [ ] Drawing the week ring, the month and a scrolling list works as before.
-- [ ] Beside running timers, with the longest names, and at 800 x 480 everything is readable.
-- [ ] `npm run typecheck`, `lint`, `test` and `build` pass.
+- [x] The handle takes a finger of 48 px, and is clear of the wake word's button, the Panel and the face of the full-size Orb.
+- [x] A tap and a draw from the edge both open it; a draw that goes back closes it. Only one finger counts.
+- [x] No tap meant for the sidebar is also a Tap on the Orb or a tap outside the Panel, nor is the second of a quick double tap on an entry.
+- [x] Two quick taps on different entries end on the last one.
+- [x] While Jarvis is away the entries are off, and the sidebar still opens and closes.
+- [x] Closed, its entries cannot be reached by key or by a screen reader; open, the focus goes in, and back to the handle after.
+- [x] Only `transform` and `opacity` move, and nothing moves at rest. With reduced motion it appears at once.
+- [x] Drawing the week ring, the month and a scrolling list works as before.
+- [x] Beside running timers, with the longest names, and at 800 x 480 everything is readable.
+- [x] `npm run typecheck`, `lint`, `test` and `build` pass.
 - [ ] Darren uses it on the Pi.
 
 ## Comments
+
+- 2026-12-30: built and reviewed. 1,549 UI tests pass, and 55 checks in a real Chrome compared the exact messages sent. The sidebar stays 0.4 s after a choice and takes taps for 0.4 s more while it leaves, so a double tap reaches nothing underneath. Home also drops a Panel that is still being read. While it is open, a tap on a timer only closes it. Eight entries fit without scrolling.

@@ -211,9 +211,10 @@ export interface ScreenProps {
  * messages never reach React, and readings re-render only the Dashboard or the
  * built Panel.
  *
- * The menu is drawn over the Orb, which fills the window with no Panel, and over
- * the layer that closes a Panel, so a tap on a button is only that. It stands
- * outside the Panel, so such a tap is no touch of the Panel either.
+ * The menu is only a handle at rest, over the Orb and the layer that closes a
+ * Panel, so a tap on it is only that. While its sidebar is open it lies over
+ * everything here (`menu.css`) but the button of the wake word, and takes every
+ * tap: none of them is a Tap, closes the Panel or touches it.
  *
  * The button of the wake word is drawn over the Orb and that layer too, for the
  * same reason: a tap on it is no Tap and closes nothing.

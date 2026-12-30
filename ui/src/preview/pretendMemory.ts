@@ -35,7 +35,8 @@ export class PretendMemory implements SocketLike {
     if (message.type === 'panel_closed') {
       this.#removed = null;
     } else if (message.type === 'open_panel' && message.panel === 'memory') {
-      this.#show();
+      // Not at once: the link waits for it only after it was sent.
+      setTimeout(() => this.#show(), ANSWER_MS);
     } else if ((message.type === 'forget_fact' || message.type === 'restore_fact') && this.#answers !== 'never') {
       setTimeout(() => this.#answer(message), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
     }

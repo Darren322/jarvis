@@ -4,11 +4,12 @@ import type { OrbPosition, OrbSize } from './Orb';
 import './line.css';
 
 /**
- * Room at each side of a full-size Orb for the menu, the timer strip and a gap,
- * in pixels: a line is always between them.
+ * Room at the right of a full-size Orb for the timer strip and a gap, and as
+ * much at its left, which the menu's sidebar covers, in pixels: a line is always
+ * between them.
  */
 const SIDE_ROOM = 184;
-/** The gap between a line and what is under it, in pixels: the window's edge, or the menu under the small Orb. */
+/** The gap between a line and the window's lower edge, in pixels. Under the small Orb a line reaches as far below the Orb. */
 const GAP = 12;
 /** The height of a line under a full-size Orb, in pixels: two rows. */
 const FULL_HEIGHT = 66;
