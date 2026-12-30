@@ -655,3 +655,37 @@ fn a_fact_about_a_backup_is_still_saved_or_forgotten() {
         ))
     );
 }
+
+/// Speaks-first 08.
+#[test]
+fn only_the_summary_of_the_day_is_asked_for() {
+    for line in [
+        "/summary",
+        "Give me my summary",
+        "Hey Jarvis, give me my summary.",
+        "Could you give me the summary, please?",
+        "What's my summary?",
+        "What is the summary for today?",
+        "Show me my daily summary again",
+        "My summary, please.",
+        "Give me a summary of my day.",
+        "Summarize my day",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::Summary, "{line}");
+    }
+    for line in [
+        "Give me a summary",
+        "Give me a summary of the book",
+        "Give me the summary of today's news",
+        "Summarize that",
+        "Write my summary for school",
+        "What was in my summary?",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+    assert!(help_text().contains("/summary"));
+}

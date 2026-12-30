@@ -281,7 +281,7 @@ async fn a_board_that_cannot_be_read_is_left_out_with_one_warning() {
     assert_eq!(summary.warnings.len(), 1);
     let warning = &summary.warnings[0];
     assert!(
-        warning.starts_with("the board was left out of the morning summary: "),
+        warning.starts_with("the board was left out of the summary: "),
         "{warning}"
     );
 }
@@ -297,4 +297,24 @@ async fn no_board_is_no_warning() {
         .expect("the first of the day");
     assert_eq!(summary.line, "Good morning, sir.");
     assert_eq!(summary.warnings, Vec::<String>::new());
+}
+
+/// Speaks-first 08.
+#[tokio::test]
+async fn asking_brings_it_each_time_and_leaves_the_first_tap_its_own() {
+    let clock = SetClock::at(30, "01:00:00");
+    let mut unprompted = open(&clock, None, None).await;
+    for time in ["01:00:00", "08:40:00", "08:41:00"] {
+        clock.set(30, time);
+        let summary = unprompted
+            .summary_on_request(&no_board())
+            .await
+            .expect("at any hour");
+        assert_eq!(
+            summary.line, "Good morning, sir. I cannot tell what is on your calendar.",
+            "{time}"
+        );
+    }
+    assert!(unprompted.morning_summary(&no_board()).await.is_some());
+    assert!(unprompted.summary_on_request(&no_board()).await.is_some());
 }

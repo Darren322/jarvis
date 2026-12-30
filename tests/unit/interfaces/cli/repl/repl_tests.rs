@@ -4239,6 +4239,63 @@ async fn a_typed_listen_brings_no_morning_summary() {
     assert_eq!(notices(&shown)[..2], [NOT_CONFIGURED, MORNING_LINE]);
 }
 
+/// Speaks-first 08: asked for twice it is said twice, and the first tap still
+/// brings its own.
+#[tokio::test]
+async fn asking_for_the_summary_says_it_without_the_model_and_keeps_the_first_taps() {
+    let mut harness = harness().await;
+    let (panels, inbox) = crate::features::panel::channel();
+    let (_screens, connected) = tokio::sync::watch::channel(1);
+    let (to_orb, mut sent_to_orb) = mpsc::channel(16);
+    let (_from_orb, orb_events) = mpsc::channel(16);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb: orb_events,
+        screens: connected,
+    };
+    let panel_service = tokio::spawn(async move {
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    harness.panels = panels;
+    let held = HeldSpeech::new();
+    held.release.add_permits(3);
+    let mut speech = Some(held.clone());
+    let (tap, taps) = tap_queue();
+
+    let shown = run_with_unprompted(
+        &mut harness,
+        &mut speech,
+        taps,
+        no_announcements(),
+        None,
+        None,
+        Some(a_morning().await),
+        async |user| {
+            for line in [&b"Give me my summary.\n"[..], b"/summary\n"] {
+                user.type_(line).await;
+                user.wait_for_notice_containing(MORNING_LINE).await;
+            }
+            tap.send(Tap).await.expect("the loop reads taps");
+            user.wait_for_notice_containing(NOT_CONFIGURED).await;
+        },
+    )
+    .await;
+    panel_service.abort();
+
+    assert_eq!(
+        notices(&shown),
+        [MORNING_LINE, MORNING_LINE, MORNING_LINE, NOT_CONFIGURED]
+    );
+    assert_eq!(*held.said.lock().expect("the log lock"), [MORNING_LINE; 3]);
+    assert!(harness.model.requests().is_empty(), "no model run (S5)");
+    assert!(
+        matches!(sent_to_orb.try_recv(), Ok(orb_protocol::ToOrb::ShowBuiltPanel(panel)) if panel.title() == "Today"),
+        "the day's Panel"
+    );
+}
+
 /// Observability 02: the phrase and the command open the page with no model call,
 /// and answer in one short sentence.
 #[tokio::test]

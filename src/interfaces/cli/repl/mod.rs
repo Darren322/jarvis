@@ -608,6 +608,31 @@ where
                         }
                         idle_work_due = true;
                     }
+                    Command::Summary => {
+                        let summary = match &unprompted {
+                            Some(unprompted) => unprompted.summary_on_request(board).await,
+                            None => None,
+                        };
+                        let (panel, line) = match summary {
+                            Some(summary) => {
+                                for warning in &summary.warnings {
+                                    eprintln!("Warning: {warning}");
+                                }
+                                (summary.panel, summary.line)
+                            }
+                            None => (None, NO_SUMMARY.to_owned()),
+                        };
+                        tell(
+                            panel,
+                            &line,
+                            panels,
+                            presenter,
+                            speech,
+                            &mut speech_available,
+                        )
+                        .await?;
+                        idle_work_due = true;
+                    }
                     Command::ListenForName(wanted) => {
                         let answer = control::listen_for_name(&calls, wanted).await;
                         presenter.notice(answer.text())?;
@@ -928,6 +953,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::WhatIsShown
         | Command::Online
         | Command::Backup
+        | Command::Summary
         | Command::ListenForName(_)
         | Command::Help
         | Command::Report
@@ -958,7 +984,7 @@ async fn next_unasked(unprompted: &mut Option<Unprompted>) -> Option<Telling> {
     }
 }
 
-/// Tells something nobody asked for: its Panel, then its line, shown and, with
+/// Tells the summary, or something nobody asked for: its Panel, then its line, shown and, with
 /// speech, said to its end.
 async fn tell<S, P>(
     panel: Option<BuiltPanel>,
@@ -1066,6 +1092,9 @@ where
     while taps.next().now_or_never().is_some() {}
     Ok(())
 }
+
+/// Said to a request for the summary when there is nothing to make it from.
+const NO_SUMMARY: &str = "I have no summary to give right now, sir.";
 
 /// Plays the "speak now" cue out, so that a recording and the silence detector
 /// never hear it. With the microphone always open, a recording also begins with

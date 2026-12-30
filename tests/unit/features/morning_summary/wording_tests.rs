@@ -6,7 +6,7 @@ use orb_protocol::{MAX_PART_TEXT_CHARS, PanelPart};
 use crate::clients::google_calendar::{CalendarEvent, CalendarEvents, EventTime};
 use crate::features::event_warnings::LastRead;
 
-use super::summary;
+use super::{Occasion, summary};
 
 fn zone() -> TimeZone {
     TimeZone::fixed(tz::offset(8))
@@ -63,12 +63,25 @@ fn read(events: Vec<CalendarEvent>) -> LastRead {
 }
 
 fn line(events: Vec<CalendarEvent>, waiting: u32) -> String {
-    summary(Some(&read(events)), waiting, &at("08:40")).0
+    summary(
+        Some(&read(events)),
+        Some(waiting),
+        &at("08:40"),
+        Occasion::FirstTouch,
+    )
+    .0
 }
 
 /// The Panel's rows, or none without a Panel.
 fn rows(events: Vec<CalendarEvent>) -> Vec<String> {
-    let Some(panel) = summary(Some(&read(events)), 0, &at("08:40")).1 else {
+    let Some(panel) = summary(
+        Some(&read(events)),
+        Some(0),
+        &at("08:40"),
+        Occasion::FirstTouch,
+    )
+    .1
+    else {
         return Vec::new();
     };
     assert_eq!(panel.title(), "Today");
@@ -188,12 +201,12 @@ fn without_a_read_of_today_nothing_is_said_of_events() {
     let now = at("08:40");
     for (case, read) in [("no read", None), ("a read of yesterday", Some(&yesterday))] {
         assert_eq!(
-            summary(read, 0, &now),
+            summary(read, Some(0), &now, Occasion::FirstTouch),
             ("Good morning, sir.".to_owned(), None),
             "{case}"
         );
         assert_eq!(
-            summary(read, 3, &now).0,
+            summary(read, Some(3), &now, Occasion::FirstTouch).0,
             "Good morning, sir. Three cards wait for you.",
             "{case}"
         );
@@ -202,7 +215,7 @@ fn without_a_read_of_today_nothing_is_said_of_events() {
     let mut first = read(Vec::new());
     first.at = on(30, "00:00");
     assert_eq!(
-        summary(Some(&first), 0, &now).0,
+        summary(Some(&first), Some(0), &now, Occasion::FirstTouch).0,
         "Good morning, sir. Nothing is planned today."
     );
 }
@@ -218,7 +231,7 @@ fn a_cut_list_that_does_not_pass_today_says_nothing_of_events() {
         let mut cut = read(events);
         cut.calendar.has_more = true;
         assert_eq!(
-            summary(Some(&cut), 0, &now),
+            summary(Some(&cut), Some(0), &now, Occasion::FirstTouch),
             ("Good morning, sir.".to_owned(), None),
             "{case}"
         );
@@ -230,7 +243,7 @@ fn a_cut_list_that_does_not_pass_today_says_nothing_of_events() {
     ]);
     cut.calendar.has_more = true;
     assert_eq!(
-        summary(Some(&cut), 0, &now).0,
+        summary(Some(&cut), Some(0), &now, Occasion::FirstTouch).0,
         "Good morning, sir. You have one thing today, at ten."
     );
 }
@@ -330,9 +343,58 @@ fn later_in_the_day_the_greeting_fits_and_only_what_is_left_is_told() {
     ];
     for (time, events, expected) in cases {
         assert_eq!(
-            summary(Some(&read(events)), 0, &at(time)).0,
+            summary(
+                Some(&read(events)),
+                Some(0),
+                &at(time),
+                Occasion::FirstTouch
+            )
+            .0,
             expected,
             "{time}"
+        );
+    }
+}
+
+/// Speaks-first 08: a question is told what could not be read, and the first tap
+/// is not.
+#[test]
+fn only_a_question_hears_what_could_not_be_read() {
+    let today = read(vec![timed("Dentist", "10:00")]);
+    let unknown = "I cannot tell what is on your calendar.";
+    for (read, waiting, asked, first_touch) in [
+        (
+            Some(&today),
+            Some(1),
+            "Good morning, sir. You have one thing today, at ten. One card waits for you."
+                .to_owned(),
+            "Good morning, sir. You have one thing today, at ten. One card waits for you.",
+        ),
+        (
+            None,
+            Some(0),
+            format!("Good morning, sir. {unknown}"),
+            "Good morning, sir.",
+        ),
+        (
+            Some(&today),
+            None,
+            "Good morning, sir. You have one thing today, at ten. I could not read the board."
+                .to_owned(),
+            "Good morning, sir. You have one thing today, at ten.",
+        ),
+        (
+            None,
+            None,
+            format!("Good morning, sir. {unknown} I could not read the board."),
+            "Good morning, sir.",
+        ),
+    ] {
+        let now = at("08:40");
+        assert_eq!(summary(read, waiting, &now, Occasion::Asked).0, asked);
+        assert_eq!(
+            summary(read, waiting, &now, Occasion::FirstTouch).0,
+            first_touch
         );
     }
 }

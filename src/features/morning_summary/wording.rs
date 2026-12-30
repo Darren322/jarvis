@@ -18,23 +18,44 @@ const PANEL_DAY: &str = "%A %-d %B";
 /// In place of the time of an all-day event.
 const ALL_DAY: &str = "All day";
 
+/// Said only to a question, in place of what could not be read.
+const CALENDAR_UNKNOWN: &str = "I cannot tell what is on your calendar.";
+const BOARD_UNKNOWN: &str = "I could not read the board.";
+
+/// What brings the summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Occasion {
+    /// The first tap or call of the day: what is not known is left out.
+    FirstTouch,
+    /// Darren's question: what is not known is said.
+    Asked,
+}
+
 /// The greeting, then a sentence of the events left today and one of the cards
-/// that wait, each only when there is something true to say. The Panel lists the
-/// events that are counted, and there is none without them.
+/// that wait, each only when there is something true to say. `waiting` is `None`
+/// when the board could not be read. The Panel lists the events that are counted,
+/// and there is none without them.
 pub(super) fn summary(
     read: Option<&LastRead>,
-    waiting: u32,
+    waiting: Option<u32>,
     now: &Zoned,
+    occasion: Occasion,
 ) -> (String, Option<BuiltPanel>) {
     let left = read.and_then(|read| left_today(read, now));
     let mut line = greeting(now).to_owned();
-    if let Some(left) = &left {
+    let is_asked = occasion == Occasion::Asked;
+    let events = match &left {
+        Some(left) => Some(of_events(left, now)),
+        None => is_asked.then(|| CALENDAR_UNKNOWN.to_owned()),
+    };
+    let cards = match waiting {
+        Some(0) => None,
+        Some(count) => Some(of_cards(count)),
+        None => is_asked.then(|| BOARD_UNKNOWN.to_owned()),
+    };
+    for sentence in [events, cards].into_iter().flatten() {
         line.push(' ');
-        line.push_str(&of_events(left, now));
-    }
-    if waiting > 0 {
-        line.push(' ');
-        line.push_str(&of_cards(waiting));
+        line.push_str(&sentence);
     }
     let panel = left.and_then(|left| panel(&left, now));
     (line, panel)

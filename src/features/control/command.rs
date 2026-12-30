@@ -40,6 +40,9 @@ pub(crate) enum Command {
     /// `/backup`, "when was the last backup" and their fixed variants: the stats,
     /// and what the copies show (observability 03). No model call.
     Backup,
+    /// `/summary`, "give me my summary" and their fixed variants: what is left of
+    /// today and what waits (speaks-first 08). No model call.
+    Summary,
     /// `/name on`, `/name off`, "stop listening for your name" and their fixed
     /// variants: switch "Hey Jarvis" (wake-word W5). No model call.
     ListenForName(WakeWordSwitch),
@@ -122,6 +125,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("what's on the screen", "hear which panel is on the screen"),
     ("are you online",   "hear whether there is internet, and what must wait without it"),
     ("/backup",          "hear when the database and your files were last copied (\"when was the last backup\" works too)"),
+    ("/summary",         "hear what is left today and what waits for you (\"give me my summary\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "set or drop the timer Jarvis just proposed (otherwise sent to the model)"),
@@ -155,6 +159,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/report" => return Command::Report,
         "/activity" => return Command::ShowActivity,
         "/backup" => return Command::Backup,
+        "/summary" => return Command::Summary,
         "/recall" => return Command::Usage(RECALL_USAGE),
         "/remember" => return Command::Usage(REMEMBER_USAGE),
         "/code" => return Command::Usage(CODE_USAGE),
@@ -197,6 +202,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_online_question(trimmed) {
         return Command::Online;
+    }
+    if is_summary_request(trimmed) {
+        return Command::Summary;
     }
     if let Some(switch) = switched_by_phrase(trimmed) {
         return Command::ListenForName(switch);
@@ -693,6 +701,49 @@ const ONLINE_PHRASES: &[&str] = &[
     "is there internet",
     "is the internet working",
 ];
+
+/// How a request for the summary of the day may begin, before one of
+/// [`SUMMARY_NAMES`]. "What's" reads as "what" here.
+const SUMMARY_LEADS: &[&str] = &[
+    "give me ", "tell me ", "read me ", "read ", "show me ", "show ", "i want ", "what is ",
+    "what ",
+];
+
+/// What the summary of the day is called. "A summary" alone is none of these: it
+/// may be of what was just talked about.
+const SUMMARY_NAMES: &[&str] = &[
+    "my summary",
+    "the summary",
+    "my daily summary",
+    "the daily summary",
+    "my morning summary",
+    "the morning summary",
+    "my summary for today",
+    "the summary for today",
+    "a summary for today",
+    "my summary of today",
+    "the summary of today",
+    "a summary of today",
+    "my summary of the day",
+    "the summary of the day",
+    "a summary of the day",
+    "the summary of my day",
+    "a summary of my day",
+];
+
+/// The whole requests for it that name no summary.
+const SUMMARY_PHRASES: &[&str] = &["summarize my day", "summarise my day", "sum up my day"];
+
+/// Whether the whole line asks for the summary of the day.
+fn is_summary_request(trimmed: &str) -> bool {
+    let core = question_core(trimmed);
+    let request = strip_request_prefixes(&core);
+    let named = SUMMARY_LEADS
+        .iter()
+        .find_map(|lead| request.strip_prefix(lead))
+        .unwrap_or(request);
+    SUMMARY_NAMES.contains(&named) || SUMMARY_PHRASES.contains(&request)
+}
 
 /// The whole questions that ask whether the backup happened.
 const BACKUP_PHRASES: &[&str] = &[

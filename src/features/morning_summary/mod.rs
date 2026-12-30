@@ -1,14 +1,15 @@
 //! The first tap or call of the day, whenever it comes, tells Darren what the day
-//! holds (speaks-first 03).
+//! holds (speaks-first 03), and so does asking for it (08).
 //!
 //! It makes no request and runs no model (S5): the events are the last ones the
-//! event warnings read, and the cards are those of the work board. Once a day is
-//! what [`Unasked`] notes, so it holds after a restart too.
+//! event warnings read, and the cards are those of the work board. That the first
+//! tap brings it once a day is what [`Unasked`] notes, so it holds after a restart too.
 
 mod wording;
 
 use std::{future::Future, path::PathBuf, time::Duration};
 
+use jiff::Zoned;
 use orb_protocol::BuiltPanel;
 use thiserror::Error;
 use tokio::{sync::watch, task::JoinError, time::timeout};
@@ -17,6 +18,8 @@ use crate::error_chain::error_chain;
 use crate::features::board::{Board, BoardRead, UnreadReason};
 use crate::features::event_warnings::LastRead;
 use crate::features::unasked::{SayingKey, Unasked};
+
+use wording::Occasion;
 
 /// The local hour in which a day begins. A tap after midnight and before it still
 /// belongs to the evening, and must not take the summary of the day to come.
@@ -32,7 +35,7 @@ pub(crate) struct Unprompted {
     pub(crate) calendar: watch::Receiver<Option<LastRead>>,
 }
 
-/// The summary of one morning, noted as said.
+/// The summary of a day, as it is at this moment.
 pub(crate) struct MorningSummary {
     /// Said and shown.
     pub(crate) line: String,
@@ -71,26 +74,42 @@ impl Unprompted {
         if self.unasked.was_said(&key) {
             return None;
         }
-        let mut warnings = Vec::new();
-        let waiting = waiting_cards(board.read()).await.unwrap_or_else(|error| {
-            warnings.push(format!(
-                "the board was left out of the morning summary: {}",
-                error_chain(&error)
-            ));
-            0
-        });
-        let (line, panel) = wording::summary(self.calendar.borrow().as_ref(), waiting, &now);
+        let mut summary = self.summary_of(board, &now, Occasion::FirstTouch).await;
         if let Err(error) = self.unasked.record_said(&key).await {
-            warnings.push(format!(
+            summary.warnings.push(format!(
                 "that the morning summary was said could not be saved: {}",
                 error_chain(&error)
             ));
         }
-        Some(MorningSummary {
+        Some(summary)
+    }
+
+    /// The summary because Darren asked for it, at any hour and as often as he
+    /// likes. Nothing is noted, so the one of the first tap still comes. `None`
+    /// when the clock reads no date.
+    pub(crate) async fn summary_on_request(&self, board: &Board) -> Option<MorningSummary> {
+        let now = self.unasked.now()?;
+        Some(self.summary_of(board, &now, Occasion::Asked).await)
+    }
+
+    async fn summary_of(&self, board: &Board, now: &Zoned, occasion: Occasion) -> MorningSummary {
+        let mut warnings = Vec::new();
+        let waiting = waiting_cards(board.read())
+            .await
+            .inspect_err(|error| {
+                warnings.push(format!(
+                    "the board was left out of the summary: {}",
+                    error_chain(error)
+                ));
+            })
+            .ok();
+        let (line, panel) =
+            wording::summary(self.calendar.borrow().as_ref(), waiting, now, occasion);
+        MorningSummary {
             line,
             panel,
             warnings,
-        })
+        }
     }
 }
 
