@@ -10,17 +10,28 @@ use crate::features::internet::InternetHandle;
 pub(crate) struct CloudFeatures {
     pub(crate) calendar: bool,
     pub(crate) code_questions: bool,
+    pub(crate) web_search: bool,
 }
 
 impl CloudFeatures {
     /// What has to wait without internet, if anything does.
-    fn must_wait(self) -> Option<&'static str> {
-        match (self.calendar, self.code_questions) {
-            (true, true) => Some("The calendar and code questions must wait."),
-            (true, false) => Some("The calendar must wait."),
-            (false, true) => Some("Code questions must wait."),
-            (false, false) => None,
-        }
+    fn must_wait(self) -> Option<String> {
+        let waiting: Vec<&str> = [
+            (self.calendar, "the calendar"),
+            (self.web_search, "web searches"),
+            (self.code_questions, "code questions"),
+        ]
+        .into_iter()
+        .filter_map(|(is_on, name)| is_on.then_some(name))
+        .collect();
+        let (last, others) = waiting.split_last()?;
+        let mut line = match others {
+            [] => (*last).to_owned(),
+            others => format!("{} and {last}", others.join(", ")),
+        };
+        // Every name above is ASCII.
+        line[..1].make_ascii_uppercase();
+        Some(format!("{line} must wait."))
     }
 }
 

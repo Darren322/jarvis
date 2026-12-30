@@ -102,6 +102,10 @@ for line in sys.stdin:
     elif word == "environment":
         seen = {"env": dict(os.environ), "cwd": os.getcwd(), "programs": os.listdir(os.environ["PATH"])}
         say("Jarvis: " + json.dumps(seen))
+    elif word == "lookup":
+        url = os.environ["JARVIS_SEARCH_URL"] + "/search?format=json&q=" if os.environ["JARVIS_SEARCH_URL"] else ""
+        found = json.load(urllib.request.urlopen(url + "in%20KOREA", timeout=30))["results"] if url else []
+        say("Jarvis: " + (", ".join(page["title"] for page in found) or "off"))
     elif word == "diary":
         login = os.environ["JARVIS_CALENDAR_TOKEN_FILE"]
         assert json.load(open(login))["refresh_token"] == "fake"
@@ -285,6 +289,85 @@ class Times(unittest.TestCase):
                     check.fake_events(events, now))))
 
 
+DATED = ("Boiler inspection", "Marathon", "Visa renewal", "Book club", "Choir practice")
+
+
+class Dates(unittest.TestCase):
+    """The made-up events behind the questions about a month or a date."""
+
+    ZONE = timezone(timedelta(hours=8))
+
+    def days(self, now):
+        events = check.fake_events(check.load_questions(check.QUESTIONS)["events"], now)
+        return {title: start.date().isoformat() for start, _, title, *_ in events if title in DATED}
+
+    def test_each_is_on_the_date_the_tool_would_read(self):
+        cases = [
+            # today: next month, March, 5 January, the 20th, Friday the 8th
+            ("2026-12-31", "2027-01-01", "2027-03-01", "2027-01-05", "2027-01-20", "2027-01-08"),
+            # Today counts, and the month that is on is this one.
+            ("2027-01-05", "2027-02-01", "2027-03-01", "2027-01-05", "2027-01-20", "2027-01-08"),
+            ("2027-01-31", "2027-02-01", "2027-03-01", "2028-01-05", "2027-02-20", "2027-02-05"),
+            ("2027-03-20", "2027-04-01", "2027-03-20", "2028-01-05", "2027-03-20", "2027-03-26"),
+            # The next 8th is a Monday, so the day is left out: the coming Friday.
+            ("2027-01-09", "2027-02-01", "2027-03-01", "2028-01-05", "2027-01-20", "2027-01-15"),
+            ("2028-02-29", "2028-03-01", "2028-03-01", "2029-01-05", "2028-03-20", "2028-03-03"),
+        ]
+        for today, *dates in cases:
+            with self.subTest(today=today):
+                now = datetime.fromisoformat(f"{today}T10:00").replace(tzinfo=self.ZONE)
+                self.assertEqual(self.days(now), dict(zip(DATED, dates)))
+
+    def test_every_question_has_its_event_on_any_date_and_at_any_hour(self):
+        suite = check.load_questions(check.QUESTIONS)
+        asked = {q["id"]: q for q in suite["questions"]}
+        # What each question needs has to be among the first three of its range.
+        needed = ("C9", "C11", "C14", "C15", "C16", "C17", "C18", "C19")
+        first = datetime(2026, 12, 1, tzinfo=self.ZONE)
+        for day in range(800):
+            for hour, minute in [(0, 5), (12, 0), (23, 57)]:
+                now = first + timedelta(days=day, hours=hour, minutes=minute)
+                events = check.fake_events(suite["events"], now)
+                values = check.placeholders(now, now, events)
+                today = now.date()
+                monday = today + timedelta(days=7 - today.weekday())
+                friday = today + timedelta(days=(4 - today.weekday()) % 7)
+                ranges = {
+                    "C9": lambda date: 0 <= (date - monday).days < 7,
+                    "C11": lambda date: date == friday,
+                    "C14": lambda date: date == today + timedelta(days=1),
+                }
+                for name in needed:
+                    with self.subTest(now=now, question=name):
+                        if name not in ranges:
+                            self.assertTrue(check.fill(asked[name]["has"][0], values))
+                            continue
+                        said = [title for start, _, title, _, declined in events
+                                if ranges[name](start.date()) and not declined][:3]
+                        # Later in the day the older questions' events may be over.
+                        if hour == 0:
+                            for pattern in asked[name]["has"]:
+                                self.assertRegex(" ".join(said), re.compile(pattern, re.IGNORECASE))
+
+    def test_a_date_that_is_today_is_still_ahead(self):
+        now = datetime(2027, 1, 5, 22, 0, tzinfo=self.ZONE)
+        events = check.fake_events([{"day": "january 5", "from": "20:00", "to": "21:00",
+                                     "title": "Visa renewal"}], now)
+        start, end, *_ = events[0]
+        self.assertEqual((start.date(), end.date()), (now.date(), now.date()))
+        self.assertGreater(start, now)
+
+    def test_a_title_placeholder_names_the_first_three_of_its_range(self):
+        now = datetime(2026, 12, 29, 9, 0, tzinfo=self.ZONE)
+        events = check.fake_events(
+            [{"day": day, "from": "10:00", "to": "11:00", "title": title}
+             for day, title in [(3, "Alpha one"), (4, "Bravo"), (5, "Charlie"), (6, "Delta")]], now)
+        pattern = check.placeholders(now, now, events)["next_month_title"]
+        for said, right in [("alpha", True), ("Charlie", True), ("Delta", False)]:
+            with self.subTest(said=said):
+                self.assertEqual(re.search(pattern, said, re.IGNORECASE) is not None, right)
+
+
 class Comparison(unittest.TestCase):
     def result(self, outcome="right", spec="s", **parts):
         return {"outcome": outcome, "spec": spec, "tool": True, "args": None, "answer": True, **parts}
@@ -365,9 +448,10 @@ class Command(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def questions(self, *items, facts=(), events=()):
+    def questions(self, *items, facts=(), events=(), pages=None):
         path = self.folder / "questions.json"
-        path.write_text(json.dumps({"facts": list(facts), "events": list(events), "questions": list(items)}))
+        path.write_text(json.dumps({"facts": list(facts), "events": list(events), "pages": pages or {},
+                                    "questions": list(items)}))
         return path
 
     def arguments(self, program, questions, *more):
@@ -564,6 +648,18 @@ class Command(unittest.TestCase):
         program = self.program("calendar", f"# {check.FAKE_GOOGLE_URL.decode()}token\n{FAKE_JARVIS}")
         run = self.run_check(program, self.calendar_questions())
         self.assertIn("TOTAL 2/2 right", run.stdout, run.stdout + run.stderr)
+        self.assert_nothing_left()
+
+    def test_search_is_on_only_where_it_is_asked_for_and_finds_made_up_pages(self):
+        program = self.program("search", f"# {check.FAKE_GOOGLE_URL.decode()}token\n{FAKE_JARVIS}")
+        pages = {"korea": [{"title": "Palaces", "url": "https://a.example", "content": "x"}]}
+        for more, elsewhere in [((), "off"), (("--with-search",), "Palaces")]:
+            with self.subTest(more=more):
+                questions = self.questions(
+                    question("X1", "lookup", state="search", has=["Palaces"]),
+                    question("H1", "lookup", has=[elsewhere]), facts=["My cat is Miso"], pages=pages)
+                run = self.run_check(program, questions, *more)
+                self.assertIn("TOTAL 2/2 right", run.stdout, run.stdout + run.stderr)
         self.assert_nothing_left()
 
 

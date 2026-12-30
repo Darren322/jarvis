@@ -34,6 +34,7 @@ use wiremock::{
 };
 
 use crate::features::board::Board;
+use crate::tools::OptionalTools;
 use crate::{
     clients::{remote_embeddings::RemoteEmbeddings, speech_to_text::SpeechToText},
     config::{BackupConfig, EmbeddingConfig, SpeechToTextConfig},
@@ -3287,7 +3288,7 @@ async fn a_timer_that_ends_while_idle_gets_a_reminder_run_with_no_tools() {
     // Every tool listed, none callable (timers D20).
     assert_eq!(
         requests[0].tools.len(),
-        crate::tools::offered_tools(false).count()
+        crate::tools::offered_tools(Default::default()).count()
     );
     assert_eq!(
         requests[0].tool_choice,
@@ -3788,7 +3789,7 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
         ("Time to sleep", RecallMode::Skip, true, ToolUse::Remark),
     ] {
         assert_eq!(
-            tool_use(prompt, recall, has_calendar),
+            tool_use(prompt, recall, calendar_only(has_calendar)),
             expected,
             "{prompt} {recall:?} {has_calendar}"
         );
@@ -3809,7 +3810,7 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
         "What's on this weekend?",
     ] {
         assert_eq!(
-            tool_use(prompt, RecallMode::for_prompt(prompt), true),
+            tool_use(prompt, RecallMode::for_prompt(prompt), calendar_only(true)),
             ToolUse::Required,
             "{prompt}"
         );
@@ -3817,9 +3818,58 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
     // M3: the question the memory search is for.
     let prompt = "Did I tell you when my dentist appointment is?";
     assert_eq!(
-        tool_use(prompt, RecallMode::for_prompt(prompt), true),
+        tool_use(prompt, RecallMode::for_prompt(prompt), calendar_only(true)),
         ToolUse::Offered
     );
+}
+
+fn calendar_only(calendar: bool) -> OptionalTools {
+    OptionalTools {
+        calendar,
+        ..Default::default()
+    }
+}
+
+/// Web search 01, E1 to E5: asking for a search in so many words forces a call,
+/// only with the tool and never when the run searches memory.
+#[test]
+fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
+    let searching = RecallMode::Search(Speaker::Darren);
+    let search_only = OptionalTools {
+        web_search: true,
+        ..Default::default()
+    };
+    let e2 = "Search the web for a good ramen place in Seoul";
+    for (prompt, recall, optional, expected) in [
+        (e2, RecallMode::Skip, search_only, ToolUse::Required),
+        (e2, RecallMode::Skip, calendar_only(true), ToolUse::Offered),
+        (e2, searching, search_only, ToolUse::Offered),
+    ] {
+        assert_eq!(
+            tool_use(prompt, recall, optional),
+            expected,
+            "{prompt} {recall:?} {optional:?}"
+        );
+    }
+    let both = OptionalTools {
+        calendar: true,
+        web_search: true,
+    };
+    for (prompt, expected) in [
+        (
+            "What are some things that I can do in Korea?",
+            ToolUse::Offered,
+        ),
+        ("What's the capital of France?", ToolUse::Offered),
+        ("What's on my calendar today?", ToolUse::Required),
+        ("What did I say about Korea?", ToolUse::Offered),
+    ] {
+        assert_eq!(
+            tool_use(prompt, RecallMode::for_prompt(prompt), both),
+            expected,
+            "{prompt}"
+        );
+    }
 }
 
 // ---- questions about the code (code-questions 01) ---------------------------------------

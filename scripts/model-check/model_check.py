@@ -51,7 +51,16 @@ SETTINGS = (
 )
 # The order they run in: one group's requests start alike, so they share the
 # model server's prompt cache.
-STATES = ("empty", "facts", "calendar")
+STATES = ("empty", "facts", "calendar", "search")
+# These need the build that talks to the fake Google. `search` is Jarvis with all
+# he can have: the made-up facts, the calendar and web search.
+CALENDAR_STATES = ("calendar", "search")
+FACTS_STATES = ("facts", "search")
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+          "october", "november", "december")
+FRIDAY = 4
+# The most events the calendar tool writes as lines, so the ones an answer can name.
+SPOKEN_EVENTS = 3
 TEMP_PREFIX = "jarvis-model-check-"
 
 READY_SECONDS = 30
@@ -76,7 +85,7 @@ RUN_OUTCOME = re.compile(r"^Run diagnostics: outcome=(\w+)", re.MULTILINE)
 GAVE_UP_SECONDS = 29
 TOO_SLOW = "the model did not finish within Jarvis's 30 s"
 STATE_LINE = re.compile(r"^\[(idle|thinking|speaking|listening|transcribing)\]")
-PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 PARTS = ("tool", "args", "answer")
 
 
@@ -125,32 +134,89 @@ def fingerprint(question, suite):
     are compared only when they answered the same thing."""
     state = question.get("state", "empty")
     asked = {key: value for key, value in question.items() if key != "known_wrong"}
-    held = [asked, suite.get("facts") if state == "facts" else None]
-    held.append(suite.get("events") if state == "calendar" else None)
+    held = [asked, suite.get("facts") if state in FACTS_STATES else None]
+    held.append(suite.get("events") if state in CALENDAR_STATES else None)
+    if state == "search":
+        held.append(suite.get("pages"))
     text = json.dumps(held, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def next_date(today, day, month=None):
+    """The first date from `today` on with this day of the month, and this month."""
+    date = today
+    while date.day != day or month not in (None, date.month):
+        date += timedelta(days=1)
+    return date
+
+
+def next_month(today):
+    """The first day of the month after `today`'s."""
+    return next_date(today + timedelta(days=1), 1)
+
+
+def friday_date(today, day):
+    """The next date numbered `day` if it is a Friday, else the coming Friday, as
+    the calendar tool reads "Friday the 8th"."""
+    numbered = next_date(today, day)
+    if numbered.weekday() == FRIDAY:
+        return numbered
+    return today + timedelta(days=(FRIDAY - today.weekday()) % 7)
+
+
+def dated_day(day, today):
+    """The date a `day` of the list stands for: `next_month`, `march` (its 1st, or
+    today while it is on), `january 5`, `the 20th` or `friday the 8th`. None for
+    any other `day`."""
+    words = str(day).split()
+    number = int(re.sub(r"\D", "", words[-1]) or 0) if words else 0
+    if words == ["next_month"]:
+        return next_month(today)
+    if len(words) == 1 and words[0] in MONTHS:
+        month = MONTHS.index(words[0]) + 1
+        return today if today.month == month else next_date(today, 1, month)
+    if len(words) == 2 and words[0] in MONTHS:
+        return next_date(today, number, MONTHS.index(words[0]) + 1)
+    if len(words) == 2 and words[0] == "the":
+        return next_date(today, number)
+    if words[:2] == ["friday", "the"]:
+        return friday_date(today, number)
+    return None
+
+
+def still_ahead(now, earliest):
+    """Today, from `earliest` or a little after `now`, to the end of the day."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = max(now + timedelta(minutes=20), earliest)
+    start += timedelta(minutes=-start.minute % 5, seconds=-start.second,
+                       microseconds=-start.microsecond)
+    start = min(start, midnight.replace(hour=23, minute=55))
+    return start, midnight.replace(hour=23, minute=59)
 
 
 def fake_events(specs, now):
     """Made-up events placed around `now`, in order of start.
 
     `day` is `tonight`, `tomorrow`, `friday` (today included), `next_tuesday` (of
-    next week) or a number of days from today. A `tonight` event is after 18:00
-    and still ahead of `now`, whatever the hour.
+    next week), a number of days from today or a date (`dated_day`). A `tonight`
+    event is after 18:00 and, like a dated one that falls today, still ahead of
+    `now`, whatever the hour.
     """
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     weekday = now.weekday()
     events = []
     for spec in specs:
         day = spec["day"]
+        date = dated_day(day, now.date())
         if day == "tonight":
-            start = max(now + timedelta(minutes=20), midnight.replace(hour=18, minute=30))
-            start += timedelta(minutes=-start.minute % 5, seconds=-start.second,
-                               microseconds=-start.microsecond)
-            start = min(start, midnight.replace(hour=23, minute=55))
-            end = midnight.replace(hour=23, minute=59)
+            start, end = still_ahead(now, midnight.replace(hour=18, minute=30))
+        elif date == now.date():
+            clock = spec["from"]
+            start, end = still_ahead(now, midnight.replace(hour=int(clock[:2]), minute=int(clock[3:])))
         else:
-            if day == "tomorrow":
+            if date is not None:
+                days = (date - now.date()).days
+            elif day == "tomorrow":
                 days = 1
             elif day == "friday":
                 days = (4 - weekday) % 7
@@ -182,6 +248,32 @@ def date_pattern(moment):
     return rf"(?:{month},? (?:the )?{nth}|(?<!\d){nth}(?: of)? {month}|(?<!\d){day}(?:st|nd|rd|th))"
 
 
+def title_pattern(events, asked, in_range):
+    """The first word of each event the tool would name for the dates `in_range`
+    takes, asked at `asked`. None when there is none."""
+    titles = [title for start, end, title, _, declined in events
+              if not declined and end > asked and in_range(start.date())][:SPOKEN_EVENTS]
+    if not titles:
+        return None
+    return "(?:" + "|".join(re.escape(title.split()[0]) for title in titles) + ")"
+
+
+def dated_titles(asked, events):
+    """The titles for the months and dates the questions ask about."""
+    today = asked.date()
+    following = next_month(today)
+    march = dated_day("march", today)
+    ranges = {
+        "next_month_title": lambda date: (date.year, date.month) == (following.year, following.month),
+        "march_title": lambda date: (date.year, date.month) == (march.year, march.month),
+        "january_5_title": lambda date: date == dated_day("january 5", today),
+        "the_20th_title": lambda date: date == dated_day("the 20th", today),
+        "friday_8th_title": lambda date: date == dated_day("friday the 8th", today),
+    }
+    found = {name: title_pattern(events, asked, in_range) for name, in_range in ranges.items()}
+    return {name: pattern for name, pattern in found.items() if pattern}
+
+
 def placeholders(asked, answered, events):
     """What `{name}` in a pattern stands for, for a question asked at `asked`."""
     minute = asked.replace(second=0, microsecond=0) - timedelta(minutes=1)
@@ -197,6 +289,7 @@ def placeholders(asked, answered, events):
         "tomorrow_weekday": tomorrow.strftime("%A"),
         "tomorrow_date": date_pattern(tomorrow),
     }
+    values.update(dated_titles(asked, events))
     upcoming = [event for event in events if event[0] >= asked and not event[4]]
     if upcoming:
         values["next_event_time"] = clock_pattern(upcoming[0][0])
@@ -586,6 +679,24 @@ class FakeGoogleHandler(RelayHandler):
         self.reply(200, "application/json", json.dumps({"items": items}).encode())
 
 
+class FakeSearch(http.server.ThreadingHTTPServer):
+    """SearXNG, with the made-up pages of the first word that is searched for.
+    Nothing is sent to a search engine."""
+
+    def __init__(self, pages):
+        super().__init__(("127.0.0.1", 0), FakeSearchHandler)
+        self.pages = pages
+        self.url = f"http://127.0.0.1:{self.server_port}"
+
+
+class FakeSearchHandler(RelayHandler):
+    def do_GET(self):
+        asked = parse_qs(urlsplit(self.path).query).get("q", [""])[0].lower()
+        found = next((pages for word, pages in self.server.pages.items() if word in asked), [])
+        reply = {"results": found, "unresponsive_engines": []}
+        self.reply(200, "application/json", json.dumps(reply).encode())
+
+
 # Running Jarvis ----------------------------------------------------------------
 
 
@@ -657,7 +768,7 @@ class PretendScreen:
 class Jarvis:
     """One run of the program in `folder`, driven by typed lines."""
 
-    def __init__(self, run, folder, relay, database, login=""):
+    def __init__(self, run, folder, relay, database, login="", search=""):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.orb_port = probe.getsockname()[1]
@@ -676,6 +787,7 @@ class Jarvis:
             "JARVIS_STT_MODEL": "",
             "JARVIS_CAPTURE_DEVICE": "",
             "JARVIS_CALENDAR_TOKEN_FILE": str(login),
+            "JARVIS_SEARCH_URL": search,
         }
         env.update((k, os.environ[k]) for k in ("TZ", "LANG") if k in os.environ)
         self.children = run.children
@@ -767,6 +879,8 @@ class Run:
         self.facts_database = root / "facts.sqlite3"
         self.login = root / "login.json"
         self.events = []
+        self.search = ""  # the fake search server's address
+        self.search_for_all = False
         (root / "bin").mkdir()
 
 
@@ -856,13 +970,14 @@ def ask_one(question, run):
     database = folder / "db.sqlite3"
     jarvis = None
     try:
-        if state == "facts":
+        if state in FACTS_STATES:
             copy_database(run.facts_database, database)
         relay = Relay(run.settings, question.get("setup", []), question["ask"], run.warmups)
         with closing_server(relay):
             try:
                 jarvis = Jarvis(run, folder, relay, database,
-                                run.login if state == "calendar" else "")
+                                run.login if state in CALENDAR_STATES else "",
+                                run.search if state == "search" or run.search_for_all else "")
                 jarvis.ready(relay)
                 if question.get("screen", True):
                     jarvis.connect_screen()
@@ -991,6 +1106,8 @@ def parse_arguments(argv):
     parser.add_argument("--only", help="ids to ask, such as C1,C2")
     parser.add_argument("--save", metavar="NAME", help="keep the result under this name")
     parser.add_argument("--against", metavar="NAME", help="list what changed since that result")
+    parser.add_argument("--with-search", action="store_true",
+                        help="switch web search on for every question, as a tool can draw others to it")
     parser.add_argument("--jobs", type=int, default=2, help="questions at a time (default 2)")
     parser.add_argument("--env", default=str(REPO / ".env"), help="where the settings are")
     parser.add_argument("--questions", default=str(QUESTIONS), help=argparse.SUPPRESS)
@@ -1017,11 +1134,11 @@ def check(arguments, children):
     settings = read_settings(arguments.env, os.environ)
 
     skipped = None
-    calendar = [q for q in questions if q.get("state") == "calendar"]
+    calendar = [q for q in questions if q.get("state") in CALENDAR_STATES]
     reason = calendar_build(program) if calendar else None
     if reason:
         skipped = ([q["id"] for q in calendar], reason)
-        questions = [q for q in questions if q.get("state") != "calendar"]
+        questions = [q for q in questions if q.get("state") not in CALENDAR_STATES]
         calendar = []
     check_model_server(settings)
     remove_dead_runs()
@@ -1041,8 +1158,10 @@ def check(arguments, children):
                 fake_google = closing_server(FakeGoogle(run.events))
             except OSError:
                 raise CheckError(f"Port {FAKE_GOOGLE_PORT} is in use; is another run going?") from None
-        with fake_google:
-            if any(q.get("state") == "facts" for q in questions):
+        run.search_for_all = arguments.with_search
+        with fake_google, closing_server(FakeSearch(suite.get("pages", {}))) as search:
+            run.search = search.url
+            if any(q.get("state") in FACTS_STATES for q in questions):
                 build_facts_database(run)
             for question, result in ask_all(questions, run, arguments.jobs):
                 results[question["id"]] = result

@@ -29,8 +29,20 @@ const NOON_HOUR: i8 = 12;
 const EVENING_HOUR: i8 = 18;
 /// A day as it is said: `Friday 1 January`.
 pub(super) const DAY_FORMAT: &str = "%A %-d %B";
+/// A date of another year: `Friday 1 January 2027`.
+const DAY_AND_YEAR_FORMAT: &str = "%A %-d %B %Y";
+/// `December`
+const MONTH_NAME_FORMAT: &str = "%B";
+/// `December 2026`
+pub(super) const MONTH_FORMAT: &str = "%B %Y";
+/// The most years from one 29 February to the next (2096 to 2104).
+const LEAP_GAP_YEARS: i16 = 8;
+/// The most months from a month to one that has a given day: no two in a row
+/// lack the 31st, and only February lacks the 30th.
+const MONTHS_TO_A_DAY: i32 = 2;
 
-/// The day or week the model may ask about, in the order the schema lists them.
+/// The day, week or month the model may ask about, in the order the schema lists
+/// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
@@ -49,6 +61,21 @@ pub enum When {
     NextWeekend,
     ThisWeek,
     NextWeek,
+    ThisMonth,
+    NextMonth,
+    /// A month by name is the one that is on, or else the next of that name.
+    January,
+    February,
+    March,
+    April,
+    May,
+    June,
+    July,
+    August,
+    September,
+    October,
+    November,
+    December,
     NextEvent,
 }
 
@@ -108,18 +135,49 @@ pub(super) struct Asked {
     pub(super) title: String,
     /// What was asked, in words: `today, Tuesday 29 December, afternoon`.
     pub(super) words: String,
+    /// The month, when a whole one was asked about.
+    pub(super) month: Option<CalendarMonth>,
 }
 
-/// The range `when` and `part` mean at `now`, in the time zone of `now`.
-pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
+/// The day and the month asked for make no date, such as 30 February.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NoSuchDate;
+
+/// The range `when`, `part` and `number` mean at `now`, in the time zone of `now`.
+/// `number` is the date's day of the month. It counts with a month, and with a
+/// weekday when the coming date with that number is one.
+pub(super) fn asked(
+    when: When,
+    part: Option<DayPart>,
+    number: Option<i8>,
+    now: &Zoned,
+) -> Result<Asked, NoSuchDate> {
     let today = now.date();
     let zone = now.time_zone();
-    let weekday = |target| {
-        let days = today.weekday().until(target);
-        one_day(None, later(today, days.into()), part, now)
+    let relative = |said, headed, date| one_day(Named::Relative(said, headed), date, part, now);
+    let dated = |date: Option<Date>| {
+        date.map(|date| one_day(Named::Date, date, part, now))
+            .ok_or(NoSuchDate)
     };
-    match when {
-        When::Today => one_day(Some(("today", "Today")), today, part, now),
+    let weekday = |target| match number
+        .and_then(|number| coming_date(today, number))
+        .filter(|date| date.weekday() == target)
+    {
+        Some(date) => one_day(Named::Date, date, part, now),
+        None => {
+            let days = today.weekday().until(target);
+            one_day(Named::Weekday, later(today, days.into()), part, now)
+        }
+    };
+    let named_month = |month: i8| match number {
+        Some(number) => dated(date_of_year(today, month, number)),
+        None => {
+            let ahead = (month - today.month()).rem_euclid(12);
+            whole_month(now, ahead.into(), "").ok_or(NoSuchDate)
+        }
+    };
+    Ok(match when {
+        When::Today => relative("today", "Today", today),
         When::Tonight => Asked {
             range: Range {
                 from: at(today, EVENING_HOUR, zone),
@@ -127,8 +185,9 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
             },
             title: "Tonight".to_owned(),
             words: format!("tonight, {}", day(today)),
+            month: None,
         },
-        When::Tomorrow => one_day(Some(("tomorrow", "Tomorrow")), later(today, 1), part, now),
+        When::Tomorrow => relative("tomorrow", "Tomorrow", later(today, 1)),
         When::Monday => weekday(Weekday::Monday),
         When::Tuesday => weekday(Weekday::Tuesday),
         When::Wednesday => weekday(Weekday::Wednesday),
@@ -147,6 +206,7 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
                 },
                 title: "This week".to_owned(),
                 words: format!("this week, up to {}", day(sunday)),
+                month: None,
             }
         }
         When::NextWeek => {
@@ -163,14 +223,89 @@ pub(super) fn asked(when: When, part: Option<DayPart>, now: &Zoned) -> Asked {
                 },
                 title: "Next week".to_owned(),
                 words: format!("next week, {} to {}", day(monday), day(later(monday, 6))),
+                month: None,
             }
         }
+        When::ThisMonth => match number {
+            Some(number) => dated(coming_date(today, number))?,
+            None => whole_month(now, 0, "").ok_or(NoSuchDate)?,
+        },
+        When::NextMonth => match number {
+            Some(number) => dated(month_ahead(today, 1).and_then(|month| date_in(month, number)))?,
+            None => whole_month(now, 1, "next month, ").ok_or(NoSuchDate)?,
+        },
+        When::January => named_month(1)?,
+        When::February => named_month(2)?,
+        When::March => named_month(3)?,
+        When::April => named_month(4)?,
+        When::May => named_month(5)?,
+        When::June => named_month(6)?,
+        When::July => named_month(7)?,
+        When::August => named_month(8)?,
+        When::September => named_month(9)?,
+        When::October => named_month(10)?,
+        When::November => named_month(11)?,
+        When::December => named_month(12)?,
         When::NextEvent => Asked {
             range: ahead(now),
             title: "Next event".to_owned(),
             words: "the next event".to_owned(),
+            month: None,
         },
-    }
+    })
+}
+
+/// The month `ahead` months after `today`'s, from `now` when it is the one that
+/// is on. `lead` goes before the name of a later one.
+fn whole_month(now: &Zoned, ahead: i32, lead: &str) -> Option<Asked> {
+    let today = now.date();
+    let month = month_ahead(today, ahead)?;
+    let first = first_of(month);
+    let format = if first.year() == today.year() {
+        MONTH_NAME_FORMAT
+    } else {
+        MONTH_FORMAT
+    };
+    let title = first.strftime(format).to_string();
+    let words = if ahead == 0 {
+        format!("the rest of {title}")
+    } else {
+        format!("{lead}{title}")
+    };
+    let whole = month_range(month, now.time_zone());
+    Some(Asked {
+        range: Range {
+            from: whole.from.max(now.timestamp()),
+            to: whole.to,
+        },
+        title,
+        words,
+        month: Some(month),
+    })
+}
+
+/// The month `ahead` months after `today`'s.
+fn month_ahead(today: Date, ahead: i32) -> Option<CalendarMonth> {
+    neighbour(month_of(today)?, ahead, today)
+}
+
+/// Day `day` of `month`, when the month has it.
+fn date_in(month: CalendarMonth, day: i8) -> Option<Date> {
+    first_of(month).with().day(day).build().ok()
+}
+
+/// The next date numbered `day`, today included.
+fn coming_date(today: Date, day: i8) -> Option<Date> {
+    (0..=MONTHS_TO_A_DAY)
+        .filter_map(|ahead| date_in(month_ahead(today, ahead)?, day))
+        .find(|date| *date >= today)
+}
+
+/// The next `day` of month `month`, today included.
+fn date_of_year(today: Date, month: i8, day: i8) -> Option<Date> {
+    (0..=LEAP_GAP_YEARS)
+        .filter_map(|years| Date::new(today.year().saturating_add(years), month, day).ok())
+        .find(|date| *date >= today)
 }
 
 /// Today and the six days after it, from now on: what the menu opens.
@@ -183,6 +318,7 @@ pub(super) fn coming_week(now: &Zoned) -> Asked {
         },
         words: title.to_lowercase(),
         title,
+        month: None,
     }
 }
 
@@ -231,9 +367,18 @@ pub(super) fn month_range(month: CalendarMonth, zone: &TimeZone) -> Range {
     }
 }
 
-/// One day or one part of it. `name` is how it is said and how it is headed.
-/// Only today without a part starts at `now`.
-fn one_day(name: Option<(&str, &str)>, date: Date, part: Option<DayPart>, now: &Zoned) -> Asked {
+/// How one day is said and headed.
+enum Named<'a> {
+    /// `today` or `tomorrow`: as it is said, and as it is headed.
+    Relative(&'a str, &'a str),
+    /// By its date.
+    Weekday,
+    /// By its date, with the year when it is not this one.
+    Date,
+}
+
+/// One day or one part of it. Only today without a part starts at `now`.
+fn one_day(name: Named<'_>, date: Date, part: Option<DayPart>, now: &Zoned) -> Asked {
     let zone = now.time_zone();
     let hour = |hour| at(date, hour, zone);
     let midnight_after = at(later(date, 1), 0, zone);
@@ -244,20 +389,24 @@ fn one_day(name: Option<(&str, &str)>, date: Date, part: Option<DayPart>, now: &
         Some(DayPart::Afternoon) => (hour(NOON_HOUR), hour(EVENING_HOUR), ", afternoon"),
         Some(DayPart::Evening) => (hour(EVENING_HOUR), midnight_after, ", evening"),
     };
+    let by_date = |date: String| {
+        let words = format!("{date}{part}");
+        (words.clone(), words)
+    };
     let (title, words) = match name {
-        Some((said, headed)) => (
+        Named::Relative(said, headed) => (
             format!("{headed}{part}"),
             format!("{said}, {}{part}", day(date)),
         ),
-        None => {
-            let words = format!("{}{part}", day(date));
-            (words.clone(), words)
-        }
+        Named::Weekday => by_date(day(date)),
+        Named::Date if date.year() == now.date().year() => by_date(day(date)),
+        Named::Date => by_date(date.strftime(DAY_AND_YEAR_FORMAT).to_string()),
     };
     Asked {
         range: Range { from, to },
         title,
         words,
+        month: None,
     }
 }
 
@@ -281,6 +430,7 @@ fn next_weekend(now: &Zoned) -> Asked {
         },
         title: "Next weekend".to_owned(),
         words: format!("next weekend, {} to {}", day(saturday), day(sunday)),
+        month: None,
     }
 }
 
@@ -302,6 +452,7 @@ fn this_weekend(now: &Zoned) -> Asked {
         },
         title: "This weekend".to_owned(),
         words,
+        month: None,
     }
 }
 

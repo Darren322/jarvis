@@ -30,6 +30,7 @@ use crate::tools::{
     show_panel::ShowPanelTool,
     system_status_tool::SystemStatusTool,
     timers::{cancel_timer::CancelTimerTool, list_timers::ListTimersTool, set_timer::SetTimerTool},
+    web_search::WebSearchTool,
 };
 
 const SHOWING: &str = "Showing the activity.";
@@ -229,7 +230,7 @@ fn tool_step(tool: &ToolReport) -> ActivityStep {
 
 /// What Darren calls a tool. A name the model made up is not repeated.
 fn tool_word(name: &str) -> &'static str {
-    const WORDS: [(&str, &str); 9] = [
+    const WORDS: [(&str, &str); 10] = [
         (CurrentTimeTool::NAME, "Clock"),
         (SystemStatusTool::<SystemMachine>::NAME, "Pi status"),
         (ShowPanelTool::NAME, "Open panel"),
@@ -239,6 +240,7 @@ fn tool_word(name: &str) -> &'static str {
         (CancelTimerTool::NAME, "Cancel timer"),
         (ListTimersTool::NAME, "Timers"),
         (CalendarTool::NAME, "Calendar"),
+        (WebSearchTool::NAME, "Web search"),
     ];
     WORDS
         .iter()

@@ -17,7 +17,7 @@ use crate::storage::{
     SourceId, StorageError, TimersRepository, ToolOutcome, ToolReport, TurnId, TurnKind,
     TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
-use crate::tools::calendar::CalendarTool;
+use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 
 /// Stands in for the first prompt in the start-up warm-up: the server caches the
 /// request up to where this differs from what Darren will say.
@@ -225,15 +225,17 @@ impl ConversationSession {
         // an answer from the calendar: an old appointment could be recalled as
         // current (calendar P4). While such an answer is in the conversation, a
         // later one can repeat it ("Say that again?"), so only Darren's words are
-        // saved (calendar 05).
-        let from_calendar = read_calendar(report);
+        // saved (calendar 05). The same goes for a web search and what follows it:
+        // prices and opening hours change, and strangers wrote them.
+        let from_calendar = called(report, CalendarTool::NAME);
+        let from_web = called(report, WebSearchTool::NAME);
         let completed_eligibility = match tools {
             ToolUse::Forbidden => MemoryEligibility::ArchiveOnly,
             ToolUse::Offered | ToolUse::Remark | ToolUse::Required if from_calendar => {
                 MemoryEligibility::ArchiveOnly
             }
             ToolUse::Offered | ToolUse::Remark | ToolUse::Required
-                if self.history.holds_answer_not_to_recall() =>
+                if from_web || self.history.holds_answer_not_to_recall() =>
             {
                 MemoryEligibility::WordsOnly
             }
@@ -286,7 +288,7 @@ impl ConversationSession {
                         None => &dependencies,
                     },
                     current_source,
-                    from_calendar,
+                    from_calendar || from_web,
                 ),
                 Err(_) => Recorded::Kept,
             }
@@ -451,12 +453,9 @@ impl ConversationSession {
     }
 }
 
-/// Whether the run called `calendar`, however the call went.
-fn read_calendar(report: &RunReport) -> bool {
-    report
-        .tool_stages
-        .iter()
-        .any(|stage| stage.name == CalendarTool::NAME)
+/// Whether the run called `tool`, however the call went.
+fn called(report: &RunReport, tool: &str) -> bool {
+    report.tool_stages.iter().any(|stage| stage.name == tool)
 }
 
 /// What is saved about a run with its turn (turn-reports D2 to D4). The only text

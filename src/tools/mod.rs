@@ -6,6 +6,7 @@ pub mod show_panel;
 pub mod system_status;
 pub mod system_status_tool;
 pub mod timers;
+pub mod web_search;
 
 use rig_agent::{
     agent::{AgentBuilder, NoToolConfig, WithBuilderTools},
@@ -15,9 +16,10 @@ use rig_core::serde_json::{self, Value};
 use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 
+use crate::clients::web_search::WebSearch;
 use crate::features::{
-    event_warnings::LastRead, panel::PanelHandle, stats::machine::SystemMachine,
-    timers::TimersHandle,
+    event_warnings::LastRead, internet::InternetHandle, panel::PanelHandle,
+    stats::machine::SystemMachine, timers::TimersHandle,
 };
 use build_panel::BuildPanelTool;
 use calendar::{CalendarAccess, CalendarTool};
@@ -26,6 +28,7 @@ use current_time::CurrentTimeTool;
 use show_panel::ShowPanelTool;
 use system_status_tool::{AnswerReports, SystemStatusTool};
 use timers::{cancel_timer::CancelTimerTool, list_timers::ListTimersTool, set_timer::SetTimerTool};
+use web_search::{ABOUT_SEARCH, WebSearchTool};
 
 /// Whether a tool needs the user's approval before what it proposes takes effect
 /// (timers D5). The approval is the interface's: a tool never asks, and the
@@ -125,8 +128,28 @@ pub(crate) fn register_calendar(
     builder.tool(CalendarTool::new(access, panels, last_read))
 }
 
+/// Adds the `web_search` tool, only when a search server is configured. It goes
+/// after `calendar`, so the tools before it start the prompt as they do without it.
+pub(crate) fn register_web_search(
+    builder: AgentBuilder<WithBuilderTools>,
+    search: WebSearch,
+    panels: PanelHandle,
+    internet: InternetHandle,
+) -> AgentBuilder<WithBuilderTools> {
+    builder
+        .append_preamble(ABOUT_SEARCH)
+        .tool(WebSearchTool::new(search, panels, internet))
+}
+
+/// Which of the tools that are not always there are registered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct OptionalTools {
+    pub(crate) calendar: bool,
+    pub(crate) web_search: bool,
+}
+
 /// Every tool the policy offers to the model and accepts calls for. `calendar`
-/// is offered only when it is registered.
+/// and `web_search` are offered only when they are registered.
 pub(crate) const ALLOWED_TOOLS: &[ToolRule] = &[
     ToolRule::for_tool::<SystemStatusTool<SystemMachine>>(),
     ToolRule::for_tool::<ShowPanelTool>(),
@@ -137,15 +160,20 @@ pub(crate) const ALLOWED_TOOLS: &[ToolRule] = &[
     ToolRule::for_tool::<CancelTimerTool>(),
     ToolRule::for_tool::<ListTimersTool>(),
     ToolRule::for_tool::<CalendarTool>(),
+    ToolRule::for_tool::<WebSearchTool>(),
 ];
 
 /// The names a request offers. Rig refuses a whole request that names a tool it
-/// does not have, so `calendar` is left out unless it is registered.
-pub(crate) fn offered_tools(has_calendar: bool) -> impl Iterator<Item = &'static str> {
+/// does not have, so an optional tool is left out unless it is registered.
+pub(crate) fn offered_tools(optional: OptionalTools) -> impl Iterator<Item = &'static str> {
     ALLOWED_TOOLS
         .iter()
         .map(|rule| rule.name)
-        .filter(move |name| has_calendar || *name != CalendarTool::NAME)
+        .filter(move |name| match *name {
+            CalendarTool::NAME => optional.calendar,
+            WebSearchTool::NAME => optional.web_search,
+            _ => true,
+        })
 }
 
 pub(crate) fn allowed_tool(name: &str) -> Option<&'static ToolRule> {

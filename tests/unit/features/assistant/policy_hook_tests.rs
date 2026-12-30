@@ -401,7 +401,7 @@ async fn a_run_with_a_tool_required_asks_for_a_call_first_and_text_after_it() {
     // Listed as on every request, so the prompt stays cached.
     assert_eq!(
         first.tools.len(),
-        crate::tools::offered_tools(false).count()
+        crate::tools::offered_tools(Default::default()).count()
     );
     assert_eq!(first.tool_choice, Some(ToolChoice::Required));
     assert_eq!(second.tool_choice, Some(ToolChoice::None));
@@ -417,7 +417,10 @@ async fn a_run_with_tools_forbidden_lists_every_tool_and_answers_in_text() {
         panic!("expected exactly one model request");
     };
     // Listed as on every request, so the prompt stays cached (timers D20).
-    assert_eq!(only.tools.len(), crate::tools::offered_tools(false).count());
+    assert_eq!(
+        only.tools.len(),
+        crate::tools::offered_tools(Default::default()).count()
+    );
     assert_eq!(only.tool_choice, Some(ToolChoice::None));
 }
 
@@ -444,7 +447,10 @@ async fn a_remark_is_sent_with_the_note_after_it_and_tools_still_offered() {
         panic!("expected exactly one model request");
     };
     // Listed as on every request, so the prompt stays cached.
-    assert_eq!(only.tools.len(), crate::tools::offered_tools(false).count());
+    assert_eq!(
+        only.tools.len(),
+        crate::tools::offered_tools(Default::default()).count()
+    );
     assert_eq!(only.tool_choice, Some(ToolChoice::Auto));
     let noted = Message::user(format!("{PROMPT}{REMARK_NOTE}"));
     assert_eq!(only.chat_history.iter().last(), Some(&noted));

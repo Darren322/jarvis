@@ -11,6 +11,7 @@ mod speech_to_text;
 mod telemetry;
 mod tts;
 mod wake_word;
+mod web_search;
 
 use std::{
     env, io,
@@ -31,6 +32,7 @@ pub use speech_to_text::SpeechToTextConfig;
 pub use telemetry::TelemetryConfig;
 pub use tts::{OptionalTtsConfig, TtsConfig, TtsEngine};
 pub use wake_word::WakeWordConfig;
+pub use web_search::SearchConfig;
 
 const DEFAULT_ARCHIVE_PATH: &str = "data/jarvis.sqlite3";
 
@@ -57,6 +59,8 @@ pub struct AppConfig {
     pub telemetry: Option<TelemetryConfig>,
     /// `None` when no folder of wake word models is named.
     pub wake_word: Option<WakeWordConfig>,
+    /// `None` when no SearXNG address is named.
+    pub web_search: Option<SearchConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +127,7 @@ impl AppConfig {
             code_questions: CodeQuestionsConfig::from_env(&current_dir),
             telemetry: TelemetryConfig::from_env(),
             wake_word: WakeWordConfig::from_env(&current_dir),
+            web_search: SearchConfig::from_env(),
         })
     }
 }

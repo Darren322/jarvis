@@ -15,6 +15,7 @@ use rig_agent::{
     Agent,
     agent::{AgentRunner, MultiTurnStreamItem, PromptResponse, StreamingResult},
     streaming::StreamedAssistantContent,
+    tool::ToolContext,
 };
 use rig_core::{
     completion::Document,
@@ -23,6 +24,7 @@ use rig_core::{
 use tokio::sync::mpsc;
 
 use crate::features::panel::ShownPanel;
+use crate::tools::{OptionalTools, calendar::SaidDate, web_search::SearchSentence};
 
 pub(crate) use error::AssistantError;
 pub(crate) use note_facts::FactExtractor;
@@ -149,9 +151,11 @@ impl ToolUse {
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
     agent: Agent,
-    /// Whether `agent` has the `calendar` tool, which only a configured
-    /// Calendar registers.
-    has_calendar: bool,
+    /// Which of the optional tools `agent` has.
+    optional: OptionalTools,
+    /// What `web_search` may send; set only on a copy made for one run (see
+    /// [`Self::for_search`]), so two runs cannot mix theirs up.
+    sentence: Option<SearchSentence>,
 }
 
 impl Assistant {
@@ -159,19 +163,46 @@ impl Assistant {
     pub(crate) fn new(agent: Agent) -> Self {
         Self {
             agent,
-            has_calendar: false,
+            optional: OptionalTools::default(),
+            sentence: None,
         }
     }
 
     /// Says that the agent also has the `calendar` tool
     /// (`tools::register_calendar`).
     pub(crate) fn with_calendar(mut self) -> Self {
-        self.has_calendar = true;
+        self.optional.calendar = true;
+        self
+    }
+
+    /// Says that the agent also has the `web_search` tool
+    /// (`tools::register_web_search`).
+    pub(crate) fn with_web_search(mut self) -> Self {
+        self.optional.web_search = true;
         self
     }
 
     pub(crate) fn has_calendar(&self) -> bool {
-        self.has_calendar
+        self.optional.calendar
+    }
+
+    pub(crate) fn optional_tools(&self) -> OptionalTools {
+        self.optional
+    }
+
+    /// This assistant for one run in which `web_search` may send `prompt`, what
+    /// Darren just said (web-search W3). `None` without the tool, or when he
+    /// said nothing besides Jarvis's name.
+    pub(crate) fn for_search(&self, prompt: &str) -> Option<Self> {
+        if !self.optional.web_search {
+            return None;
+        }
+        let sentence = SearchSentence::new(prompt)?;
+        Some(Self {
+            agent: self.agent.clone(),
+            optional: self.optional,
+            sentence: Some(sentence),
+        })
     }
 
     /// Run Rig's native multi-turn stream and forward only visible text.
@@ -311,6 +342,14 @@ impl Assistant {
         // recall messages ride inside that input history, so they are structurally
         // absent from the batch the session replays, without inspecting text.
         let request_history = request_history(facts, earlier_history, documents, latest_exchange);
+        // Typed values for the tools of this run alone; the model sees none.
+        let mut context = ToolContext::new();
+        if let Some(sentence) = &self.sentence {
+            context.insert(sentence.clone());
+        }
+        if let Some(date) = SaidDate::in_prompt(prompt) {
+            context.insert(date);
+        }
         // The notes, in order: the remark's, the screen's, the recall's.
         let asked = tools.prompt_for_model(prompt);
         let recall_note = match documents.len() {
@@ -331,11 +370,12 @@ impl Assistant {
         };
         self.agent
             .runner(prompt)
+            .tool_context(context)
             .history(request_history)
             .add_hook(observer.clone())
             .add_hook(JarvisPolicyHook {
                 tools,
-                has_calendar: self.has_calendar,
+                optional: self.optional,
                 later_prompt,
             })
             .max_turns(2)

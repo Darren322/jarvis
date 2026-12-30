@@ -271,6 +271,7 @@ fn every_tool_has_a_word_and_a_made_up_one_is_not_repeated() {
             ("cancel_timer", "Cancel timer"),
             ("list_timers", "Timers"),
             ("calendar", "Calendar"),
+            ("web_search", "Web search"),
         ]
     );
     assert_eq!(tool_word("delete_everything"), "Unknown tool");

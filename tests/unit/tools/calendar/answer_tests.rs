@@ -58,12 +58,8 @@ fn said(
         events: events.iter().collect(),
         has_more,
     };
-    answer(
-        &dates::asked(when, part, &now),
-        &found,
-        None,
-        now.time_zone(),
-    )
+    let asked = dates::asked(when, part, None, &now).expect("a date");
+    answer(&asked, &found, None, now.time_zone())
 }
 
 /// The answer to a search for "lunch" on `when` that found none by that name,
@@ -77,7 +73,7 @@ fn lunchless(when: When, held: &CalendarEvents) -> String {
         events: Vec::new(),
         has_more: held.has_more,
     };
-    let asked = dates::asked(when, None, &now);
+    let asked = dates::asked(when, None, None, &now).expect("a date");
     answer(&asked, &found, Some(held), now.time_zone())
 }
 

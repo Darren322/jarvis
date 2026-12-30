@@ -246,9 +246,18 @@ where
         presenter.notice(line)?;
     }
     let (sender, deltas) = mpsc::channel(TEXT_DELTA_QUEUE);
+    // What `web_search` may send (web-search W3, W4): what Darren just said, and
+    // only in a run that searches no memory. A run Jarvis starts has none of his.
+    let searching = match (recall, tools) {
+        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required) => {
+            assistant.for_search(prompt)
+        }
+        (RecallMode::Skip, ToolUse::Forbidden) | (RecallMode::Search(_), _) => None,
+    };
+    let answering = searching.as_ref().unwrap_or(assistant);
     let mut text = TextStream {
         response: Box::pin(
-            session.respond_stream(assistant, memory, recall, tools, panels, prompt, sender),
+            session.respond_stream(answering, memory, recall, tools, panels, prompt, sender),
         ),
         deltas,
         deltas_open: true,

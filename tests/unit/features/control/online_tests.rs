@@ -7,6 +7,7 @@ const fn switched_on(calendar: bool, code_questions: bool) -> CloudFeatures {
     CloudFeatures {
         calendar,
         code_questions,
+        web_search: false,
     }
 }
 
@@ -42,6 +43,15 @@ async fn the_answer_goes_by_a_check_made_for_it_and_names_only_what_is_configure
             Unreachable,
             switched_on(false, false),
             "No, sir. I have no network at all.",
+        ),
+        (
+            Unanswered,
+            CloudFeatures {
+                web_search: true,
+                ..BOTH
+            },
+            "No, sir. The network is there, but the internet is not. \
+             The calendar, web searches and code questions must wait.",
         ),
     ];
     for (reached, configured, line) in cases {

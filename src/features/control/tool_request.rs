@@ -254,8 +254,8 @@ const MONTHS: &[&str] = &[
     "december",
 ];
 
-/// The days of a month as speech-to-text may spell them, after "on the". The
-/// words before "first" in "twenty first" are [`NUMBER_WORDS`].
+/// The days of a month as speech-to-text may spell them, after "the" or a month.
+/// The words before "first" in "twenty first" are [`NUMBER_WORDS`].
 const DAY_ORDINALS: &[&str] = &[
     "first",
     "second",
@@ -332,7 +332,8 @@ const TIMES: &[&str] = &[
 
 /// Words that may stand beside [`TIMES`] in a phrase that says only when.
 const TIME_JOINERS: &[&str] = &[
-    "this", "next", "on", "in", "the", "at", "for", "coming", "later", "now", "please", "jarvis",
+    "this", "next", "on", "in", "of", "the", "at", "for", "coming", "later", "now", "please",
+    "jarvis",
 ];
 
 /// What a prompt built around "time to ..." or "time for ..." is.
@@ -384,7 +385,7 @@ fn is_a_calendar_question(sentence: &str) -> bool {
             break;
         }
     }
-    if asks_beyond_the_calendar(question) {
+    if asks_about_the_past(question) || names_a_year(question) {
         return false;
     }
     names_the_calendar(question)
@@ -408,38 +409,68 @@ fn is_a_calendar_question(sentence: &str) -> bool {
         || asks_how_it_looks(question)
 }
 
-/// Whether a forced call would do worse than leaving the model to answer. A time
-/// `calendar` cannot read, such as "next month", is not one: it says so itself.
-fn asks_beyond_the_calendar(words: &[String]) -> bool {
-    asks_about_the_past(words) || names_another_date(words)
-}
-
-/// "Did" asks what was said or done. "Was" and "were" are about the past, and
-/// with no "yesterday" to hand on, "when was my last meeting?" would be answered
-/// with the next one.
+/// Whether a forced call would do worse than leaving the model to answer, as
+/// `calendar` reads from today on. "Did" asks what was said or done. "Was" and
+/// "were" are about the past, and with no "yesterday" to hand on, "when was my
+/// last meeting?" would be answered with the next one. "Last March" would be
+/// answered with the coming one.
 fn asks_about_the_past(words: &[String]) -> bool {
     let has = |wanted: &str| words.iter().any(|word| word == wanted);
-    has("did") || (has("was") || has("were")) && !has("yesterday")
+    has("did")
+        || (has("was") || has("were")) && !has("yesterday")
+        || words.windows(2).any(|pair| {
+            let stretch = pair[1].as_str();
+            pair[0] == "last"
+                && (matches!(stretch, "week" | "weekend" | "month" | "year" | "may")
+                    || MONTHS.contains(&stretch))
+        })
 }
 
-/// A month, a date with a number, or last week or weekend: the model may pick a
-/// listed day and speak about the wrong one.
-fn names_another_date(words: &[String]) -> bool {
-    words
+/// A year such as 2028, which `calendar` takes none of: it would answer about the
+/// coming month or date. After "at", the number is a clock time.
+fn names_a_year(words: &[String]) -> bool {
+    let is_year = |word: &str| {
+        word.len() == 4
+            && (word.starts_with("19") || word.starts_with("20"))
+            && word.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    (0..words.len()).any(|at| is_year(&words[at]) && (at == 0 || words[at - 1] != "at"))
+}
+
+/// Whether the word at `at` says when: a day or a longer stretch, a month, or
+/// the number of a date.
+fn is_time_word(words: &[String], at: usize) -> bool {
+    let word = words[at].as_str();
+    TIMES.contains(&word)
+        || MONTHS.contains(&word)
+        || is_ordinal(word)
+        || is_the_month_may(words, at)
+        || is_day_number(words, at)
+}
+
+/// "May" after one of [`BEFORE_MAY`] or beside a number.
+fn is_the_month_may(words: &[String], at: usize) -> bool {
+    words[at] == "may"
+        && (words[..at]
+            .last()
+            .is_some_and(|before| BEFORE_MAY.contains(&before.as_str()) || is_number(before))
+            || words.get(at + 1).is_some_and(|after| is_number(after)))
+}
+
+/// A date's number with no ending, or spelled out. It is one only after "the" or
+/// beside a month: "my first meeting" is no date.
+fn is_day_number(words: &[String], at: usize) -> bool {
+    let is_month = |word: &String| MONTHS.contains(&word.as_str()) || word == "may";
+    if !is_number(&words[at]) && !DAY_ORDINALS.contains(&words[at].as_str()) {
+        return false;
+    }
+    // "The twenty first" has a number between.
+    words[..at]
         .iter()
-        .any(|word| MONTHS.contains(&word.as_str()) || is_ordinal(word))
-        || words.windows(2).any(|pair| {
-            let (first, second) = (pair[0].as_str(), pair[1].as_str());
-            first == "last" && matches!(second, "week" | "weekend")
-                || second == "may" && (BEFORE_MAY.contains(&first) || is_number(first))
-                || first == "may" && is_number(second)
-        })
-        // Only after "on the": "my first meeting" is no date.
-        || words.windows(3).any(|three| {
-            three[0] == "on"
-                && three[1] == "the"
-                && (is_number(&three[2]) || DAY_ORDINALS.contains(&three[2].as_str()))
-        })
+        .rev()
+        .find(|word| !NUMBER_WORDS.contains(&word.as_str()))
+        .is_some_and(|before| before == "the" || is_month(before))
+        || words.get(at + 1).is_some_and(is_month)
 }
 
 /// "5th", "22nd".
@@ -498,8 +529,9 @@ fn names_the_calendar(words: &[String]) -> bool {
         })
 }
 
+/// Whether `words` name a day, a longer stretch, a month or a date.
 fn names_a_day(words: &[String]) -> bool {
-    words.iter().any(|word| TIMES.contains(&word.as_str()))
+    (0..words.len()).any(|at| is_time_word(words, at))
 }
 
 fn says_only_when(words: &[String]) -> bool {
@@ -508,9 +540,7 @@ fn says_only_when(words: &[String]) -> bool {
 
 /// Whether `words` are none at all, or only say when.
 fn adds_only_when(words: &[String]) -> bool {
-    words
-        .iter()
-        .all(|word| TIMES.contains(&word.as_str()) || TIME_JOINERS.contains(&word.as_str()))
+    (0..words.len()).all(|at| TIME_JOINERS.contains(&words[at].as_str()) || is_time_word(words, at))
 }
 
 fn names_an_event(words: &[String]) -> bool {
@@ -527,9 +557,8 @@ fn asks_how_it_looks(words: &[String]) -> bool {
     let asks = words
         .first()
         .is_some_and(|first| first == "what" || first == "how");
-    let about_my_time = words
-        .windows(2)
-        .any(|pair| pair[0] == "my" && (pair[1] == "day" || TIMES.contains(&pair[1].as_str())));
+    let about_my_time = (1..words.len())
+        .any(|at| words[at - 1] == "my" && (words[at] == "day" || is_time_word(words, at)));
     let like = words
         .iter()
         .any(|word| matches!(word.as_str(), "look" | "looks" | "looking" | "like"));

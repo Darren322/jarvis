@@ -1260,6 +1260,62 @@ async fn a_follow_up_to_a_calendar_answer_saves_only_darrens_words() {
     remove_archive(&path);
 }
 
+/// Web-search 01: a price or an opening hour is out of date soon, and a stranger
+/// wrote it. Neither the answer nor one that may repeat it is saved.
+#[tokio::test]
+async fn an_answer_from_the_web_and_its_follow_up_save_only_darrens_words() {
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call("call-1", "web_search", json!({})),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        answer("The palace costs 3,000 won."),
+        answer("3,000 won, sir."),
+    ]);
+    let builder = crate::tools::register(
+        AgentBuilder::new(model),
+        crate::features::panel::channel().0,
+        crate::features::timers::channel().0,
+        Default::default(),
+    );
+    let search = crate::clients::web_search::WebSearch::new(&crate::config::SearchConfig {
+        url: "http://127.0.0.1:9".to_owned(),
+    })
+    .expect("a local address");
+    let builder = crate::tools::register_web_search(
+        builder,
+        search,
+        crate::features::panel::channel().0,
+        crate::features::internet::InternetHandle::without_a_monitor(
+            crate::clients::internet::Reach::Answered,
+        )
+        .await,
+    );
+    let assistant = Assistant::new(builder.build()).with_web_search();
+    let (mut session, path) = open_session().await;
+
+    // No sentence is given to this run, so nothing is searched for.
+    session
+        .respond(&assistant, "What does the palace cost?")
+        .await;
+    session.respond(&assistant, "How much was that?").await;
+
+    drop(session);
+    assert_eq!(
+        saved_rows(
+            &path,
+            "SELECT t.user_text, m.conversation_text FROM memories m
+             JOIN sources s ON s.id = m.source_id JOIN turns t ON t.id = s.turn_id
+             ORDER BY m.id",
+        ),
+        [
+            ["What does the palace cost?", "user"],
+            ["How much was that?", "user"],
+        ]
+    );
+    remove_archive(&path);
+}
+
 /// A reminder has no source to carry its links, so its place in the history has
 /// to remember what its answer was built on.
 #[tokio::test]

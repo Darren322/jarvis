@@ -55,7 +55,8 @@ fn read_at(at: &str, events: Vec<CalendarEvent>) -> LastRead {
 }
 
 fn told(read: &LastRead, when: When, part: Option<DayPart>, about: Option<&str>) -> Option<String> {
-    answer(read, about, &dates::asked(when, part, &now()), &now())
+    let asked = dates::asked(when, part, None, &now()).expect("a date");
+    answer(read, about, &asked, &now())
 }
 
 /// The events of a normal day and the next, as read this morning.

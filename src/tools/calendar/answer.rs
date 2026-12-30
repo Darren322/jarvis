@@ -5,12 +5,12 @@
 //! stranger (calendar Q5): each is made one short line and marked as a name.
 
 use jiff::{
-    Timestamp, Zoned,
+    Timestamp, ToSpan, Zoned,
     civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
 
-use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD};
+use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, Range, at};
 use crate::clients::google_calendar::{CalendarEvent, CalendarEvents, EventTime};
 use crate::features::control::words;
 
@@ -87,6 +87,18 @@ fn is_plural_of(plural: &str, one: &str) -> bool {
 /// The events whose title holds `about`.
 pub(super) fn named<'a>(events: &'a [CalendarEvent], about: &About) -> Vec<&'a CalendarEvent> {
     events.iter().filter(|event| about.matches(event)).collect()
+}
+
+/// Whether any of an event is in `range`, as Google lists them.
+pub(super) fn overlaps(when: EventTime, range: Range, zone: &TimeZone) -> bool {
+    let (start, end) = match when {
+        EventTime::Timed { start, end } => (start, end),
+        EventTime::WholeDays { first, last } => (
+            at(first, 0, zone),
+            at(last.saturating_add(1.day()), 0, zone),
+        ),
+    };
+    end > range.from && start < range.to
 }
 
 /// The next event that has not started. One asked for by name also counts while

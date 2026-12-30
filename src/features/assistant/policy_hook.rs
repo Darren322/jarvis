@@ -1,6 +1,6 @@
 use crate::features::assistant::ToolUse;
 use crate::features::assistant::policy::{PolicyTurn, validate_turn};
-use crate::tools::offered_tools;
+use crate::tools::{OptionalTools, offered_tools};
 use rig_agent::agent::{
     CompletionCallAction, InvalidToolCallAction, ModelTurnAction, RequestPatch, hook::AgentHook,
 };
@@ -8,8 +8,8 @@ use rig_core::message::{Message, ToolChoice};
 
 pub(super) struct JarvisPolicyHook {
     pub(super) tools: ToolUse,
-    /// Whether the agent has the `calendar` tool.
-    pub(super) has_calendar: bool,
+    /// Which of the optional tools the agent has.
+    pub(super) optional: OptionalTools,
     /// Set when the prompt carries the screen note: the prompt as the second
     /// request sends it instead, and its place in that request's history. The
     /// run may have closed or replaced the Panel by then.
@@ -38,7 +38,7 @@ impl AgentHook for JarvisPolicyHook {
                     ToolUse::Forbidden => ToolChoice::None,
                 };
                 let patch = RequestPatch::new()
-                    .active_tools(offered_tools(self.has_calendar))
+                    .active_tools(offered_tools(self.optional))
                     .tool_choice(choice);
                 CompletionCallAction::patch(patch)
             }
@@ -49,7 +49,7 @@ impl AgentHook for JarvisPolicyHook {
             // conversation, about 10 s). `ToolChoice::None` is what forbids a call.
             2 => {
                 let mut patch = RequestPatch::new()
-                    .active_tools(offered_tools(self.has_calendar))
+                    .active_tools(offered_tools(self.optional))
                     .tool_choice(ToolChoice::None);
                 if let Some((at, prompt)) = &self.later_prompt {
                     let mut history = event.history.to_vec();

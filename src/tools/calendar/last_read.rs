@@ -1,11 +1,11 @@
 //! The answer when Google cannot be reached, from the last list that was read
 //! (offline 01, N5). The list is old, so the answer opens with when it was read.
 
-use jiff::{Timestamp, ToSpan, Zoned, tz::TimeZone};
+use jiff::{Timestamp, Zoned, tz::TimeZone};
 
 use super::answer::{self, About, Found, Scope};
-use super::dates::{Asked, Range, at};
-use crate::clients::google_calendar::{CalendarEvent, CalendarEvents, EventTime};
+use super::dates::{Asked, Range};
+use crate::clients::google_calendar::{CalendarEvent, CalendarEvents};
 use crate::features::event_warnings::{LastRead, spoken};
 
 /// `9:12`, as it is said.
@@ -53,19 +53,9 @@ pub(super) fn answer(
 
 /// The events of `events` that are in `range`, as Google would list them.
 fn within(events: &[CalendarEvent], range: Range, zone: &TimeZone) -> CalendarEvents {
-    let is_within = |event: &&CalendarEvent| {
-        let (start, end) = match event.when {
-            EventTime::Timed { start, end } => (start, end),
-            EventTime::WholeDays { first, last } => (
-                at(first, 0, zone),
-                at(last.saturating_add(1.day()), 0, zone),
-            ),
-        };
-        end > range.from && start < range.to
-    };
     let events = events
         .iter()
-        .filter(is_within)
+        .filter(|event| answer::overlaps(event.when, range, zone))
         .map(|event| CalendarEvent {
             title: event.title.clone(),
             place: event.place.clone(),

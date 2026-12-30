@@ -17,10 +17,11 @@ use crate::clients::{
     local_llm::LocalLlm,
     remote_embeddings::RemoteEmbeddings,
     speech_to_text::SpeechToText,
+    web_search::WebSearch,
 };
 use crate::config::{
     AppConfig, BoardConfig, CalendarConfig, CueConfig, CueVolume, OptionalTtsConfig, OrbConfig,
-    PanelConfig, TtsConfig, WakeWordConfig,
+    PanelConfig, SearchConfig, TtsConfig, WakeWordConfig,
 };
 use crate::error_chain::error_chain;
 use crate::features::{
@@ -140,18 +141,32 @@ impl App {
         // One login, for the tool and for the menu on the screen.
         let calendar = config.calendar.as_ref().map(open_calendar);
         let (calendar_read, _) = watch::channel(None);
-        let assistant = match &calendar {
-            Some(access) => {
-                let builder = tools::register_calendar(
-                    builder,
-                    access.clone(),
-                    panels.clone(),
-                    calendar_read.subscribe(),
-                );
-                Assistant::new(builder.build()).with_calendar()
-            }
-            None => Assistant::new(builder.build()),
+        let builder = match &calendar {
+            Some(access) => tools::register_calendar(
+                builder,
+                access.clone(),
+                panels.clone(),
+                calendar_read.subscribe(),
+            ),
+            None => builder,
         };
+        let (internet, monitor) = internet::channel(InternetCheck::new(INTERNET_ADDRESSES));
+        // Registered last: see `tools::register_web_search`.
+        let search = config.web_search.as_ref().and_then(open_web_search);
+        let has_web_search = search.is_some();
+        let builder = match search {
+            Some(search) => {
+                tools::register_web_search(builder, search, panels.clone(), internet.clone())
+            }
+            None => builder,
+        };
+        let mut assistant = Assistant::new(builder.build());
+        if calendar.is_some() {
+            assistant = assistant.with_calendar();
+        }
+        if has_web_search {
+            assistant = assistant.with_web_search();
+        }
         let listener = match &config.speech_to_text {
             Some(stt) => Some(Listener::new(
                 Recorder::new(&stt.capture_device, CAPTURE_PROGRAM),
@@ -160,14 +175,14 @@ impl App {
             None => None,
         };
 
-        let (internet, monitor) = internet::channel(InternetCheck::new(INTERNET_ADDRESSES));
         let code_questions =
             CodeQuestions::open(config.code_questions.as_ref()).with_internet(internet.clone());
         if let Some(error) = code_questions.setup_error() {
             eprintln!("Warning: code questions are off: {}", error_chain(error));
         }
-        // With nothing that needs the cloud, nothing is sent out of the house
-        // unless Darren asks whether he is online.
+        // With nothing that needs the cloud all the time, nothing is sent out of
+        // the house unless Darren asks whether he is online, or a web search of
+        // his finds nothing or fails: the search then checks once.
         let monitor = if calendar.is_some() || code_questions.is_ready() {
             monitor
         } else {
@@ -691,6 +706,14 @@ impl App {
             );
         }
     }
+}
+
+/// Web search is optional: an address that cannot be used is one warning, and
+/// there is then no tool.
+fn open_web_search(config: &SearchConfig) -> Option<WebSearch> {
+    WebSearch::new(config)
+        .inspect_err(|error| eprintln!("Warning: web search is off: {}", error_chain(error)))
+        .ok()
 }
 
 /// The calendar is optional: a login that cannot be used is one warning, and the

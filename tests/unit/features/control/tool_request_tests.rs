@@ -301,8 +301,8 @@ fn a_question_that_names_no_event_noun_or_day_may_still_be_one() {
     }
 }
 
-/// The tool answers these with one sentence on what it can look at, in place of
-/// Gemma saying that it has no calendar.
+/// The tool answers these, or says what it can look at, in place of Gemma saying
+/// that it has no calendar.
 #[test]
 fn a_question_about_yesterday_a_month_or_a_year_is_one() {
     for prompt in [
@@ -320,36 +320,83 @@ fn a_question_about_yesterday_a_month_or_a_year_is_one() {
     }
 }
 
+/// The tool reads any month or date from today on (calendar 09, M1 to M5).
+#[test]
+fn a_question_about_a_month_or_a_date_is_one() {
+    for prompt in [
+        "What's on my calendar next month?",
+        "What do I have in March?",
+        "Am I free on January 5th?",
+        "What's on the 20th?",
+        "Do I have anything on Friday the 8th?",
+        // A month.
+        "What's on in December?",
+        "What am I doing this month?",
+        "What does my December look like?",
+        "Do I have any appointments in January?",
+        "Do I have any appointments in May?",
+        "What's on my calendar for March?",
+        "What's on for May?",
+        // A date with a number, as speech-to-text may put it.
+        "Am I free on May 5?",
+        "Am I free on 5 May?",
+        "Anything on 5 January?",
+        "What's on January the 5th?",
+        "What do I have on the 5th of January?",
+        "Do I have a meeting on the 5th of January?",
+        "Do I have a meeting on 5 January?",
+        "What's on my calendar on the 22nd?",
+        "When is my meeting on the 1st?",
+        "When is my meeting on the 3rd?",
+        "Do I have a meeting on the fifth?",
+        "Do I have a meeting on the thirtieth?",
+        "Do I have a meeting on the 5?",
+        "What's on the twentieth?",
+        "Is there anything on the twenty-first?",
+        "Am I free on the 31st of December?",
+        "What's on the 5?",
+        "When is the dentist in March?",
+        "Where is my car service on the 20th?",
+        // A clock time, not a year.
+        "Do I have a meeting at 1900?",
+    ] {
+        assert!(asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
 /// A forced call here could answer about another day, or give a next event for
 /// a past one. "Did" asks what was said, which memory answers.
 #[test]
-fn a_question_about_the_past_or_another_date_is_left_to_the_model() {
+fn a_question_about_the_past_is_left_to_the_model() {
     for prompt in [
-        // The past, with no "yesterday" to hand on.
+        // With no "yesterday" to hand on.
         "When was my last meeting?",
         "What was my week like?",
         "When were my exams?",
         "When did I mention the party?",
         "When did I say my meeting was yesterday?",
-        // One step from a day or week that the tool can read.
+        "What did I do last month?",
+        // The tool reads from today on, so it would answer about the coming one.
         "What's on my schedule last week?",
         "What's on my calendar last weekend?",
         "Am I free last weekend?",
-        // A month, or a date with a number.
-        "Do I have a meeting on the 5th of January?",
-        "Do I have a meeting on 5 January?",
-        "Do I have any appointments in January?",
-        "Do I have any appointments in May?",
-        "Is my exam on May 5?",
-        "What's on my calendar for March?",
-        "What's on my calendar on the 22nd?",
-        "When is my meeting on the 1st?",
-        "When is my meeting on the 3rd?",
-        // A date as speech-to-text may spell it, or without its ending.
-        "Do I have a meeting on the fifth?",
-        "Do I have a meeting on the twenty-first?",
-        "Do I have a meeting on the thirtieth?",
-        "Do I have a meeting on the 5?",
+        "What's on my calendar last month?",
+        "Do I have any meetings last year?",
+        "What's on my calendar last March?",
+        "Do I have any appointments last May?",
+    ] {
+        assert!(!asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+/// The tool takes no year, so it would answer about the coming month or date.
+#[test]
+fn a_question_that_says_a_year_is_left_to_the_model() {
+    for prompt in [
+        "What's on my calendar in March 2025?",
+        "Do I have a meeting on 5 January 2028?",
+        "What's on in March 2028?",
+        "Am I free in 1999?",
     ] {
         assert!(!asks_the_calendar(prompt), "{prompt}");
     }
@@ -403,6 +450,18 @@ fn a_prompt_that_only_sounds_like_one_is_not_a_calendar_question() {
         "When is the dentist open?",
         "When is the doctor in?",
         "When is Doctor Who on?",
+        // M7, and other words that are a month or a date only elsewhere.
+        "May I ask you something?",
+        "Am I free, may I ask?",
+        "What do I have to march for?",
+        "What's on the second floor?",
+        "What's on the first channel?",
+        "What's on the 5 o'clock news?",
+        "Do I have anything in the second drawer?",
+        "What's on channel 5?",
+        // No opening asks it this way.
+        "Is my exam on May 5?",
+        "Do I have the first one?",
     ] {
         assert!(!asks_the_calendar(prompt), "{prompt}");
     }

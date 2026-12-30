@@ -57,12 +57,14 @@ fn screen_at(
         events: events.iter().collect(),
         has_more,
     };
-    panel(&dates::asked(when, part, &now), &found, &now)
+    let asked = dates::asked(when, part, None, &now).expect("a date");
+    panel(&asked, &found, &now)
 }
 
 fn calendar_of(screen: Screen) -> CalendarPanel {
     match screen {
         Screen::Told(calendar) | Screen::Quiet(calendar) => calendar,
+        Screen::Month(month) => panic!("expected the calendar, got {month:?}"),
     }
 }
 

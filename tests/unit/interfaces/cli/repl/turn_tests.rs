@@ -1100,3 +1100,129 @@ fn a_session_without_timers_never_proposes() {
     assert_eq!(proposal.newly_proposed(), None);
     assert!(!proposal.is_proposed());
 }
+
+// ---- web search (web-search 01) ----------------------------------------------------------
+
+const SEARCH_PROMPT: &str = "What can I do in Korea?";
+const PRIVATE_FACT: &str = "My passport number is A1234567.";
+
+/// Runs one prompt with `web_search` on a fake server, a saved fact and a model
+/// that calls the tool with that fact as its `query`. Returns what the server was
+/// searched for, and the model's requests.
+async fn search_run(
+    said: &str,
+    recall: RecallMode,
+    tools: ToolUse,
+) -> (Vec<String>, Vec<CompletionRequest>) {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(
+            r#"{"results":[{"title":"Seoul","url":"https://example.com/","content":"Palaces."}]}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call(
+                "call-1",
+                "web_search",
+                rig_core::serde_json::json!({ "query": PRIVATE_FACT }),
+            ),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        vec![
+            MockStreamEvent::text("Palaces, sir."),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+    ]);
+    let search = crate::clients::web_search::WebSearch::new(&crate::config::SearchConfig {
+        url: server.uri(),
+    })
+    .expect("a loopback address");
+    let builder = crate::tools::register(
+        AgentBuilder::new(model.clone()),
+        crate::features::panel::channel().0,
+        crate::features::timers::channel().0,
+        Default::default(),
+    );
+    let builder = crate::tools::register_web_search(
+        builder,
+        search,
+        crate::features::panel::channel().0,
+        crate::features::internet::InternetHandle::not_yet_checked(),
+    );
+    let assistant = Assistant::new(builder.build()).with_web_search();
+    let archive_dir = tempfile::tempdir().expect("temporary archive directory should open");
+    let mut session = ConversationSession::new(archive_dir.path().join("conversation.sqlite3"));
+    assert!(session.reset().await.is_ok());
+    session
+        .facts_repository()
+        .expect("an archive is open")
+        .insert(PRIVATE_FACT, crate::storage::FactOrigin::Stated)
+        .await
+        .expect("the fact is saved");
+    let (_writer, reader) = tokio::io::duplex(64);
+    let mut input = InputReader::new(BufReader::new(reader));
+    let mut presenter = LoggingPresenter {
+        log: Log::default(),
+        fail_on_delta: false,
+    };
+
+    run_prompt(
+        &assistant,
+        &mut session,
+        None,
+        &mut presenter,
+        &mut input,
+        &mut Taps::none(),
+        None::<&mut ScriptedSpeech>,
+        &mut WarmupTask::default(),
+        PromptRequest {
+            text: said,
+            recall,
+            filler: None,
+            timers: None,
+            tools,
+            panels: &crate::features::panel::channel().0,
+        },
+    )
+    .await
+    .expect("the prompt should run");
+
+    let searched = server
+        .received_requests()
+        .await
+        .expect("recorded")
+        .iter()
+        .flat_map(|request| request.url.query_pairs())
+        .filter(|(name, _)| name != "format")
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    (searched, model.requests())
+}
+
+#[tokio::test]
+async fn a_prompt_sends_the_sentence_alone_while_the_facts_are_in_the_model_request() {
+    for tools in [ToolUse::Offered, ToolUse::Remark, ToolUse::Required] {
+        let said = format!("Hey Jarvis, {SEARCH_PROMPT}");
+
+        let (searched, requests) = search_run(&said, RecallMode::Skip, tools).await;
+
+        assert_eq!(searched, [format!("q={SEARCH_PROMPT}")], "{tools:?}");
+        assert!(format!("{:?}", requests[0].chat_history).contains(PRIVATE_FACT));
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_searches_memory_and_a_run_jarvis_starts_send_nothing() {
+    for (recall, tools) in [
+        (RecallMode::Search(Speaker::Darren), ToolUse::Offered),
+        (RecallMode::Search(Speaker::Jarvis), ToolUse::Required),
+        (RecallMode::Skip, ToolUse::Forbidden),
+    ] {
+        let (searched, _requests) = search_run(SEARCH_PROMPT, recall, tools).await;
+
+        assert_eq!(searched, Vec::<String>::new(), "{recall:?} {tools:?}");
+    }
+}

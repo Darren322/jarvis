@@ -31,6 +31,7 @@ use crate::interfaces::cli::input::{
 };
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{Speaker, StorageError, TurnId};
+use crate::tools::OptionalTools;
 
 mod code_question;
 mod idle;
@@ -628,6 +629,7 @@ where
                         let configured = CloudFeatures {
                             calendar: assistant.has_calendar(),
                             code_questions: code.is_ready(),
+                            web_search: assistant.optional_tools().web_search,
                         };
                         let answer = control::online(internet, configured).await;
                         presenter.notice(answer.text())?;
@@ -820,7 +822,7 @@ where
                                 recall,
                                 filler: next_filler(recall, &mut filler_position),
                                 timers: timers.as_ref().map(|link| &link.handle),
-                                tools: tool_use(&prompt, recall, assistant.has_calendar()),
+                                tools: tool_use(&prompt, recall, assistant.optional_tools()),
                                 panels,
                             },
                         )
@@ -960,14 +962,15 @@ async fn reset_conversation(
     memory_control.clear();
 }
 
-/// What a prompt from Darren may do with tools. A calendar question forces a call
-/// only when there is a calendar tool to call, and never when the run searches
-/// memory: "did I tell you when my dentist appointment is?" is answered from
-/// that (calendar 03).
-fn tool_use(prompt: &str, recall: RecallMode, has_calendar: bool) -> ToolUse {
-    let asks_the_calendar =
-        has_calendar && matches!(recall, RecallMode::Skip) && control::asks_the_calendar(prompt);
-    if asks_the_calendar || control::must_call_tool(prompt) {
+/// What a prompt from Darren may do with tools. A calendar question or a request
+/// to search the web forces a call only when there is such a tool to call, and
+/// never when the run searches memory: "did I tell you when my dentist
+/// appointment is?" is answered from that (calendar 03).
+fn tool_use(prompt: &str, recall: RecallMode, optional: OptionalTools) -> ToolUse {
+    let skips_memory = matches!(recall, RecallMode::Skip);
+    let asks_the_calendar = optional.calendar && skips_memory && control::asks_the_calendar(prompt);
+    let asks_to_search = optional.web_search && skips_memory && control::asks_to_search(prompt);
+    if asks_the_calendar || asks_to_search || control::must_call_tool(prompt) {
         ToolUse::Required
     } else if control::is_time_remark(prompt) {
         ToolUse::Remark

@@ -14,7 +14,7 @@ use orb_protocol::{
 };
 
 use super::answer::{Found, Scope, ends_on, one_line};
-use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, Range, first_of, neighbour};
+use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, MONTH_FORMAT, Range, first_of, neighbour};
 use crate::clients::google_calendar::{CalendarEvent as Event, EventTime};
 
 /// With fewer, a question about one event opens no Panel, and a question about
@@ -24,21 +24,24 @@ const MIN_EVENTS_ON_SCREEN: usize = 2;
 const UNTITLED: &str = "Busy";
 /// `2:00 PM`
 const CLOCK_FORMAT: &str = "%-I:%M %p";
-/// `December 2026`
-const MONTH_FORMAT: &str = "%B %Y";
 
-/// A calendar to open. The two differ only in what the model is told.
+/// A calendar to open.
 pub(super) enum Screen {
     /// Two events or more: the answer says that the list is on the screen.
     Told(CalendarPanel),
     /// Fewer: it opens, and the model reads what it would without it.
     Quiet(CalendarPanel),
+    /// The page of a whole month. The answer says it is on the screen, however
+    /// few events the month has.
+    Month(MonthPanel),
 }
 
 impl Screen {
-    pub(super) fn into_calendar(self) -> CalendarPanel {
+    /// `None` for the page of a month.
+    pub(super) fn into_calendar(self) -> Option<CalendarPanel> {
         match self {
-            Self::Told(calendar) | Self::Quiet(calendar) => calendar,
+            Self::Told(calendar) | Self::Quiet(calendar) => Some(calendar),
+            Self::Month(_) => None,
         }
     }
 }
@@ -105,8 +108,8 @@ fn calendar(
     CalendarPanel::new(view, title, days, has_more).ok()
 }
 
-/// The whole of `month` (calendar 08), from the events read of it. `None` only
-/// if a limit is broken.
+/// The whole of `month` (calendar 08), from the events read of it, for the menu
+/// and for a question about a month. `None` only if a limit is broken.
 pub(super) fn month_panel(
     month: CalendarMonth,
     events: &[Event],

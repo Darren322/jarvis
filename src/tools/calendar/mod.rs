@@ -4,6 +4,7 @@
 mod answer;
 mod dates;
 mod last_read;
+mod said_date;
 mod screen;
 
 use std::{future::Future, sync::Arc, time::Duration};
@@ -21,6 +22,7 @@ use crate::features::panel::{PanelHandle, Showing};
 pub(crate) use answer::one_line;
 use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
+pub(crate) use said_date::SaidDate;
 use screen::Screen;
 
 /// The longest one call waits in all, over every read it makes. The client's own
@@ -28,9 +30,13 @@ use screen::Screen;
 const CALL_DEADLINE: Duration = Duration::from_secs(12);
 /// Added to the answer once two events or more are on a connected screen.
 const SCREEN_NOTE: &str = "The list is on the screen.";
-/// The answer about a time that is not on the list, such as last week or a month.
-const UNLISTED_WHEN: &str = "Tell the user: \"I can only look at today, the coming days, \
-                             this week and next week.\"";
+/// Added to the answer once a month's page is on a connected screen.
+const MONTH_NOTE: &str = "The month is on the screen.";
+/// The answer about a time that is not on the list, such as last week.
+const UNLISTED_WHEN: &str = "Tell the user: \"I can only look ahead: today and the coming days, \
+                             weeks and months.\"";
+/// The answer about a day and a month that make no date.
+const NO_SUCH_DATE: &str = "Tell the user: \"There is no such date.\"";
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +46,9 @@ pub struct CalendarArgs {
     pub when: Option<When>,
     #[serde(default, deserialize_with = "dates::listed_part")]
     pub part: Option<DayPart>,
+    /// The day of the month of a date. Never from the model: see [`SaidDate`].
+    #[serde(skip)]
+    pub day: Option<i8>,
     /// The main word of one named event.
     #[serde(default)]
     pub about: Option<String>,
@@ -264,7 +273,7 @@ async fn read_week(
         events: read.events.iter().collect(),
         has_more: read.has_more,
     };
-    Ok(screen::panel(&asked, &found, now).map(Screen::into_calendar))
+    Ok(screen::panel(&asked, &found, now).and_then(Screen::into_calendar))
 }
 
 /// Reads the calendar. It changes nothing, so it needs no approval.
@@ -298,7 +307,9 @@ impl CalendarTool {
         let Some(when) = args.when else {
             return Ok(UNLISTED_WHEN.to_owned());
         };
-        let asked = dates::asked(when, args.part, now);
+        let Ok(asked) = dates::asked(when, args.part, args.day, now) else {
+            return Ok(NO_SUCH_DATE.to_owned());
+        };
         let answer = within_call_deadline(async {
             let answer = read_answer(client, &args, &asked, now).await?;
             Ok(self.with_screen(answer).await)
@@ -334,16 +345,18 @@ impl CalendarTool {
         }
     }
 
-    /// Opens the calendar, and says so only when a list of events is on a
-    /// screen. A panel that cannot be shown does not fail the call.
+    /// Opens the calendar, and says so only when a list of events or a month's
+    /// page is on a screen. A panel that cannot be shown does not fail the call.
     async fn with_screen(&self, answer: Answer) -> String {
         let Answer { mut text, screen } = answer;
-        let (calendar, note) = match screen {
-            Some(Screen::Told(calendar)) => (calendar, Some(SCREEN_NOTE)),
-            Some(Screen::Quiet(calendar)) => (calendar, None),
+        let (showing, note) = match screen {
+            Some(Screen::Told(calendar)) => {
+                (self.panels.show_calendar(calendar).await, Some(SCREEN_NOTE))
+            }
+            Some(Screen::Quiet(calendar)) => (self.panels.show_calendar(calendar).await, None),
+            Some(Screen::Month(page)) => (self.panels.show_month(page).await, Some(MONTH_NOTE)),
             None => return text,
         };
-        let showing = self.panels.show_calendar(calendar).await;
         if let Some(note) = note
             && matches!(showing, Ok(Showing::OnScreen))
         {
@@ -354,8 +367,8 @@ impl CalendarTool {
     }
 }
 
-/// Reads what `args` needs and writes the answer. A search by name, and the
-/// next event, read more than a listing does, and filter here (calendar P2).
+/// Reads what `args` needs and writes the answer. A search by name, the next
+/// event and a month read more than a listing does, and filter here (calendar P2).
 async fn read_answer(
     client: &GoogleCalendar,
     args: &CalendarArgs,
@@ -380,6 +393,9 @@ async fn read_answer(
     }
 
     let Some(named) = about else {
+        if let Some(month) = asked.month {
+            return month_answer(client, asked, month, now).await;
+        }
         let read = client.events(range.from, range.to).await?;
         let found = Found {
             scope: Scope::Range,
@@ -414,6 +430,34 @@ async fn read_answer(
     Ok(Answer::new(asked, &found, Some(&read), now))
 }
 
+/// The answer about a whole month, up to 100 events so the count is true. The
+/// whole month is read for its page; the answer is about what `asked` covers,
+/// which for the month that is on starts now.
+async fn month_answer(
+    client: &GoogleCalendar,
+    asked: &Asked,
+    month: CalendarMonth,
+    now: &Zoned,
+) -> Result<Answer, CalendarError> {
+    let zone = now.time_zone();
+    let whole = dates::month_range(month, zone);
+    let read = client.events_to_search(whole.from, whole.to).await?;
+    let found = Found {
+        scope: Scope::Range,
+        about: None,
+        events: read
+            .events
+            .iter()
+            .filter(|event| answer::overlaps(event.when, asked.range, zone))
+            .collect(),
+        has_more: read.has_more,
+    };
+    Ok(Answer {
+        text: answer::answer(asked, &found, None, zone),
+        screen: screen::month_panel(month, &read.events, read.has_more, now).map(Screen::Month),
+    })
+}
+
 async fn within_call_deadline<T>(
     call: impl Future<Output = Result<T, CalendarToolError>>,
 ) -> Result<T, CalendarToolError> {
@@ -430,13 +474,14 @@ impl Tool for CalendarTool {
     type Error = CalendarToolError;
 
     fn description(&self) -> String {
-        // Measured on the real model (calendar 03); do not reword without
-        // measuring again.
+        // Measured on the real model (calendar 03), but for the last two
+        // sentences; do not reword without measuring again.
         "Reads the user's calendar. Use it for any question about events, meetings, \
          appointments, plans, the schedule or being free or busy, such as \"what's on today?\" \
          or \"am I free on Friday?\". Give `when`: the day or week asked about, or `next_event` \
          for what comes next or when one named event is. Give `part` only when the user names a \
-         part of the day. Give `about` only when the user names one event, with its main word."
+         part of the day. Give `about` only when the user names one event, with its main word. \
+         `when` may also be a month."
             .to_string()
     }
 
@@ -449,7 +494,9 @@ impl Tool for CalendarTool {
                     "enum": [
                         "today", "tonight", "tomorrow", "monday", "tuesday", "wednesday",
                         "thursday", "friday", "saturday", "sunday", "this_weekend",
-                        "next_weekend", "this_week", "next_week", "next_event"
+                        "next_weekend", "this_week", "next_week", "this_month", "next_month",
+                        "january", "february", "march", "april", "may", "june", "july",
+                        "august", "september", "october", "november", "december", "next_event"
                     ],
                     "description": "The day or week asked about, or next_event."
                 },
@@ -476,9 +523,12 @@ impl Tool for CalendarTool {
 
     async fn call(
         &self,
-        _context: &mut ToolContext,
-        args: Self::Args,
+        context: &mut ToolContext,
+        mut args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        if let Some(date) = context.get::<SaidDate>() {
+            date.put_in(&mut args);
+        }
         self.answer_at(&Zoned::now(), args).await
     }
 }

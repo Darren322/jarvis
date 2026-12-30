@@ -8,11 +8,13 @@ use rig_core::{
 };
 
 use super::{
-    ALLOWED_TOOLS, ToolAccess,
+    ALLOWED_TOOLS, OptionalTools, ToolAccess,
     calendar::{CalendarAccess, CalendarFailure},
-    offered_tools, register, register_calendar,
+    offered_tools, register, register_calendar, register_web_search,
 };
-use crate::features::{panel, timers};
+use crate::clients::web_search::WebSearch;
+use crate::config::SearchConfig;
+use crate::features::{internet::InternetHandle, panel, timers};
 
 /// Runs one turn with no Jarvis policy attached, so the request lists every
 /// tool registered with Rig rather than only the allowed ones.
@@ -30,11 +32,21 @@ async fn registered_tools_match_the_allowed_list() {
         Default::default(),
     );
     let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
-    let agent = register_calendar(
+    let builder = register_calendar(
         builder,
         access,
         panel::channel().0,
         tokio::sync::watch::channel(None).1,
+    );
+    let search = WebSearch::new(&SearchConfig {
+        url: "http://127.0.0.1:9".to_owned(),
+    })
+    .expect("a loopback address");
+    let agent = register_web_search(
+        builder,
+        search,
+        panel::channel().0,
+        InternetHandle::not_yet_checked(),
     )
     .build();
 
@@ -60,16 +72,25 @@ async fn registered_tools_match_the_allowed_list() {
 }
 
 #[test]
-fn only_calendar_is_left_out_without_a_calendar() {
-    let with: Vec<_> = offered_tools(true).collect();
-    let without: Vec<_> = offered_tools(false).collect();
+fn each_optional_tool_is_left_out_unless_it_is_registered() {
+    let offered = |calendar, web_search| {
+        offered_tools(OptionalTools {
+            calendar,
+            web_search,
+        })
+        .collect::<Vec<_>>()
+    };
+    let always = offered(false, false);
+    let with = |more: &[&'static str]| [always.as_slice(), more].concat();
 
-    assert_eq!(with.len(), ALLOWED_TOOLS.len());
-    assert_eq!(with.split_last(), Some((&"calendar", without.as_slice())));
+    assert_eq!(always.len(), ALLOWED_TOOLS.len() - 2);
+    assert_eq!(offered(true, false), with(&["calendar"]));
+    assert_eq!(offered(false, true), with(&["web_search"]));
+    assert_eq!(offered(true, true), with(&["calendar", "web_search"]));
 }
 
 #[test]
-fn nine_tools_are_allowed() {
+fn ten_tools_are_allowed() {
     let names: BTreeSet<_> = ALLOWED_TOOLS.iter().map(|rule| rule.name).collect();
     assert_eq!(
         names,
@@ -83,6 +104,7 @@ fn nine_tools_are_allowed() {
             "set_timer",
             "show_panel",
             "system_status",
+            "web_search",
         ])
     );
 }
