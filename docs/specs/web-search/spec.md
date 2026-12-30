@@ -1,7 +1,7 @@
 # Searching the web
 
 Status: active
-Resume here: 01 is live and switched on since 2026-12-30 21:17. 03 (ask when unsure) is being built. Left: Darren tries it by voice.
+Resume here: 01 is live since 2026-12-30 21:17. 03 (ask when unsure, and keep a promise to search) is built. 04 (results with pictures) is being built. Left: Darren tries 03 by voice.
 
 ## Problem Statement
 
@@ -28,6 +28,7 @@ He agreed to the plan (SearXNG, a quick search first, then research) on 2026-12-
 | W10 | **What is about his own life stays at home,** whatever Gemma picks: a calendar question, or a sentence with "my", "mum", "birthday" and the like is not sent. "Search the web for ..." sends it all the same, as he asked for it. Code cannot see that a bare name is a friend's (ticket 03). |
 | W8 | **An answer from the web is no memory,** and neither is one that follows it in the same conversation: prices and hours change. Darren's own words are kept, so "what did I ask about Korea?" works. |
 | W9 | **What Jarvis says about himself follows what is switched on:** the sentence about searching is added to the system prompt only while the tool is there. |
+| W11 | **Pictures on the results come from Google's small copies only,** fetched by Jarvis, so the websites found learn nothing. |
 | W7 | **Without internet, or with SearXNG down, he says so** and does not answer as if he had searched. |
 
 A sentence with a word about his past ("last time", "remember") searches his memory and so never the web. A follow-up such as "and in Busan?" sends only those words and finds little. Accepted for now.
@@ -55,4 +56,5 @@ A sentence with a word about his past ("last time", "remember") searches his mem
 | --- | --- | --- |
 | 01 | [A quick search](issues/01-a-quick-search.md) | Nothing; W1 before it is switched on |
 | 03 | [Ask before searching when unsure](issues/03-ask-when-unsure.md) | 01 |
+| 04 | [Results with pictures](issues/04-results-with-pictures.md) | 01 |
 | 02 | Research through OpenRouter, written on the screen. Not written: it needs its own opt-in, as the question and web text go to a cloud model | 01 |
