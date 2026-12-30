@@ -1,0 +1,159 @@
+/*
+ * What Jarvis remembers (memory-quality 11): a list that scrolls, over a foot of
+ * one height, so nothing in the list moves when Undo comes or goes. In the
+ * activity's frame; colours are the Panels' custom properties (`palette.ts`).
+ */
+.panel-memory:not(.panel-camera) {
+  /* The Panel's own fill over black, but solid: text scrolls away under it. */
+  --panel-solid: #02060a;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  background: var(--panel-solid);
+}
+
+.panel-memory.panel-beside-timers:not(.panel-camera) {
+  padding-inline: 10px;
+}
+
+/* No specificity, so each part's own spacing wins, the shared ones' too. */
+:where(.panel-memory) :where(p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-memory .panel-heading {
+  flex: none;
+  line-height: 20px;
+}
+
+.memory-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  border-top: 1px solid var(--panel-track);
+}
+
+.memory-fact {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0 9px;
+  font-size: 18px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.memory-source {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+/* The ones to check: brighter, beside their own words. */
+.memory-noted {
+  color: var(--panel-ink);
+}
+
+.memory-row-going .memory-fact > p:first-child {
+  color: var(--panel-ink-dim);
+}
+
+.memory-delete,
+.memory-undo {
+  position: relative;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid var(--panel-line);
+  border-radius: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--panel-ink);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.memory-delete {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 48px;
+}
+
+:is(.memory-delete, .memory-undo):is(:active, [aria-busy='true']):not(:disabled) {
+  border-color: var(--panel-reading);
+  background: var(--panel-track);
+}
+
+.memory-delete:is(:active, [aria-busy='true']) .bin-icon {
+  stroke: var(--panel-reading);
+}
+
+:is(.memory-delete, .memory-undo):focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.memory-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 48px;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+.memory-foot > p {
+  flex: 1 0 128px;
+}
+
+.memory-say {
+  white-space: nowrap;
+  color: var(--panel-ink);
+}
+
+.memory-undo {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 14px;
+  border-color: var(--panel-reading);
+  text-align: left;
+}
+
+.memory-undo strong {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--panel-reading);
+}
+
+/* Enough of the fact to know it by: two lines, then an ellipsis. */
+.memory-undo > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.memory-undo:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* It is all there is to show: large, in the middle, as an empty day of the calendar. */
+.memory-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 34px;
+  line-height: 42px;
+  text-align: center;
+}

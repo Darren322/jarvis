@@ -4,9 +4,9 @@
 use orb_protocol::{CalendarMonth, MenuPanel, PanelName};
 use tokio::sync::mpsc;
 
-use super::{Notice, show_activity, show_board, show_panel};
+use super::{Notice, memory_page, show_activity, show_board, show_memory, show_panel};
 use crate::features::{board::Board, panel::PanelHandle};
-use crate::storage::ActivityRepository;
+use crate::storage::{ActivityRepository, FactsRepository};
 use crate::tools::calendar::{
     CalendarAccess, CalendarFailure, month_can_be_opened, open_calendar_month, open_calendar_week,
     turn_calendar_month,
@@ -37,6 +37,7 @@ pub(crate) async fn serve_menu(
     calendar: Option<&CalendarAccess>,
     board: &Board,
     activity: Option<&ActivityRepository>,
+    facts: Option<&FactsRepository>,
     said: mpsc::Sender<Notice>,
 ) {
     let mut next = next_tap(&mut taps).await;
@@ -44,7 +45,9 @@ pub(crate) async fn serve_menu(
         next = tokio::select! {
             biased;
             newer = next_tap(&mut taps) => newer,
-            () = open(tap, panels, calendar, board, activity, &said) => next_tap(&mut taps).await,
+            () = open(tap, panels, calendar, board, activity, facts, &said) => {
+                next_tap(&mut taps).await
+            }
         };
     }
 }
@@ -68,6 +71,7 @@ async fn open(
     calendar: Option<&CalendarAccess>,
     board: &Board,
     activity: Option<&ActivityRepository>,
+    facts: Option<&FactsRepository>,
     said: &mpsc::Sender<Notice>,
 ) {
     let panel = match tap {
@@ -94,6 +98,13 @@ async fn open(
                 shown.said()
             })
         }
+        MenuPanel::Memory => match show_memory(panels, facts).await {
+            Ok(_) => None,
+            Err(warning) => {
+                eprintln!("Warning: {warning}");
+                Some(memory_page::unreadable())
+            }
+        },
         MenuPanel::Calendar => match calendar {
             Some(access) => unopened(open_calendar_month(access, panels).await),
             None => Some(Notice::Info(NO_CALENDAR.to_owned())),

@@ -49,6 +49,11 @@ impl MemoryControl {
         self.focus = None;
     }
 
+    /// Points "forget that" at nothing: the facts were shown, all of them.
+    pub(crate) fn lose_focus(&mut self) {
+        self.focus = None;
+    }
+
     /// Points "forget that" at the source saved for the latest successful turn.
     pub(crate) fn focus_on_turn(&mut self, source_id: Option<SourceId>) {
         self.focus = source_id.map(Focus::Source);
@@ -143,9 +148,9 @@ impl MemoryControl {
         }
     }
 
-    /// `/memory facts` or a spoken request: one line per fact, "Fact <id>, <stated|noted>:
-    /// <text>", numbered by its stable id, so it reads the same typed and spoken. Listing moves
-    /// the focus off whatever it pointed at.
+    /// `/memory facts` or a spoken request with no screen to show the memory page on: one
+    /// line per fact, "Fact <id>, <stated|noted>: <text>", numbered by its stable id, so it
+    /// reads the same typed and spoken. Listing moves the focus off whatever it pointed at.
     async fn list_facts(&mut self, session: &ConversationSession) -> Vec<Notice> {
         self.focus = None;
         let Some(facts) = session.facts_repository() else {

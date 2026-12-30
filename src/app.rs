@@ -28,7 +28,7 @@ use crate::features::{
     board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
-    control::{answer_tap, serve_board, serve_menu},
+    control::{answer_tap, serve_board, serve_memory, serve_menu},
     conversation::ConversationSession,
     event_warnings::{LastRead, warn_of_events},
     internet::{self, InternetHandle, InternetMonitor},
@@ -249,7 +249,7 @@ impl App {
         let states = StateFeed::new();
         let (mic_levels, mic_level) = watch::channel(0.0);
         let (tap_sender, tap_receiver) = mpsc::channel(TAP_QUEUE);
-        let (orb, orb_handle, timer_taps, menu_taps, board_changes, wake_word_taps) =
+        let (orb, orb_handle, timer_taps, menu_taps, board_changes, memory_touches, wake_word_taps) =
             match self.open_orb() {
                 Some(door) => (
                     Some(door.server),
@@ -257,9 +257,10 @@ impl App {
                     Some(door.timers),
                     Some(door.menu),
                     Some(door.board),
+                    Some(door.memory),
                     Some(door.wake_word),
                 ),
-                None => (None, None, None, None, None, None),
+                None => (None, None, None, None, None, None, None),
             };
         // The terminal, the menu and the screen's changes work on one board.
         let board = Board::new(self.board_config.dir.clone(), session.board_repository());
@@ -361,6 +362,8 @@ impl App {
         // And why a Panel tapped on the menu did not open.
         let menu_announcements = camera_failures.clone();
         let activity = session.activity_repository();
+        // Taken once: a new session keeps the same list and its changes.
+        let facts = session.facts_repository();
         let serve_menu = async {
             if let Some(taps) = menu_taps {
                 serve_menu(
@@ -369,6 +372,7 @@ impl App {
                     self.calendar.as_ref(),
                     &board,
                     activity.as_ref(),
+                    facts.as_ref(),
                     menu_announcements,
                 )
                 .await;
@@ -379,6 +383,14 @@ impl App {
         let serve_board = async {
             if let Some(changes) = board_changes {
                 serve_board(changes, &self.panels, &board).await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+        // Deletes and undos of the memory page, and its list after any change of the
+        // facts (memory-quality 11).
+        let serve_memory = async {
+            if let Some(touches) = memory_touches {
+                serve_memory(touches, &self.panels, facts.as_ref()).await;
             }
             std::future::pending::<std::convert::Infallible>().await
         };
@@ -546,6 +558,7 @@ impl App {
             never = serve_stats => match never {},
             never = serve_menu => match never {},
             never = serve_board => match never {},
+            never = serve_memory => match never {},
             never = serve_camera => match never {},
             never = serve_timers => match never {},
             never = serve_timers_screen => match never {},

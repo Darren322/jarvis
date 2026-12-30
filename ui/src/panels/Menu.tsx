@@ -11,6 +11,7 @@ const ITEMS: readonly { readonly panel: MenuPanel; readonly name: string }[] = [
   { panel: 'stats', name: 'Stats' },
   { panel: 'camera', name: 'Camera' },
   { panel: 'activity', name: 'Activity' },
+  { panel: 'memory', name: 'Memory' },
 ];
 
 const MENU_STYLE: CSSProperties = { ...MENU_BOX, ...PANEL_COLOR_STYLE };

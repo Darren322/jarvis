@@ -123,7 +123,7 @@ describe('the buttons of the menu', () => {
   /** How high `rows` rows are: they stand at the bottom of the box. */
   const heightOf = (rows: number) => rows * height + (rows - 1) * gap;
 
-  /** Home and seven Panels, in twos: the two after Activity are on their way. */
+  /** Home and seven Panels, in twos: the one after Memory is on its way. */
   const ROWS = (1 + 7) / 2;
 
   test('are large enough for a finger, and Home with seven Panels fits the box', () => {

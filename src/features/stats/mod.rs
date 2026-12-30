@@ -41,7 +41,11 @@ impl StatsVisibility {
         match shown {
             Some(PanelName::Stats | PanelName::Built) => Self::Shown,
             Some(
-                PanelName::Camera | PanelName::Calendar | PanelName::Board | PanelName::Activity,
+                PanelName::Camera
+                | PanelName::Calendar
+                | PanelName::Board
+                | PanelName::Activity
+                | PanelName::Memory,
             )
             | None => Self::Hidden,
         }

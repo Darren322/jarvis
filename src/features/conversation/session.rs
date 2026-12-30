@@ -293,7 +293,12 @@ impl ConversationSession {
         };
         let (history_warning, cache_warmup) = match recorded {
             Recorded::Kept => (None, None),
-            Recorded::Trimmed => (None, self.cache_warmup(facts)),
+            // Read again: a fact may have been deleted from the screen while the
+            // model was answering, and the warm-up must not send it.
+            Recorded::Trimmed => {
+                let (facts, _warning) = self.facts_for_request().await;
+                (None, self.cache_warmup(facts))
+            }
             Recorded::Cleared(warning) => (Some(warning), None),
         };
         let context_warning = combine_warnings(context_warning, history_warning);

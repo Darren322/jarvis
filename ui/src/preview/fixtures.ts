@@ -1,5 +1,5 @@
 /**
- * Fixed Stats readings, a built Panel, calendars, boards, answers and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards, answers, facts and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
@@ -13,6 +13,9 @@ import type {
   BuiltPanel,
   CalendarEvent,
   CalendarPanel,
+  Fact,
+  FactOrigin,
+  MemoryPanel,
   Stats,
   StorageSpace,
   Timer,
@@ -488,6 +491,50 @@ export const ACTIVITIES: Readonly<Record<string, ActivityPanel>> = {
   unmeasured: latest([UNMEASURED, OLDER]),
   extreme: latest([EXTREME, OLDER]),
   longest: latest([LONGEST, LONGEST, CODE_LONGEST], { answers: 4_294_967_295, failed: 4_294_967_295, averageMs: 659_000 }),
+};
+
+const fact = (id: number, text: string, origin: FactOrigin = 'noted', day = '29 December'): Fact => ({ id, text, origin, day });
+
+const EIGHT_FACTS: readonly Fact[] = [
+  fact(21, 'The user is wearing a coat.', 'noted', '30 December'),
+  fact(19, "The user's sister is called Mei and lives in Penang.", 'told', '30 December'),
+  fact(16, 'The user is weak.'),
+  fact(13, 'The user has a job.'),
+  fact(12, 'The user goes to bed at 11 PM.', 'told'),
+  fact(9, 'The user is learning Rust, and builds a voice assistant that runs on two Raspberry Pis at home.', 'noted', '28 December'),
+  fact(5, 'The user likes tea without sugar.', 'told', '28 December'),
+  fact(2, 'The user prefers short answers.', 'told', '26 November'),
+];
+
+const MORE_FACTS = [
+  'The user has a dentist in Gurney Plaza.',
+  'The user drives to work.',
+  'The user is allergic to peanuts.',
+  'The user plays badminton on Tuesdays.',
+  'The user wants to be called sir.',
+  'The user has two cats.',
+];
+
+/** 30 facts, about the 1,200 bytes that Jarvis keeps. */
+const FULL = Array.from({ length: 30 }, (_, index) => fact(90 - index, MORE_FACTS[index % 6] ?? '', index % 3 === 0 ? 'told' : 'noted', `${30 - index} December`));
+
+/** Exactly `MAX_FACT_CHARS` (200) characters: words, and one word. */
+const LONGEST_FACT = words('The user wants to be told about the weather before he leaves the house, and about the traffic too. ', 200);
+const LONGEST_WORD = words('Donaudampfschifffahrtsgesellschaft', 200);
+
+/** What Jarvis remembers by its `memory` URL parameter. */
+export const MEMORIES: Readonly<Record<string, MemoryPanel>> = {
+  eight: { facts: EIGHT_FACTS, removed: null },
+  none: { facts: [], removed: null },
+  one: { facts: [fact(13, 'The user has a job.')], removed: null },
+  full: { facts: FULL, removed: null },
+  most: { facts: Array.from({ length: 400 }, (_, index) => fact(400 - index, 'x')), removed: null },
+  longest: {
+    facts: [fact(4, LONGEST_FACT, 'told', words('Wednesday 30 December ', 40)), fact(3, LONGEST_WORD), fact(1, 'The user has a job.')],
+    removed: { id: 2, text: LONGEST_FACT },
+  },
+  deleted: { facts: EIGHT_FACTS.filter(({ id }) => id !== 16), removed: { id: 16, text: 'The user is weak.' } },
+  'last-deleted': { facts: [], removed: { id: 16, text: 'The user is weak.' } },
 };
 
 const MINUTE_MS = 60_000;

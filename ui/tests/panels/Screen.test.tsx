@@ -711,6 +711,48 @@ describe('the activity Panel', () => {
   });
 });
 
+describe('the memory Panel', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const memoryPanel = () => container.querySelector<HTMLElement>('section[aria-label="Memory"]');
+  const show = (ids: readonly number[], removed?: number) =>
+    JSON.stringify({
+      type: 'show_memory',
+      facts: ids.map((id) => ({ id, text: `Fact ${id}`, origin: 'noted', day: 'Today' })),
+      ...(removed === undefined ? {} : { removed: { id: removed, text: `Fact ${removed}` } }),
+    });
+  const facts = () => [...(memoryPanel()?.querySelectorAll('li') ?? [])].map((row) => row.querySelector('p')?.textContent);
+  const press = (name: string) => act(async () => memoryPanel()?.querySelector<HTMLElement>(`button[aria-label="${name}"]`)?.click());
+
+  test('it opens over another Panel, and another opens over it', async () => {
+    const { receive } = await mountScreen();
+    await receive(SHOW_STATS);
+    await receive(show([1]));
+    expect([panel(), memoryPanel() !== null, orbBox()]).toEqual([null, true, CORNER]);
+    await receive(SHOW_BOARD);
+    expect([memoryPanel(), boardPanel() !== null]).toEqual([null, true]);
+  });
+
+  test('a delete and Undo ask Jarvis, his lists change the page, and it keeps its place', async () => {
+    const { receive, socket } = await mountScreen();
+    await receive(show([3, 2, 1]));
+    const area = memoryPanel()?.querySelector('.scroll-content');
+    if (area === null || area === undefined) {
+      throw new Error('nothing scrolls');
+    }
+    area.scrollTop = 120;
+    await press('Delete: Fact 2');
+    expect([socket.sent, facts()]).toEqual([['{"type":"forget_fact","id":2}'], ['Fact 3', 'Fact 2', 'Fact 1']]);
+    await receive(show([3, 1], 2));
+    expect(facts()).toEqual(['Fact 3', 'Fact 1']);
+    await press('Undo: Fact 2');
+    await receive(show([3, 2, 1]));
+    expect([socket.sent.at(-1), facts()]).toEqual(['{"type":"restore_fact","id":2}', ['Fact 3', 'Fact 2', 'Fact 1']]);
+    expect([memoryPanel()?.querySelector('.scroll-content') === area, area.scrollTop]).toEqual([true, 120]);
+  });
+});
+
 describe('the ring of days', () => {
   let ringFrames: ManualFrames;
   let now: number;

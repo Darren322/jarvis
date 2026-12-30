@@ -357,6 +357,35 @@
   stroke-width: 2;
 }
 
+.bin-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--panel-label);
+  stroke-width: 1.8;
+}
+
+/* Why Jarvis took a change back: over what scrolls, above the foot of the board and of the memory. */
+.panel-refusal {
+  position: absolute;
+  inset: auto 14px 68px;
+  z-index: 1;
+  margin: 0;
+  padding: 12px 14px 13px 18px;
+  border: 1px solid var(--panel-alert);
+  background: #1c1006;
+  box-shadow: inset 4px 0 0 var(--panel-alert);
+  font-size: 17px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.panel-beside-timers .panel-refusal {
+  inset-inline: 10px;
+}
+
 /* Content that scrolls by itself (`ScrollArea.tsx`), under a sign where there is more. */
 .scroll-area {
   position: relative;

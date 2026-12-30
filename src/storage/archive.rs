@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use rusqlite::{TransactionBehavior, params};
+use tokio::sync::watch;
 use tokio_rusqlite::Connection;
 
 use super::error::StorageError;
@@ -18,6 +19,8 @@ use super::{
 pub(crate) struct ConversationArchive {
     connection: Connection,
     session_id: i64,
+    /// Shared by every facts repository, across sessions.
+    facts_changed: watch::Sender<()>,
 }
 
 impl ConversationArchive {
@@ -46,6 +49,7 @@ impl ConversationArchive {
         Ok(Self {
             connection,
             session_id,
+            facts_changed: watch::Sender::new(()),
         })
     }
 
@@ -58,6 +62,7 @@ impl ConversationArchive {
     pub(crate) fn facts_repository(&self) -> FactsRepository {
         FactsRepository {
             connection: self.connection.clone(),
+            changed: self.facts_changed.clone(),
         }
     }
 
@@ -120,6 +125,7 @@ impl ConversationArchive {
         Ok(Self {
             connection: self.connection.clone(),
             session_id,
+            facts_changed: self.facts_changed.clone(),
         })
     }
 

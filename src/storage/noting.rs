@@ -84,6 +84,7 @@ impl FactsRepository {
         candidates: Vec<String>,
     ) -> Result<Examination, StorageError> {
         let created_at_unix_ms = unix_time_ms()?;
+        let changed = self.changed.clone();
         let examination = self
             .connection
             .call(move |connection| {
@@ -135,6 +136,9 @@ impl FactsRepository {
                     params![turn.0],
                 )?;
                 transaction.commit()?;
+                if !noted.is_empty() || !dropped.is_empty() {
+                    changed.send_replace(());
+                }
                 Ok(Examination { noted, dropped })
             })
             .await?;

@@ -4233,3 +4233,143 @@ async fn show_the_activity_and_slash_activity_open_the_page_without_the_model() 
         ));
     }
 }
+
+/// Gives the harness a panel state, with a screen connected when `screens` is 1,
+/// and returns what is sent to it.
+fn with_screens(harness: &mut Harness, screens: usize) -> mpsc::Receiver<orb_protocol::ToOrb> {
+    let (panels, inbox) = crate::features::panel::channel();
+    let (to_orb, screen) = mpsc::channel(16);
+    let (events, from_orb) = mpsc::channel(8);
+    let orb = crate::interfaces::orb::OrbHandle {
+        to_orb,
+        from_orb,
+        screens: tokio::sync::watch::channel(screens).1,
+    };
+    tokio::spawn(async move {
+        // Held so that the orb's side of the channel stays open.
+        let _events = events;
+        match inbox
+            .run(Some(orb), crate::features::panel::PANEL_TIMEOUT)
+            .await {}
+    });
+    harness.panels = panels;
+    screen
+}
+
+/// Memory-quality 11: with a screen the facts are shown and only counted aloud.
+#[tokio::test]
+async fn asking_what_jarvis_remembers_shows_the_page_and_says_how_many() {
+    let mut harness = harness().await;
+    seed_fact(&harness, "The user lives in Leeds.").await;
+    let mut screen = with_screens(&mut harness, 1);
+    let lines = [
+        "What do you remember about me?",
+        "Hey Jarvis, what do you know about me?",
+        "Can you show me what you remember?",
+        "What facts do you remember?",
+        "What are some facts that you remember?",
+        "list my facts",
+        "/memory facts",
+    ];
+    let held = HeldSpeech::new();
+    held.release.add_permits(lines.len());
+    let mut speech = Some(held.clone());
+
+    let shown = run_speaking(&mut harness, &mut speech, Taps::none(), async |user| {
+        for line in lines {
+            user.type_(format!("{line}\n").as_bytes()).await;
+            user.wait_for_notice_containing("It is on the screen.")
+                .await;
+        }
+    })
+    .await;
+
+    let said = "One thing, sir. It is on the screen.";
+    assert_eq!(*held.said.lock().expect("the log lock"), [said; 7]);
+    assert!(
+        !notices(&shown).iter().any(|line| line.contains("Leeds")),
+        "no fact is printed"
+    );
+    assert!(harness.model.requests().is_empty());
+    assert_eq!(archived_turns(&harness), 0);
+    for _ in lines {
+        assert!(matches!(
+            screen.recv().await,
+            Some(orb_protocol::ToOrb::ShowMemory(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn with_no_screen_the_facts_are_read_out() {
+    let mut harness = harness().await;
+    seed_fact(&harness, "The user lives in Leeds.").await;
+    let mut screen = with_screens(&mut harness, 0);
+    let mut speech = speech_for_one_reply();
+
+    run_with(&mut harness, &mut speech, async |user| {
+        user.type_(b"What do you remember about me?\n").await;
+    })
+    .await;
+
+    let speech = speech.expect("speech stays owned by the caller");
+    assert_eq!(speech.calls, ["Fact 1, noted: The user lives in Leeds."]);
+    assert!(harness.model.requests().is_empty());
+    assert!(screen.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_question_that_only_sounds_like_it_goes_to_the_model() {
+    let mut harness = harness().await;
+    let mut screen = with_screens(&mut harness, 1);
+
+    run_with(&mut harness, &mut None, async |user| {
+        user.type_(b"What do you remember about the trip?\n").await;
+    })
+    .await;
+
+    assert_eq!(harness.model.requests().len(), 1);
+    assert!(screen.try_recv().is_err());
+}
+
+/// The page is served beside the loop, as `App::run` runs it, so a tap does not
+/// wait for an answer to end.
+#[tokio::test]
+async fn a_tap_on_the_page_is_answered_while_jarvis_is_speaking() {
+    let mut harness = harness().await;
+    seed_fact(&harness, "The user lives in Leeds.").await;
+    let mut screen = with_screens(&mut harness, 1);
+    let facts = harness.session.facts_repository().expect("open");
+    let id = facts.list().await.expect("facts")[0].id;
+    let (touches, queue) = mpsc::channel(8);
+    let panels = harness.panels.clone();
+    let served = facts.clone();
+    tokio::spawn(async move {
+        crate::features::control::serve_memory(queue, &panels, Some(&served)).await
+    });
+    crate::features::control::show_memory(&harness.panels, Some(&facts))
+        .await
+        .expect("the page opens");
+    let held = HeldSpeech::new();
+    let mut speech = Some(held.clone());
+
+    run_speaking(&mut harness, &mut speech, Taps::none(), async |user| {
+        user.type_(b"What time is it?\n").await;
+        held.began.notified().await;
+        let touch =
+            crate::features::control::MemoryTouch::Forget(u64::try_from(id.0).expect("positive"));
+        touches.send(touch).await.expect("served");
+        loop {
+            match screen.recv().await {
+                Some(orb_protocol::ToOrb::ShowMemory(page)) if page.facts().is_empty() => break,
+                Some(_) => {}
+                None => panic!("the panel task stopped"),
+            }
+        }
+        // Only now does the voice end.
+        held.release.add_permits(8);
+    })
+    .await;
+
+    assert_eq!(facts.list().await.expect("facts"), []);
+}

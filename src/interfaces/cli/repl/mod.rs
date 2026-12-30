@@ -10,8 +10,8 @@ use crate::features::{
     board::Board,
     code_questions::CodeQuestions,
     control::{
-        self, AnswerOutcome, CloudFeatures, Command, MemoryControl, Notice, SwitchedOn, TapAction,
-        TimerReaction, tap_action,
+        self, AnswerOutcome, CloudFeatures, Command, MemoryCommand, MemoryControl, Notice,
+        SwitchedOn, TapAction, TimerReaction, tap_action,
     },
     conversation::ConversationSession,
     internet::InternetHandle,
@@ -618,6 +618,34 @@ where
                         }
                         reset_conversation(session, &mut warmup, &mut memory_control).await;
                         println!("Conversation context reset.");
+                    }
+                    Command::Memory(MemoryCommand::Facts) => {
+                        let facts = session.facts_repository();
+                        let notices = match control::show_memory(panels, facts.as_ref()).await {
+                            Ok(Some(said)) => {
+                                memory_control.lose_focus();
+                                presenter.notice(said.text())?;
+                                vec![said]
+                            }
+                            // With no page to show them on, the facts are read out.
+                            not_shown => {
+                                if let Err(warning) = not_shown {
+                                    eprintln!("Warning: {warning}");
+                                }
+                                let command = MemoryCommand::Facts;
+                                let notices = memory_control.run(command, memory, session).await;
+                                print_notices(&notices);
+                                notices
+                            }
+                        };
+                        if let Some(speech) = available(speech, speech_available) {
+                            let lines: Vec<&str> = notices.iter().map(Notice::text).collect();
+                            speak_lines(speech, &lines).await;
+                            if speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        idle_work_due = true;
                     }
                     Command::Memory(command) => {
                         let spoken = command.is_spoken();

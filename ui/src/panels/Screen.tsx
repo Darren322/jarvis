@@ -11,6 +11,7 @@ import { Calendar } from './Calendar';
 import { Camera } from './Camera';
 import { Dashboard } from './Dashboard';
 import { orbPlacement, panelInsets } from './layout';
+import { Memory } from './memory/Memory';
 import { Menu } from './Menu';
 import { Month } from './month/Month';
 import { PANEL_COLOR_STYLE } from './palette';
@@ -92,6 +93,12 @@ function LiveActivity({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Activity key={count} panel={panel} />;
 }
 
+/** What Jarvis remembers, fed from the source. Another list while it shows is an update: it keeps its place. */
+function LiveMemory({ source }: { readonly source: PanelSource }) {
+  const view = useSyncExternalStore(source.subscribePanel, () => source.memoryView ?? null);
+  return view === null ? null : <Memory view={view} onForget={source.forgetFact} onRestore={source.restoreFact} />;
+}
+
 /** What the Panel shows inside its frame. */
 function PanelContent({
   panel,
@@ -117,6 +124,8 @@ function PanelContent({
       return <LiveBoard source={source} onMoment={onMoment} />;
     case 'activity':
       return <LiveActivity source={source} />;
+    case 'memory':
+      return <LiveMemory source={source} />;
   }
 }
 
@@ -177,6 +186,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   calendar: 'Calendar',
   board: 'Work board',
   activity: 'Activity',
+  memory: 'Memory',
 };
 
 export interface ScreenProps {

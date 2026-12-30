@@ -1,17 +1,9 @@
 /** The board's last line: Done and the bin, which open and take cards, and what can be undone. */
 import { memo } from 'react';
 import type { BoardPlace } from '../../link/protocol';
+import { BinIcon } from '../BinIcon';
 import { Chevron } from '../Chevron';
 import { keepNumbersWhole } from '../format';
-
-function BinIcon() {
-  return (
-    <svg className="board-bin" viewBox="0 0 24 24" aria-hidden="true">
-      <path className="board-bin-lid" d="M4 6.5h16M9.5 6V3.5h5V6" />
-      <path d="M6 9.5l1 11h10l1-11M10.2 12l.3 6M13.8 12l-.3 6" />
-    </svg>
-  );
-}
 
 function PlaceButton({ place, name, total, isOver, onOpen }: {
   readonly place: ListedPlace;

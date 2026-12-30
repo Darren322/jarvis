@@ -521,3 +521,51 @@ fn the_fixed_requests_switch_listening_for_the_name_with_the_usual_polite_words(
         );
     }
 }
+
+/// Memory-quality 11: known without the model.
+#[test]
+fn asking_what_jarvis_remembers_of_him_opens_the_memory_page() {
+    for line in [
+        "what do you remember about me",
+        "What do you remember?",
+        "can you show me your memory",
+        "show me the memory page please",
+        "What do you remember about me?",
+        "what do you know about me",
+        "show me what you remember",
+        "what facts do you remember",
+        "what are some facts that you remember",
+        "What are some facts that you remember?",
+        "Hey Jarvis, what do you remember about me?",
+        "Jarvis, can you show me what you remember, please?",
+        "so what do you know about me now",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Memory(MemoryCommand::Facts),
+            "{line}"
+        );
+    }
+}
+
+/// A question that only sounds like one of them is left to the model.
+#[test]
+fn a_question_about_something_in_particular_goes_to_the_model() {
+    for line in [
+        "what do you remember about the trip",
+        "what do you remember saying",
+        "show me your memory usage",
+        "what do you remember about me and Mia",
+        "what do you know about Penang",
+        "show me what you remember about the trip",
+        "what facts do you remember about cats",
+        "do you remember me",
+        "what should I remember about me",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}

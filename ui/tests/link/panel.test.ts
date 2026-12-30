@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest';
+import { openMemory } from '../../src/link/memory';
 import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/panel';
 import { openMonth } from '../../src/link/month';
 import { DECEMBER } from './months';
 import { openBoard } from '../../src/link/board';
-import type { ActivityPanel, BoardPanel, BuiltPanel, CalendarPanel, Stats } from '../../src/link/protocol';
+import type { ActivityPanel, BoardPanel, BuiltPanel, CalendarPanel, MemoryPanel, PanelMessage, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
   cpuPercent: 12.5,
@@ -152,5 +153,21 @@ test.each([
   ['the Dashboard replaces the answers', ACTIVITY, SHOW, WAITING],
   ['HidePanel closes the answers', ACTIVITY, HIDE, NO_PANEL],
 ] as const)('%s', (_, before, message, after) => {
+  expect(applyPanelMessage(before, message)).toEqual(after);
+});
+
+const memory = (...ids: readonly number[]): MemoryPanel => ({ facts: ids.map((id) => ({ id, text: 'x', origin: 'told', day: 'Today' })), removed: null });
+const showMemory = (...ids: readonly number[]) => ({ type: 'show_memory', panel: memory(...ids) }) as const;
+const MEMORY: PanelView = { kind: 'memory', view: openMemory(memory(1)) };
+const SAID = { reason: 'No.', until: 6000 };
+
+test.each<[string, PanelView, PanelMessage, PanelView]>([
+  ['ShowMemory opens the facts', NO_PANEL, showMemory(1), MEMORY],
+  ['the facts replace the board', BOARD, showMemory(1), MEMORY],
+  ['another list updates the one that shows', { kind: 'memory', view: { ...openMemory(memory(1)), refusal: SAID } }, showMemory(2, 1), { kind: 'memory', view: { ...openMemory(memory(2, 1)), refusal: SAID } }],
+  ['a reading while the facts show is dropped', MEMORY, reading(FIRST), MEMORY],
+  ['the Dashboard replaces the facts', MEMORY, SHOW, WAITING],
+  ['HidePanel closes the facts', MEMORY, HIDE, NO_PANEL],
+])('%s', (_, before, message, after) => {
   expect(applyPanelMessage(before, message)).toEqual(after);
 });

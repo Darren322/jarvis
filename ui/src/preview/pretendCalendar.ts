@@ -5,7 +5,7 @@
  */
 import type { SocketLike } from '../link/link';
 import { type CalendarPanel, type FromOrb, MAX_MONTH_DAY_EVENTS, type Timer } from '../link/protocol';
-import type { Answers } from './pretendJarvis';
+import { type Answers, timersMessage } from './pretendJarvis';
 
 const TODAY = { month: '2026-12', day: 29 };
 const MONTHS_BACK = 12;
@@ -92,8 +92,7 @@ export class PretendCalendar implements SocketLike {
     this.#answers = answers;
     queueMicrotask(() => {
       this.onopen?.(new Event('open'));
-      const wireTimers = timers.map(({ id, label, endsAtMs, state }) => ({ id, ...(label === null ? {} : { label }), ends_at_ms: endsAtMs, state }));
-      this.#tell({ type: 'timers', timers: wireTimers });
+      this.#tell(timersMessage(timers));
       this.#tell(monthMessage(month));
     });
   }

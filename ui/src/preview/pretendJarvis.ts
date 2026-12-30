@@ -24,8 +24,14 @@ export function isAnswers(value: string | null): value is Answers {
 }
 
 /** How long an answer takes, in milliseconds: about as on the Pi, or slow. */
-const ANSWER_MS = 40;
-const SLOW_ANSWER_MS = 1000;
+export const ANSWER_MS = 40;
+export const SLOW_ANSWER_MS = 1000;
+
+/** The timers as they come over the link. */
+export const timersMessage = (timers: readonly Timer[]): object => ({
+  type: 'timers',
+  timers: timers.map(({ id, label, endsAtMs, state }) => ({ id, ...(label === null ? {} : { label }), ends_at_ms: endsAtMs, state })),
+});
 
 /** Lets a pretend Jarvis answer for the wake word too; without a `status` he has none. `no` is a detector that fails. */
 export function withWakeWord(socket: SocketLike, status: WakeWordStatus | null, answers: Answers): SocketLike {
@@ -75,8 +81,7 @@ export class PretendJarvis implements SocketLike {
     this.#answers = answers;
     queueMicrotask(() => {
       this.onopen?.(new Event('open'));
-      const wireTimers = timers.map(({ id, label, endsAtMs, state }) => ({ id, ...(label === null ? {} : { label }), ends_at_ms: endsAtMs, state }));
-      this.#tell({ type: 'timers', timers: wireTimers });
+      this.#tell(timersMessage(timers));
       this.#showBoard();
     });
   }

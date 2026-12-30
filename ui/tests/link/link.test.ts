@@ -754,6 +754,83 @@ describe('the board', () => {
   });
 });
 
+describe('the memory', () => {
+  const fact = (id: number) => ({ id, text: `Fact ${id}`, origin: 'noted', day: 'Today' });
+  const memory = (ids: readonly number[], removed?: number) =>
+    JSON.stringify({ type: 'show_memory', facts: ids.map(fact), ...(removed === undefined ? {} : { removed: { id: removed, text: `Fact ${removed}` } }) });
+  const REFUSED = '{"type":"memory_refused","reason":"No."}';
+
+  function withMemory(...list: Parameters<typeof memory>) {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(memory(...list));
+    let changes = 0;
+    link.subscribePanel(() => {
+      changes += 1;
+    });
+    return { link, socket, changes: () => changes, ids: () => link.memoryView?.sent.facts.map(({ id }) => id) };
+  }
+
+  test('a delete is sent once however often it is tapped, and the list with the answer leaves nothing to wait for', () => {
+    const { link, socket, changes, ids } = withMemory([2, 1]);
+    expect([link.shownPanel, link.forgetFact(2), link.forgetFact(2)]).toEqual(['memory', true, false]);
+    expect([socket.sent, ids(), changes(), vi.getTimerCount()]).toEqual([['{"type":"forget_fact","id":2}'], [2, 1], 1, 1]);
+    socket.receive(memory([1], 2));
+    expect([ids(), link.memoryView?.waiting, vi.getTimerCount()]).toEqual([[1], [], 0]);
+  });
+
+  test('Undo is sent once too', () => {
+    const { link, socket } = withMemory([1], 2);
+    expect([link.restoreFact(2), link.restoreFact(2), socket.sent]).toEqual([true, false, ['{"type":"restore_fact","id":2}']]);
+  });
+
+  test('a fact that is not there, or none on the screen, sends nothing', () => {
+    const { link, socket } = withMemory([1], 2);
+    expect([link.forgetFact(2), link.restoreFact(1)]).toEqual([false, false]);
+    socket.receive(SHOW_STATS);
+    expect([link.memoryView, link.forgetFact(1), link.restoreFact(2), socket.sent]).toEqual([null, false, false, []]);
+  });
+
+  test('without an answer the fact is whole again after 3 s, and that is said for 6 s', () => {
+    const { link } = withMemory([2, 1]);
+    link.forgetFact(2);
+    vi.advanceTimersByTime(2999);
+    expect(link.memoryView?.waiting).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect([link.memoryView?.waiting, link.memoryView?.refusal?.reason]).toEqual([[], null]);
+    vi.advanceTimersByTime(6000);
+    expect([link.memoryView?.refusal, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test('a refusal says why; without the list it is nothing and opens nothing', () => {
+    const { link, socket, ids } = withMemory([2, 1]);
+    link.forgetFact(2);
+    socket.receive(REFUSED);
+    expect([ids(), link.memoryView?.waiting, link.memoryView?.refusal?.reason]).toEqual([[2, 1], [], 'No.']);
+    link.closePanel();
+    socket.receive(REFUSED);
+    expect([link.shownPanel, vi.getTimerCount()]).toEqual([null, 0]);
+  });
+
+  test('when the connection drops nothing waits any more', () => {
+    const { link, socket } = withMemory([2, 1]);
+    link.forgetFact(2);
+    socket.fail();
+    expect(link.memoryView).toBeNull();
+  });
+
+  test('a fact noted meanwhile does not end the wait for another Panel the menu asked for; its own Panel does', () => {
+    const { link, socket } = withMemory([1]);
+    link.openPanel('calendar');
+    socket.receive(memory([2, 1]));
+    socket.receive(REFUSED);
+    expect(link.openingPanel).toBe('calendar');
+    link.openPanel('memory');
+    socket.receive(memory([2, 1]));
+    expect(link.openingPanel).toBeNull();
+  });
+});
+
 describe('the calendar of whole months', () => {
   const SHOW_RING = '{"type":"show_calendar","view":"ring","title":"This week","days":[{"label":"Today","events":[]}],"has_more":false}';
   const REFUSED = '{"type":"month_refused","month":"2027-01","reason":"No."}';

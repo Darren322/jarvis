@@ -16,13 +16,14 @@ const SHOW = {
   Board:
     '{"type":"show_board","as_of":"Files of today","todo":{"total":0,"cards":[]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}',
   Activity: '{"type":"show_activity","today":{"answers":0,"failed":0},"answers":[]}',
+  Memory: '{"type":"show_memory","facts":[]}',
 };
 const SHOW_BUILT = '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"}]}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
-const PANELS = ['Board', 'Calendar', 'Stats', 'Camera', 'Activity'] as const;
+const PANELS = ['Board', 'Calendar', 'Stats', 'Camera', 'Activity', 'Memory'] as const;
 const open = (name: string) => `{"type":"open_panel","panel":"${name.toLowerCase()}"}`;
 
 let container: HTMLDivElement;
@@ -83,7 +84,7 @@ const busy = () => buttons().filter((element) => element.getAttribute('aria-busy
 const marked = () => buttons().filter((element) => element.hasAttribute('aria-current')).map((element) => element.textContent);
 
 describe('the menu', () => {
-  test('has the five Panels, and Home above them while a Panel shows', async () => {
+  test('has the six Panels, and Home above them while a Panel shows', async () => {
     await connect();
     expect(buttons().map((element) => element.textContent)).toEqual([...PANELS]);
     await receive(SHOW.Stats);

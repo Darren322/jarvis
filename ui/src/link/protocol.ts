@@ -21,6 +21,9 @@
  *   {"type":"show_activity","today":{"answers":12,"failed":1,"average_ms":3400},"answers":[{"id":491,"day":"Today","time":"2:31 PM",
  *    "kind":"question","outcome":"answered","asked":"What do I have on Friday?","replied":"Two events, sir.","total_ms":8727,"first_sound_ms":9100,
  *    "steps":[{"kind":"model","ms":1200},{"kind":"tool","name":"Calendar","ms":5000,"outcome":"done"}]}]}   (a code question also has "code")
+ *   {"type":"show_memory","facts":[{"id":13,"text":"The user has a job.","origin":"noted","day":"29 December"}],
+ *    "removed":{"id":16,"text":"The user is weak."}}   ("origin" is also "told"; "removed" only while it can be put back)
+ *   {"type":"memory_refused","reason":"The list is full."}
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -29,7 +32,7 @@
  *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
- *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "calendar" and "calendar_week")
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "calendar" and "calendar_week")
  *   {"type":"open_month","month":"2027-01"}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
@@ -37,9 +40,10 @@
  *   {"type":"move_card","card":"timers/11-rename","to":"doing"}   (also "todo", "waiting", "done" and "bin")
  *   {"type":"tick_check","card":"timers/11-rename","number":2,"met":true}
  *   {"type":"set_wake_word","on":false}
+ *   {"type":"forget_fact","id":16}   (also "restore_fact")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's, the calendar's, the board's and the activity's limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's, the board's, the activity's and the memory's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -51,13 +55,13 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel, the calendar, the board and the activity open with
- * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, and `show_activity`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity and the memory open with
+ * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, and `show_memory`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory'>;
 
 /**
  * What a button can ask for: every Panel but a built one, which only the model
@@ -310,6 +314,31 @@ export const MAX_ACTIVITY_REPLIED_CHARS = 1000;
 export const MAX_ACTIVITY_LABEL_CHARS = 40;
 export const MAX_ACTIVITY_FILE_CHARS = 120;
 
+/** Whether Darren asked Jarvis to remember a fact, or Jarvis picked it up by himself. Mirrors `orb_protocol`, as all of the memory. */
+export type FactOrigin = 'told' | 'noted';
+
+/** One thing Jarvis remembers. Its text may be misheard, and is anyone's words: shown as text, never as markup. */
+export interface Fact {
+  readonly id: number;
+  readonly text: string;
+  readonly origin: FactOrigin;
+  /** When he learned it, in his words, e.g. "29 December". */
+  readonly day: string;
+}
+
+/** Everything Jarvis remembers of Darren, newest first, within the limits below. */
+export interface MemoryPanel {
+  readonly facts: readonly Fact[];
+  /** The fact deleted last, while it can be put back; otherwise `null` (the wire omits the key). */
+  readonly removed: Pick<Fact, 'id' | 'text'> | null;
+}
+
+/** The most facts, and the most characters in one, in its day, and in the reason of a refusal. */
+export const MAX_FACTS = 400;
+export const MAX_FACT_CHARS = 200;
+export const MAX_FACT_DAY_CHARS = 40;
+export const MAX_MEMORY_REASON_CHARS = 120;
+
 /** Where a timer is. Mirrors `orb_protocol::TimerState`; a cancelled timer is not on the wire. */
 export type TimerState = 'pending' | 'running' | 'ended';
 
@@ -374,11 +403,15 @@ export type PanelMessage =
   | { readonly type: 'show_calendar'; readonly panel: CalendarPanel }
   | { readonly type: 'show_board'; readonly panel: BoardPanel }
   | { readonly type: 'show_activity'; readonly panel: ActivityPanel }
+  | { readonly type: 'show_memory'; readonly panel: MemoryPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
 
 /** Jarvis did not do what was asked with a card, and says why in one sentence. The board stays as it was. */
 export type RefusalMessage = { readonly type: 'board_refused'; readonly card: string; readonly reason: string };
+
+/** Jarvis did not delete a fact or put it back, and says why. The list stays as it was. */
+export type MemoryRefusalMessage = { readonly type: 'memory_refused'; readonly reason: string };
 
 /** Another month of the calendar, or why it could not be read, in one sentence. The first month opens the calendar. */
 export type MonthMessage =
@@ -392,7 +425,7 @@ export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly 
 export type WakeWordMessage = { readonly type: 'wake_word'; readonly status: WakeWordStatus };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | TimerMessage | WakeWordMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | TimerMessage | WakeWordMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -406,7 +439,9 @@ export type FromOrb =
   | { readonly type: 'reject_timer'; readonly id: number }
   | { readonly type: 'move_card'; readonly card: string; readonly to: BoardPlace }
   | { readonly type: 'tick_check'; readonly card: string; readonly number: number; readonly met: boolean }
-  | { readonly type: 'set_wake_word'; readonly on: boolean };
+  | { readonly type: 'set_wake_word'; readonly on: boolean }
+  | { readonly type: 'forget_fact'; readonly id: number }
+  | { readonly type: 'restore_fact'; readonly id: number };
 
 /** The highest CPU percent `orb_protocol::CpuPercent` accepts. */
 export const MAX_CPU_PERCENT = 100;
@@ -928,6 +963,45 @@ function parseActivity(record: Record<string, unknown>): PanelMessage | null {
   };
 }
 
+/** One fact, or `null`. */
+function parseFact(value: unknown): Fact | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['id', 'text', 'origin', 'day']) &&
+    isWireInteger(value.id) &&
+    isText(value.text, MAX_FACT_CHARS) &&
+    (value.origin === 'told' || value.origin === 'noted') &&
+    isText(value.day, MAX_FACT_DAY_CHARS)
+    ? { id: value.id, text: value.text, origin: value.origin, day: value.day }
+    : null;
+}
+
+/** The fact that can be put back, or `null`. */
+function parseRemoved(value: unknown): MemoryPanel['removed'] {
+  return isRecord(value) && hasExactKeys(value, ['id', 'text']) && isWireInteger(value.id) && isText(value.text, MAX_FACT_CHARS)
+    ? { id: value.id, text: value.text }
+    : null;
+}
+
+/** A ShowMemory within every limit; otherwise `null`. */
+function parseMemory(record: Record<string, unknown>): PanelMessage | null {
+  if (!hasKeys(record, ['type', 'facts'], ['removed']) || !Array.isArray(record.facts) || record.facts.length > MAX_FACTS) {
+    return null;
+  }
+  const facts = record.facts.map(parseFact);
+  const removed = parseRemoved(record.removed);
+  if (facts.some((fact) => fact === null) || (record.removed !== undefined && removed === null)) {
+    return null;
+  }
+  return { type: 'show_memory', panel: { facts: facts as Fact[], removed } };
+}
+
+/** A MemoryRefused: why; otherwise `null`. */
+function parseMemoryRefusal(record: Record<string, unknown>): MemoryRefusalMessage | null {
+  return hasExactKeys(record, ['type', 'reason']) && isText(record.reason, MAX_MEMORY_REASON_CHARS)
+    ? { type: 'memory_refused', reason: record.reason }
+    : null;
+}
+
 /** A BoardRefused: which card, and why; otherwise `null`. */
 function parseRefusal(record: Record<string, unknown>): RefusalMessage | null {
   return hasExactKeys(record, ['type', 'card', 'reason']) && isCardId(record.card) && isText(record.reason, MAX_REFUSAL_CHARS)
@@ -1014,7 +1088,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * missing or extra field (in a Stats `storage` object or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
- * month, board or activity over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * month, board, activity or memory over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -1060,6 +1134,10 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseBoard(record);
     case 'show_activity':
       return parseActivity(record);
+    case 'show_memory':
+      return parseMemory(record);
+    case 'memory_refused':
+      return parseMemoryRefusal(record);
     case 'board_refused':
       return parseRefusal(record);
     case 'hide_panel':

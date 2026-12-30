@@ -37,6 +37,9 @@ test.each([
   [{ type: 'open_month', month: '2027-01' }, '{"type":"open_month","month":"2027-01"}'],
   [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
   [{ type: 'open_panel', panel: 'activity' }, '{"type":"open_panel","panel":"activity"}'],
+  [{ type: 'open_panel', panel: 'memory' }, '{"type":"open_panel","panel":"memory"}'],
+  [{ type: 'forget_fact', id: 16 }, '{"type":"forget_fact","id":16}'],
+  [{ type: 'restore_fact', id: 16 }, '{"type":"restore_fact","id":16}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
   [{ type: 'panel_touched' }, '{"type":"panel_touched"}'],
   [{ type: 'set_wake_word', on: true }, '{"type":"set_wake_word","on":true}'],
@@ -824,6 +827,80 @@ describe('the activity', () => {
     ['a longer total', second({ total_ms: MOST + 1 }), false],
     ['the most tokens', code({ input_tokens: MOST }), true],
     ['more tokens', code({ input_tokens: MOST + 1 }), false],
+  ])('%s', (_, line, accepted) => {
+    expect(parseToOrb(line) !== null).toBe(accepted);
+  });
+});
+
+describe('the memory', () => {
+  // The example of memory-quality 11, word for word: the contract with Jarvis.
+  const TICKET_MEMORY = `{"type":"show_memory",
+ "facts":[{"id":13,"text":"The user has a job.","origin":"noted","day":"29 December"}],
+ "removed":{"id":16,"text":"The user is weak."}}`;
+
+  test("the ticket's example parses, with and without a fact to put back", () => {
+    const facts = [{ id: 13, text: 'The user has a job.', origin: 'noted', day: '29 December' }];
+    expect(parseToOrb(TICKET_MEMORY)).toEqual({ type: 'show_memory', panel: { facts, removed: { id: 16, text: 'The user is weak.' } } });
+    expect(parseToOrb(JSON.stringify({ type: 'show_memory', facts }))).toEqual({ type: 'show_memory', panel: { facts, removed: null } });
+  });
+
+  test('a refusal says why', () => {
+    expect(parseToOrb('{"type":"memory_refused","reason":"The list is full."}')).toEqual({ type: 'memory_refused', reason: 'The list is full.' });
+  });
+
+  // Each replaces the first match in the ticket's example.
+  test.each([
+    ['"id":13,', ''],
+    ['"id":13', '"id":-1'],
+    ['"id":13', '"id":"13"'],
+    ['"id":13', '"id":13,"kind":"x"'],
+    ['"text":"The user has a job.",', ''],
+    ['"text":"The user has a job."', '"text":null'],
+    ['"origin":"noted",', ''],
+    ['"origin":"noted"', '"origin":"Noted"'],
+    ['"origin":"noted"', '"origin":"stated"'],
+    [',"day":"29 December"', ''],
+    ['"day":"29 December"', '"day":29'],
+    ['{"id":13', 'null,{"id":13'],
+    ['"facts":', '"total":1,"facts":'],
+    ['"facts":[', '"facts":{},"x":['],
+    ['"removed":{"id":16,"text":"The user is weak."}', '"removed":null'],
+    ['{"id":16,', '{'],
+    ['{"id":16', '{"id":1.5'],
+    [',"text":"The user is weak."', ''],
+    ['"text":"The user is weak."', '"text":"The user is weak.","origin":"noted"'],
+  ])('with %s replaced by %s it is ignored', (from, to) => {
+    const line = TICKET_MEMORY.replace(from, to);
+    expect(line).not.toBe(TICKET_MEMORY);
+    expect(parseToOrb(line)).toBeNull();
+  });
+
+  const text = (count: number) => '🍎'.repeat(count);
+  const fact = (changes: object = {}) => ({ id: 1, text: 'x', origin: 'told', day: 'Today', ...changes });
+  /** A memory whose second fact has these changes. */
+  const second = (changes: object) => JSON.stringify({ type: 'show_memory', facts: [fact(), fact(changes)] });
+  const many = (count: number) => JSON.stringify({ type: 'show_memory', facts: Array.from({ length: count }, () => fact()) });
+  const removed = (changes: object) => JSON.stringify({ type: 'show_memory', facts: [], removed: { id: 1, text: 'x', ...changes } });
+  const refusal = (changes: object) => JSON.stringify({ type: 'memory_refused', reason: 'No.', ...changes });
+
+  // The ticket sets 400 facts and 200 characters; a day and a reason are as long as the board's.
+  test.each([
+    ['no facts', many(0), true],
+    ['400 facts', many(400), true],
+    ['401 facts', many(401), false],
+    ['a fact of 200', second({ text: text(200) }), true],
+    ['a fact of 201', second({ text: text(201) }), false],
+    ['a day of 40', second({ day: text(40) }), true],
+    ['a day of 41', second({ day: text(41) }), false],
+    ['the highest id', second({ id: Number.MAX_SAFE_INTEGER }), true],
+    ['a higher id', second({ id: Number.MAX_SAFE_INTEGER + 1 }), false],
+    ['a deleted fact of 200', removed({ text: text(200) }), true],
+    ['a deleted fact of 201', removed({ text: text(201) }), false],
+    ['a reason of 120', refusal({ reason: text(120) }), true],
+    ['a reason of 121', refusal({ reason: text(121) }), false],
+    ['a refusal with more', refusal({ id: 16 }), false],
+    ['a refusal without a reason', refusal({ reason: undefined }), false],
+    ['the memory by name', '{"type":"show_panel","panel":"memory"}', false],
   ])('%s', (_, line, accepted) => {
     expect(parseToOrb(line) !== null).toBe(accepted);
   });

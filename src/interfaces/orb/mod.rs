@@ -22,13 +22,14 @@
 //! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu, or a
 //! turn of the calendar, has its own queue too (`features::control::serve_menu`
 //! reads it), and so has a move or a tick on the work board
-//! (`features::control::serve_board`) and a tap on the microphone button
+//! (`features::control::serve_board`), a delete or an undo on the memory page
+//! (`features::control::serve_memory`) and a tap on the microphone button
 //! ([`wake_word`]).
 //!
 //! The orb is optional. No orb connected, an orb that disconnects, and an orb
 //! that sends rubbish are all normal and silent: orb input is untrusted, and the
 //! only thing it can cause is one `Tap` in a bounded queue or one event in a
-//! bounded handle, timer, menu, board or wake word queue.
+//! bounded handle, timer, menu, board, memory or wake word queue.
 
 mod camera;
 mod hub;
@@ -53,7 +54,7 @@ use crate::{
     features::{
         board::BoardChange,
         camera::CameraFeed,
-        control::{MenuTap, Tap},
+        control::{MemoryTouch, MenuTap, Tap},
         listening::LEVEL_INTERVAL,
         speech::LevelReceiver,
         state::{AssistantState, StateFeed, StateObserver},
@@ -92,6 +93,9 @@ const MENU_QUEUE: usize = 8;
 /// and a person makes them one at a time. When full, the newest are dropped: no
 /// answer comes, and the screen puts that card back.
 const BOARD_QUEUE: usize = 8;
+/// Deletes and undos of the memory page waiting to be handled. None replaces
+/// another. When full, the newest are dropped: the fact is still on the screen.
+const MEMORY_QUEUE: usize = 8;
 /// Taps on the microphone button waiting to be passed on. The button waits for
 /// an answer after each, so a few are plenty; when full, the newest are dropped.
 const WAKE_WORD_QUEUE: usize = 4;
@@ -131,13 +135,14 @@ pub(crate) struct OrbHandle {
 }
 
 /// Where what an orb sends goes: taps, timer messages, menu taps, the board's
-/// changes, and everything else.
+/// changes, the memory page's, and everything else.
 #[derive(Clone)]
 struct Inbox {
     taps: mpsc::Sender<Tap>,
     timers: mpsc::Sender<FromOrb>,
     menu: mpsc::Sender<MenuTap>,
     board: mpsc::Sender<BoardChange>,
+    memory: mpsc::Sender<MemoryTouch>,
     wake_word: mpsc::Sender<WakeWordSwitch>,
     events: mpsc::Sender<FromOrb>,
 }
@@ -147,9 +152,10 @@ impl Inbox {
     /// thing is already waiting; a closed one means nobody acts on it. Neither is
     /// the orb's problem.
     ///
-    /// Taps, menu taps, turns of the calendar, board changes, the microphone
-    /// button and the three timer messages are told apart from the rest, so a new kind of message from the
-    /// orb reaches the handle without this module changing.
+    /// Taps, menu taps, turns of the calendar, board changes, the memory page's
+    /// taps, the microphone button and the three timer messages are told apart
+    /// from the rest, so a new kind of message from the orb reaches the handle
+    /// without this module changing.
     fn deliver(&self, message: FromOrb) {
         match message {
             FromOrb::Tap {} => {
@@ -171,6 +177,12 @@ impl Inbox {
             }
             FromOrb::TickCheck { card, number, met } => {
                 let _ = self.board.try_send(BoardChange::Tick { card, number, met });
+            }
+            FromOrb::ForgetFact { id } => {
+                let _ = self.memory.try_send(MemoryTouch::Forget(id));
+            }
+            FromOrb::RestoreFact { id } => {
+                let _ = self.memory.try_send(MemoryTouch::Restore(id));
             }
             FromOrb::SetWakeWord { on } => {
                 let wanted = if on {
@@ -199,6 +211,8 @@ pub(crate) struct OrbDoor {
     pub(crate) menu: mpsc::Receiver<MenuTap>,
     /// Moves and ticks of the work board.
     pub(crate) board: mpsc::Receiver<BoardChange>,
+    /// Deletes and undos of the memory page.
+    pub(crate) memory: mpsc::Receiver<MemoryTouch>,
     /// What the microphone button asks for.
     pub(crate) wake_word: mpsc::Receiver<WakeWordSwitch>,
 }
@@ -222,6 +236,8 @@ pub(crate) struct OrbServer {
     menu: mpsc::Sender<MenuTap>,
     /// The other end of [`OrbDoor::board`].
     board: mpsc::Sender<BoardChange>,
+    /// The other end of [`OrbDoor::memory`].
+    memory: mpsc::Sender<MemoryTouch>,
     /// The other end of [`OrbDoor::wake_word`].
     wake_word: mpsc::Sender<WakeWordSwitch>,
 }
@@ -240,6 +256,7 @@ impl OrbServer {
         let (timers, timer_taps) = mpsc::channel(TIMER_QUEUE);
         let (menu, menu_taps) = mpsc::channel(MENU_QUEUE);
         let (board, board_changes) = mpsc::channel(BOARD_QUEUE);
+        let (memory, memory_touches) = mpsc::channel(MEMORY_QUEUE);
         let (wake_word, wake_word_taps) = mpsc::channel(WAKE_WORD_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
@@ -252,6 +269,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            memory,
             wake_word,
         };
         OrbDoor {
@@ -264,6 +282,7 @@ impl OrbServer {
             timers: TimerTaps::new(timer_taps),
             menu: menu_taps,
             board: board_changes,
+            memory: memory_touches,
             wake_word: wake_word_taps,
         }
     }
@@ -283,6 +302,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            memory,
             wake_word,
         } = self;
         let states = feeds.states.observe();
@@ -294,6 +314,7 @@ impl OrbServer {
             timers,
             menu,
             board,
+            memory,
             wake_word,
             events,
         };

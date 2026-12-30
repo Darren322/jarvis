@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -34,11 +34,14 @@
  *   Jarvis (`pretendJarvis.ts`) answers what is done with them.
  * - `activity`: the latest answers, one of `ACTIVITIES` in `fixtures.ts`: `many` (default: 20), `one`, `none`, `failure`,
  *   `stopped`, `code`, `code-longest`, `code-old`, `reminder`, `forgotten`, `unmeasured`, `extreme` or `longest`.
- * - `answers`: how each of the two does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
- * - `busy`: `board`, `calendar`, `stats`, `camera` or `activity`: the menu waits for that Panel.
+ * - `memory`: what he remembers, one of `MEMORIES` in `fixtures.ts`: `eight` (default), `none`, `one`, `full` (30 facts),
+ *   `most` (400), `longest`, `deleted` (one can be put back) or `last-deleted`. A pretend Jarvis (`pretendMemory.ts`) deletes
+ *   and puts back.
+ * - `answers`: how each pretend Jarvis does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
+ * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity` or `memory`: the menu waits for that Panel.
  *   For the home screen use `timers=none`, with `state=offline` for the menu that is off.
  * - `wake`: the button of the wake word: `on`, `off`, `failed` or `away` (use that with `state=offline`); by default
- *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board or a month the pretend
+ *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board, a month or the memory the pretend
  *   Jarvis switches it, as `answers` says.
  * - `feel`: what the board tells the Orb, a second after the start: `near`, `done`,
  *   `binned`, `unbinned` or `refused` (without `t`, `panel` and `timers`).
@@ -51,16 +54,17 @@
 import { createRef, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Display } from '../link/display';
-import { JarvisLink, type OrbSource, type PanelSource, type TimerSource, type WakeWordSource } from '../link/link';
-import type { MenuPanel, PanelName, WakeWordStatus } from '../link/protocol';
+import { JarvisLink, type OrbSource, type PanelSource, type SocketLike, type TimerSource, type WakeWordSource } from '../link/link';
+import type { MenuPanel, PanelName, Timer, WakeWordStatus } from '../link/protocol';
 import { clampLevel, VIEWS, type View } from '../orb/look';
 import { createOrbRenderer } from '../orb/drawing';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { Screen } from '../panels/Screen';
-import { ACTIVITIES, BOARDS, BUILT_PANEL, CALENDARS, READINGS, TIMER_FIXTURES } from './fixtures';
+import { ACTIVITIES, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
-import { isAnswers, PretendJarvis, withWakeWord } from './pretendJarvis';
+import { PretendMemory } from './pretendMemory';
+import { type Answers, isAnswers, PretendJarvis, withWakeWord } from './pretendJarvis';
 
 /** The raw level used when the URL gives none: a typical speech loudness. */
 const DEFAULT_LEVEL = 0.08;
@@ -108,7 +112,7 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
@@ -138,6 +142,8 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     moveCard: () => undefined,
     tickCheck: () => undefined,
     turnMonth: () => undefined,
+    forgetFact: () => undefined,
+    restoreFact: () => undefined,
   };
 }
 
@@ -174,38 +180,37 @@ function fixedWakeWord(params: URLSearchParams): WakeWordSource {
 
 type WholeSource = OrbSource & PanelSource & TimerSource & WakeWordSource;
 
-/** The board changes, so it comes over a real link, from a pretend Jarvis. */
-function boardSource(timers: string | null, params: URLSearchParams): WholeSource {
-  const answers = params.get('answers');
-  const board = BOARDS[params.get('board') ?? 'few'];
-  if (board === undefined) {
-    throw new Error('no such board in fixtures.ts');
+/** What `fixtures.ts` has by this name. */
+function fixture<T>(all: Readonly<Record<string, T>>, name: string): T {
+  const found = all[name];
+  if (found === undefined) {
+    throw new Error(`no ${name} in fixtures.ts`);
   }
-  const { shownTimers } = fixedTimers(timers);
-  const link = new JarvisLink({
-    createSocket: () => {
-      const how = isAnswers(answers) ? answers : 'yes';
-      return withWakeWord(new PretendJarvis(board, shownTimers.timers, how), wakeWordStatus(params), how);
-    },
-  });
-  link.start();
-  return link;
+  return found;
 }
 
-/** The months change, so they come over a real link too. */
-function monthSource(month: string, timers: string | null, params: URLSearchParams): WholeSource {
-  const answers = params.get('answers');
-  const week = CALENDARS['ring-week'];
-  if (week === undefined) {
-    throw new Error('no week in fixtures.ts');
+/** What changes under a finger comes over a real link, from a pretend Jarvis; `null` for what never does. */
+function pretendJarvis(panel: PanelName | null, timers: readonly Timer[], params: URLSearchParams): ((answers: Answers) => SocketLike) | null {
+  const month = params.get('month');
+  if (panel === 'board') {
+    const board = fixture(BOARDS, params.get('board') ?? 'few');
+    return (answers) => new PretendJarvis(board, timers, answers);
   }
-  const { shownTimers } = fixedTimers(timers);
-  const link = new JarvisLink({
-    createSocket: () => {
-      const how = isAnswers(answers) ? answers : 'yes';
-      return withWakeWord(new PretendCalendar(month, week, shownTimers.timers, how), wakeWordStatus(params), how);
-    },
-  });
+  if (panel === 'memory') {
+    const memory = fixture(MEMORIES, params.get('memory') ?? 'eight');
+    return (answers) => new PretendMemory(memory, timers, answers);
+  }
+  if (panel === 'calendar' && month !== null) {
+    const week = fixture(CALENDARS, 'ring-week');
+    return (answers) => new PretendCalendar(month, week, timers, answers);
+  }
+  return null;
+}
+
+function linkTo(create: (answers: Answers) => SocketLike, params: URLSearchParams): WholeSource {
+  const named = params.get('answers');
+  const answers = isAnswers(named) ? named : 'yes';
+  const link = new JarvisLink({ createSocket: () => withWakeWord(create(answers), wakeWordStatus(params), answers) });
   link.start();
   return link;
 }
@@ -247,17 +252,15 @@ const onTap = () => console.info('{"type":"tap"}');
 const panelParam = params.get('panel');
 const panel = isPanelName(panelParam) ? panelParam : null;
 const timersParam = params.get('timers');
-const monthParam = params.get('month');
+const pretend = pretendJarvis(panel, fixedTimers(timersParam).shownTimers.timers, params);
 
 const screen =
   panel !== null || timersParam !== null || params.has('wake') ? (
     <Screen
       source={
-        panel === 'board'
-          ? boardSource(timersParam, params)
-          : panel === 'calendar' && monthParam !== null
-            ? monthSource(monthParam, timersParam, params)
-            : { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam), ...fixedWakeWord(params) }
+        pretend === null
+          ? { ...source, ...fixedPanel(panel, view !== 'offline', params), ...fixedTimers(timersParam), ...fixedWakeWord(params) }
+          : linkTo(pretend, params)
       }
       onTap={onTap}
       createRenderer={createOrbRenderer}

@@ -280,43 +280,21 @@
   border-color: var(--panel-accent);
 }
 
-.board-bin {
-  flex: none;
-  width: 24px;
-  height: 24px;
+.board-place .bin-icon {
   margin-right: -2px;
-  overflow: visible;
-  fill: none;
-  stroke: var(--panel-label);
-  stroke-width: 1.8;
 }
 
-.board-bin-lid {
+.board-place .bin-lid {
   transform-origin: 4px 6.5px;
   transition: transform 140ms ease-out;
 }
 
-.board-over .board-bin {
+.board-over .bin-icon {
   stroke: var(--panel-reading);
 }
 
-.board-over .board-bin-lid {
+.board-over .bin-lid {
   transform: rotate(-38deg);
-}
-
-/* Why a card or a tick went back: above the foot, and above the way back of an opened card. */
-.board-refusal {
-  position: absolute;
-  inset: auto var(--board-side) 68px;
-  z-index: 1;
-  margin: 0;
-  padding: 12px 14px 13px 18px;
-  border: 1px solid var(--panel-alert);
-  background: #1c1006;
-  box-shadow: inset 4px 0 0 var(--panel-alert);
-  font-size: 17px;
-  line-height: 22px;
-  overflow-wrap: anywhere;
 }
 
 .board-said {
@@ -517,7 +495,7 @@
     animation: none;
   }
 
-  .board-bin-lid {
+  .board-place .bin-lid {
     transition: none;
   }
 }

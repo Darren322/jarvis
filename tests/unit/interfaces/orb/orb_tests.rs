@@ -61,6 +61,7 @@ pub(super) async fn serving_with<T>(
         timers: mut timer_taps,
         menu: mut menu_taps,
         board: _board_changes,
+        memory: _memory_touches,
         wake_word: _wake_word_taps,
     } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
@@ -580,6 +581,7 @@ struct Queues {
     timers: mpsc::Receiver<FromOrb>,
     menu: mpsc::Receiver<MenuTap>,
     board: mpsc::Receiver<BoardChange>,
+    memory: mpsc::Receiver<MemoryTouch>,
     wake_word: mpsc::Receiver<WakeWordSwitch>,
     events: mpsc::Receiver<FromOrb>,
 }
@@ -589,6 +591,7 @@ fn inbox() -> (Inbox, Queues) {
     let (timers, timer_queue) = mpsc::channel(TIMER_QUEUE);
     let (menu, menu_queue) = mpsc::channel(MENU_QUEUE);
     let (board, board_queue) = mpsc::channel(BOARD_QUEUE);
+    let (memory, memory_queue) = mpsc::channel(MEMORY_QUEUE);
     let (wake_word, wake_word_queue) = mpsc::channel(WAKE_WORD_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
@@ -597,6 +600,7 @@ fn inbox() -> (Inbox, Queues) {
             timers,
             menu,
             board,
+            memory,
             wake_word,
             events,
         },
@@ -605,6 +609,7 @@ fn inbox() -> (Inbox, Queues) {
             timers: timer_queue,
             menu: menu_queue,
             board: board_queue,
+            memory: memory_queue,
             wake_word: wake_word_queue,
             events: event_queue,
         },
@@ -720,6 +725,28 @@ fn the_board_queue_holds_this_many_changes_and_drops_the_newest() {
         kept.push(number.get());
     }
     assert_eq!(kept, [1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn the_memory_pages_taps_go_to_their_own_queue_which_drops_the_newest_when_full() {
+    let (inbox, mut queues) = inbox();
+
+    inbox.deliver(FromOrb::RestoreFact { id: 16 });
+    // One more than fits in the rest; delivering never waits.
+    for id in 1..=8 {
+        inbox.deliver(FromOrb::ForgetFact { id });
+    }
+
+    let mut kept = Vec::new();
+    while let Ok(touch) = queues.memory.try_recv() {
+        kept.push(touch);
+    }
+    let mut expected = vec![MemoryTouch::Restore(16)];
+    expected.extend((1..=7).map(MemoryTouch::Forget));
+    assert_eq!(kept, expected);
+    assert!(queues.taps.try_recv().is_err() && queues.timers.try_recv().is_err());
+    assert!(queues.menu.try_recv().is_err() && queues.events.try_recv().is_err());
+    assert!(queues.board.try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]

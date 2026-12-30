@@ -1837,3 +1837,94 @@ async fn the_activity_page_tells_no_tool_argument_and_the_model_is_not_told_of_i
     service.abort();
     remove_archive(&path);
 }
+
+/// Memory-quality 11: what the screen deletes and puts back.
+#[tokio::test]
+async fn a_deleted_fact_is_out_of_the_next_request_and_a_restored_one_is_back() {
+    let (assistant, model) = mock_assistant(3);
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+    let facts = session.facts_repository().expect("archive is open");
+    let mut ids = Vec::new();
+    for text in ["I wake at six.", "The user is weak.", "I like oolong tea."] {
+        let added = facts.insert(text, FactOrigin::Noted).await.expect("added");
+        ids.push(added.id);
+    }
+
+    session.respond(&assistant, "question 1").await;
+    let removed = facts
+        .remove(ids[1])
+        .await
+        .expect("removed")
+        .expect("it was there");
+    session.respond(&assistant, "question 2").await;
+    facts.restore(removed).await.expect("restored");
+    session.respond(&assistant, "question 3").await;
+
+    let requests = model.requests();
+    let sent = |index: usize| requests[index].chat_history.first().cloned();
+    assert!(format!("{:?}", sent(0)).contains("weak"));
+    assert!(!format!("{:?}", sent(1)).contains("weak"));
+    assert_eq!(sent(2), sent(0), "the same list, in the same order");
+
+    drop(session);
+    remove_archive(&path);
+}
+
+/// A tap deletes while the model is still answering; the warm-up that a trim
+/// sends ahead is the next request.
+#[tokio::test]
+async fn a_fact_deleted_while_a_turn_runs_is_not_sent_ahead_after_it() {
+    // `MAX_EXCHANGES` in `history.rs`: one turn more trims.
+    let trimming_turn = 13;
+    let (assistant, model) = mock_assistant(trimming_turn + 1);
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    assert!(session.reset().await.is_ok());
+    let facts = session.facts_repository().expect("archive is open");
+    let weak = facts
+        .insert("The user is weak.", FactOrigin::Noted)
+        .await
+        .expect("added");
+    for number in 1..trimming_turn {
+        session
+            .respond(&assistant, &format!("question {number}"))
+            .await;
+    }
+
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let delete = async {
+        receiver.recv().await.expect("the answer begins");
+        facts.remove(weak.id).await.expect("removed");
+        while receiver.recv().await.is_some() {}
+    };
+    let panels = crate::features::panel::channel().0;
+    let (turn, ()) = tokio::join!(
+        session.respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Offered,
+            &panels,
+            "question 13",
+            deltas
+        ),
+        delete
+    );
+    assistant
+        .warm_cache(turn.cache_warmup.expect("the turn trimmed"))
+        .await
+        .expect("the scripted warm-up succeeds");
+
+    let requests = model.requests();
+    let sent = |index: usize| format!("{:?}", requests[index].chat_history);
+    assert!(
+        sent(trimming_turn - 1).contains("weak"),
+        "read at the start"
+    );
+    assert!(!sent(trimming_turn).contains("weak"), "the warm-up");
+
+    drop(session);
+    remove_archive(&path);
+}

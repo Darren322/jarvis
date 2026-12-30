@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use orb_protocol::{
     ActivityPanel, ActivityToday, BoardCardId, BoardColumn, BoardPanel, BuiltPanel, CalendarDay,
-    CalendarEvent, CalendarMonth, CalendarPanel, CalendarView, FromOrb, GaugeSource, MonthDay,
-    MonthPanel, PanelName, PanelPart, ToOrb,
+    CalendarEvent, CalendarMonth, CalendarPanel, CalendarView, FromOrb, GaugeSource, MemoryPanel,
+    MonthDay, MonthPanel, PanelName, PanelPart, ToOrb,
 };
 use tokio::{
     sync::{
@@ -650,7 +650,7 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
             PanelName::Built => rig.show_built().await,
             PanelName::Calendar => rig.show_calendar().await,
             PanelName::Board => rig.show_board().await,
-            PanelName::Camera | PanelName::Activity => {
+            PanelName::Camera | PanelName::Activity | PanelName::Memory => {
                 unreachable!("it has no time to start again")
             }
         }
@@ -1190,4 +1190,103 @@ fn a_model_run_is_told_of_every_panel_but_the_activity_page() {
     assert!(told.iter().all(ShownPanel::is_told_to_the_model));
     assert!(!ShownPanel::Activity.is_told_to_the_model());
     assert_eq!(ShownPanel::Activity.described(), "the activity page");
+}
+
+fn an_empty_memory_page() -> MemoryPanel {
+    MemoryPanel::new(Vec::new(), None).expect("an empty page is one")
+}
+
+async fn show_memory(rig: &mut Rig) -> u64 {
+    let showing = rig.panels.show_memory(an_empty_memory_page()).await;
+    assert!(matches!(showing, Ok(Showing::OnScreen)));
+    assert_eq!(
+        rig.shown_to_orb.recv().await,
+        Some(ToOrb::ShowMemory(an_empty_memory_page()))
+    );
+    rig.panels.memory_opening().expect("the page shows")
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_memory_page_stays_until_it_is_closed_and_the_model_is_not_told() {
+    let mut rig = start();
+
+    show_memory(&mut rig).await;
+    rig.touch().await;
+    tokio::time::advance(OVER_AN_HOUR).await;
+    settle().await;
+
+    assert_eq!(rig.panels.shown(), Some(PanelName::Memory));
+    let shown = rig.panels.on_screen().expect("it shows");
+    assert!(!shown.is_told_to_the_model());
+    assert_eq!(shown.described(), "the memory page");
+    rig.nothing_sent();
+}
+
+#[tokio::test]
+async fn the_memory_page_cannot_be_shown_by_name() {
+    let rig = start();
+
+    let shown = rig.panels.show(PanelName::Memory).await;
+
+    assert!(matches!(shown, Err(PanelError::MemoryByName)));
+    assert_eq!(rig.panels.shown(), None);
+}
+
+/// What can be undone lasts while one opening of the page does.
+#[tokio::test]
+async fn each_opening_of_the_memory_page_has_its_own_number() {
+    let mut rig = start();
+    let first = show_memory(&mut rig).await;
+
+    // Asked for again, or brought up to date, while it shows.
+    assert_eq!(show_memory(&mut rig).await, first);
+    assert!(
+        rig.panels
+            .update_memory(an_empty_memory_page())
+            .await
+            .is_ok()
+    );
+    settle().await;
+    assert_eq!(rig.panels.memory_opening(), Some(first));
+    assert_eq!(
+        rig.shown_to_orb.try_recv(),
+        Ok(ToOrb::ShowMemory(an_empty_memory_page()))
+    );
+
+    assert!(rig.panels.close().await.is_ok());
+    settle().await;
+    assert_eq!(rig.panels.memory_opening(), None);
+    assert_eq!(rig.shown_to_orb.try_recv(), Ok(ToOrb::HidePanel {}));
+    let second = show_memory(&mut rig).await;
+    assert_ne!(second, first);
+
+    rig.show(PanelName::Stats).await;
+    assert_eq!(rig.panels.memory_opening(), None);
+    assert_ne!(show_memory(&mut rig).await, second);
+}
+
+#[tokio::test]
+async fn an_update_or_a_refusal_never_opens_the_memory_page() {
+    let mut rig = start();
+
+    assert!(
+        rig.panels
+            .update_memory(an_empty_memory_page())
+            .await
+            .is_ok()
+    );
+    assert!(rig.panels.refuse_memory("no".to_owned()).await.is_ok());
+    settle().await;
+    rig.nothing_sent();
+    assert_eq!(rig.panels.shown(), None);
+
+    show_memory(&mut rig).await;
+    assert!(rig.panels.refuse_memory("no".to_owned()).await.is_ok());
+    settle().await;
+    assert_eq!(
+        rig.shown_to_orb.try_recv(),
+        Ok(ToOrb::MemoryRefused {
+            reason: "no".to_owned()
+        })
+    );
 }

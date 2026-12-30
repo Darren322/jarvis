@@ -1,6 +1,6 @@
 # 11: The Memory page
 
-Status: ready-for-agent
+Status: ready-for-human (built and joined, not committed and not on the Pi)
 Blocked by: observability 02 (the same protocol, panel and menu files)
 Assignee: Claude (Rust: Sonnet agent, effort high. Screen: Opus agent, effort high)
 Owns (Rust): crates/orb-protocol/**, src/storage/**, src/features/{control,panel,conversation}/**, src/interfaces/**, src/app.rs, their tests
@@ -34,17 +34,22 @@ From the screen: `{"type":"forget_fact","id":16}`, `{"type":"restore_fact","id":
 - The facts Jarvis picked up look different from those he was told, in words and not by colour alone, as they are the ones often misheard.
 - A forgotten fact is out of the very next request. The id from the screen is untrusted: an unknown one changes nothing and is answered with the list as it is.
 - No fact text goes to a log line, a span or a cloud service because of this page.
-- It stays until it is closed, as the board does.
+- It stays until it is closed.
 
 ## Acceptance criteria
-- [ ] Opens by each phrase, the command and the menu, with no model call. A question that only sounds like it ("what do you remember about the trip") still goes to the model.
-- [ ] Delete, undo, a second undo, undo after the page closed, undo into a full list, an unknown id, and two quick deletes.
-- [ ] A test of the next request body shows the deleted fact is not in it, and the restored one is.
-- [ ] Every limit at its last accepted and first rejected value, on both sides.
-- [ ] A change by voice shows on the open page, and does not open a closed one.
-- [ ] Pictures at 800 x 480: eight facts, none, a full list, the longest fact, after a delete, beside timers.
-- [ ] `scripts/verify.sh` passes.
+- [x] Opens by each phrase, the command and the menu, with no model call. A question that only sounds like it ("what do you remember about the trip") still goes to the model.
+- [x] Delete, undo, a second undo, undo after the page closed, undo into a full list, an unknown id, and two quick deletes.
+- [x] A test of the next request body shows the deleted fact is not in it, and the restored one is.
+- [x] Every limit at its last accepted and first rejected value, on both sides.
+- [x] A change by voice shows on the open page, and does not open a closed one.
+- [x] Pictures at 800 x 480: eight facts, none, a full list, the longest fact, after a delete, beside timers.
+- [x] `scripts/verify.sh` passes.
 
 ## Comments
 - "Fix" (tap a fact and say it again) is ticket 12, after this one: it needs a recording whose words replace a fact.
 - 2026-12-30: a small fix beside this ticket. a fact was not found by "Can you forget that I'm ...?", as it was written in two words and heard as one, and "I'm" counted as a word to find. `fact_match.rs` now joins neighbouring words and drops "I'm", "have" and "fact". Not on the Pi yet.
+- 2026-12-30: both halves are joined. 1,506 Rust tests in the main crate and 1,446 UI tests pass; clippy, typecheck and lint are clean. With the real program and a pretend model: a tap deleted a fact in 0.03 s, it was not in the next request, undo put it back with its id, a fact said while the page was open appeared, and a closed page was sent nothing.
+- More phrases than the ticket: "what do you remember", "show me your memory", "show the memory page" and a few like them.
+- Only a tap can be undone, not a delete by voice. A finger's tap deletes nothing for 0.4 s after the rows have moved, so a double tap does not take the next fact too.
+- Left: with a screen, `/memory facts` opens the page and no longer prints the numbers that `/memory forget <number>` needs. When "forget ..." matches more than one, the answer still points there.
+- Left: a list that is on its way when he closes the page can open it again. The board has the same gap.

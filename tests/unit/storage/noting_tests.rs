@@ -350,3 +350,25 @@ async fn a_full_list_of_stated_facts_refuses_candidates_but_the_turn_is_still_ex
     assert_eq!(fixture.texts().await.len(), 6);
     assert_eq!(fixture.next_text(&[]).await, None);
 }
+
+#[tokio::test]
+async fn noting_is_told_only_when_it_changes_the_list() {
+    let fixture = Fixture::open("told").await;
+    let first = fixture.completed("some talk").await;
+    let second = fixture.completed("more talk").await;
+    let changes = fixture.facts.changes();
+
+    fixture
+        .facts
+        .finish_examination(first, Vec::new())
+        .await
+        .expect("examined");
+    assert!(!changes.has_changed().expect("open"), "nothing was noted");
+
+    fixture
+        .facts
+        .finish_examination(second, vec!["The user wakes at six.".to_owned()])
+        .await
+        .expect("examined");
+    assert!(changes.has_changed().expect("open"));
+}

@@ -259,7 +259,17 @@ pub const MAX_ACTIVITY_LABEL_CHARS: usize = 40;
 /// The most characters in the path of a file.
 pub const MAX_ACTIVITY_FILE_CHARS: usize = 120;
 
-/// The digits of the widest time, token count or id of the activity page.
+/// The most facts the Memory page lists (memory-quality 11). The facts list's
+/// byte cap allows fewer.
+pub const MAX_MEMORY_FACTS: usize = 400;
+/// The most characters of a fact on the Memory page.
+pub const MAX_MEMORY_FACT_CHARS: usize = 200;
+/// The most characters in the day of a fact.
+pub const MAX_MEMORY_DAY_CHARS: usize = 40;
+/// The most characters of why a change to the facts was not made.
+pub const MAX_MEMORY_REASON_CHARS: usize = 120;
+
+/// The digits of the widest time, token count or id.
 const WIDEST_AMOUNT_BYTES: usize = u64::MAX.ilog10() as usize + 1;
 
 /// The widest step: a tool with the longest name and outcome.
@@ -319,6 +329,25 @@ const WIDEST_ACTIVITY_LINE_BYTES: usize = r#"{"type":"show_activity","today":{"a
     + (MAX_ACTIVITY_ANSWERS - 1)
     + "]}".len();
 
+/// The widest fact of the Memory page.
+const WIDEST_MEMORY_FACT_BYTES: usize = r#"{"id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","text":"#.len()
+    + widest_string(MAX_MEMORY_FACT_CHARS)
+    + r#","origin":"noted","day":"#.len()
+    + widest_string(MAX_MEMORY_DAY_CHARS)
+    + "}".len();
+
+/// The bytes of the widest [`ToOrb::ShowMemory`].
+const WIDEST_MEMORY_LINE_BYTES: usize = r#"{"type":"show_memory","facts":["#.len()
+    + MAX_MEMORY_FACTS * WIDEST_MEMORY_FACT_BYTES
+    + (MAX_MEMORY_FACTS - 1)
+    + r#"],"removed":{"id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","text":"#.len()
+    + widest_string(MAX_MEMORY_FACT_CHARS)
+    + "}}".len();
+
 /// The bytes of the widest [`ToOrb::ShowBuiltPanel`] the limits allow: the most
 /// parts, each the widest part, and every character escaped to six bytes.
 const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","title":"#.len()
@@ -331,8 +360,9 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 /// The longest line Jarvis sends the orb (a [`ToOrb`]), in bytes, not counting
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
 /// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`],
-/// [`ToOrb::ShowActivity`] and [`ToOrb::Timers`] the limits allow. A bound by construction; tests build each
-/// line and check the largest equals this.
+/// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`] and [`ToOrb::Timers`] the
+/// limits allow. A bound by construction; tests build the widest line and check
+/// it equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
     WIDEST_BOARD_LINE_BYTES,
     wider(
@@ -341,7 +371,10 @@ pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
             WIDEST_MONTH_LINE_BYTES,
             wider(
                 WIDEST_CALENDAR_LINE_BYTES,
-                wider(WIDEST_ACTIVITY_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                wider(
+                    WIDEST_ACTIVITY_LINE_BYTES,
+                    wider(WIDEST_MEMORY_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                ),
             ),
         ),
     ),
@@ -480,7 +513,7 @@ impl From<CpuPercent> for f32 {
 }
 
 /// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
-/// `"calendar"`, `"board"` or `"activity"`.
+/// `"calendar"`, `"board"`, `"activity"` or `"memory"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -507,6 +540,11 @@ pub enum PanelName {
     /// name.
     #[serde(skip_deserializing)]
     Activity,
+    /// The facts Jarvis holds about Darren ([`MemoryPanel`]). It opens with
+    /// [`ToOrb::ShowMemory`], which carries them, and like `Built` never by
+    /// name.
+    #[serde(skip_deserializing)]
+    Memory,
 }
 
 /// A live figure a gauge shows. Jarvis fills in its value from the same
@@ -1880,6 +1918,119 @@ impl TryFrom<UncheckedActivityPanel> for ActivityPanel {
     }
 }
 
+/// Where a fact came from. On the wire: `"told"` or `"noted"`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryOrigin {
+    /// Darren asked Jarvis to remember it.
+    Told,
+    /// Jarvis picked it up by itself.
+    Noted,
+}
+
+/// One fact of the Memory page. Like [`RemovedFact`], it is for the screen of
+/// this Pi alone: it must not be logged, traced or sent anywhere else.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryFact {
+    /// Jarvis's stored id, which the UI sends back unchanged.
+    pub id: u64,
+    pub text: String,
+    pub origin: MemoryOrigin,
+    /// The day it was saved, in Jarvis's words.
+    pub day: String,
+}
+
+/// The fact deleted last, while it can be put back.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemovedFact {
+    pub id: u64,
+    pub text: String,
+}
+
+/// The Memory page, within every limit by construction, newest fact first.
+/// Decoding checks the limits too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedMemoryPanel")]
+pub struct MemoryPanel {
+    facts: Vec<MemoryFact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<RemovedFact>,
+}
+
+/// A page as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedMemoryPanel {
+    facts: Vec<MemoryFact>,
+    #[serde(default, deserialize_with = "present")]
+    removed: Option<RemovedFact>,
+}
+
+/// The first limit a page breaks. Facts count from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum MemoryPanelError {
+    #[error("a page has at most {MAX_MEMORY_FACTS} facts, not {facts}")]
+    TooManyFacts { facts: usize },
+    #[error("fact {fact}: a fact has at most {MAX_MEMORY_FACT_CHARS} characters, not {chars}")]
+    TextTooLong { fact: usize, chars: usize },
+    #[error("fact {fact}: a day has at most {MAX_MEMORY_DAY_CHARS} characters, not {chars}")]
+    DayTooLong { fact: usize, chars: usize },
+    #[error("the removed fact has at most {MAX_MEMORY_FACT_CHARS} characters, not {chars}")]
+    RemovedTooLong { chars: usize },
+}
+
+impl MemoryPanel {
+    /// Checks every limit, the facts in order and then the removed one, and
+    /// returns the first one broken.
+    pub fn new(
+        facts: Vec<MemoryFact>,
+        removed: Option<RemovedFact>,
+    ) -> Result<Self, MemoryPanelError> {
+        if facts.len() > MAX_MEMORY_FACTS {
+            return Err(MemoryPanelError::TooManyFacts { facts: facts.len() });
+        }
+        for (index, fact) in facts.iter().enumerate() {
+            if let Some(chars) = over_limit(&fact.text, MAX_MEMORY_FACT_CHARS) {
+                return Err(MemoryPanelError::TextTooLong {
+                    fact: index + 1,
+                    chars,
+                });
+            }
+            if let Some(chars) = over_limit(&fact.day, MAX_MEMORY_DAY_CHARS) {
+                return Err(MemoryPanelError::DayTooLong {
+                    fact: index + 1,
+                    chars,
+                });
+            }
+        }
+        if let Some(chars) = removed
+            .as_ref()
+            .and_then(|removed| over_limit(&removed.text, MAX_MEMORY_FACT_CHARS))
+        {
+            return Err(MemoryPanelError::RemovedTooLong { chars });
+        }
+        Ok(Self { facts, removed })
+    }
+
+    pub fn facts(&self) -> &[MemoryFact] {
+        &self.facts
+    }
+
+    pub fn removed(&self) -> Option<&RemovedFact> {
+        self.removed.as_ref()
+    }
+}
+
+impl TryFrom<UncheckedMemoryPanel> for MemoryPanel {
+    type Error = MemoryPanelError;
+
+    fn try_from(unchecked: UncheckedMemoryPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.facts, unchecked.removed)
+    }
+}
+
 /// A value that may be left out, but not sent as `null`.
 fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -2043,6 +2194,8 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"show_board","as_of":"Files of 29 December","todo":{"total":1,"cards":[{"id":"panel-touch","area":"Planned","title":"Touching the Panels","note":"Not planned in detail yet","checks":[],"met":0,"total":0}]},"doing":{"total":0,"cards":[]},"waiting":{"total":0,"cards":[]},"done":{"total":0,"cards":[]},"bin":{"total":0,"cards":[]}}
 /// {"type":"board_refused","card":"work-board/02-the-board-on-the-screen","reason":"Not done yet. 2 checks are still open."}
 /// {"type":"show_activity","today":{"answers":1,"failed":0,"average_ms":3400},"answers":[{"id":491,"day":"Today","time":"2:31 PM","kind":"question","outcome":"answered","asked":"What time is it?","replied":"Half past two, sir.","total_ms":3400,"steps":[{"kind":"model","ms":1200}]}]}
+/// {"type":"show_memory","facts":[{"id":13,"text":"The user has a job.","origin":"noted","day":"29 December"}],"removed":{"id":16,"text":"The user is weak."}}
+/// {"type":"memory_refused","reason":"The list is full. Forget something first."}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
 /// {"type":"wake_word","status":"on"}
@@ -2056,8 +2209,9 @@ pub enum ToOrb {
     /// Sent about 30 times a second while there is something to hear.
     Level { level: Level, source: LevelSource },
     /// Opens a panel over the orb. Never `PanelName::Built`,
-    /// `PanelName::Calendar`, `PanelName::Board` or `PanelName::Activity`: those
-    /// open with the message that carries their content.
+    /// `PanelName::Calendar`, `PanelName::Board`, `PanelName::Activity` or
+    /// `PanelName::Memory`: those open with the message that carries their
+    /// content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
@@ -2088,6 +2242,16 @@ pub enum ToOrb {
     /// Opens the activity page over the orb, replacing any panel, with the
     /// answers as they were when it was asked for. `HidePanel` closes it.
     ShowActivity(ActivityPanel),
+    /// Opens the Memory page over the orb, replacing any panel, with the facts
+    /// in the same message. `HidePanel` closes it. While the page shows, it is
+    /// an update of it.
+    ShowMemory(MemoryPanel),
+    /// A fact was not deleted or put back: why, as a sentence. The list on the
+    /// screen stays.
+    MemoryRefused {
+        #[serde(deserialize_with = "refusal_reason::<_, MAX_MEMORY_REASON_CHARS>")]
+        reason: String,
+    },
     /// Closes whatever panel is open.
     HidePanel {},
     /// Every timer to show, sent on every change and when the UI connects. An
@@ -2129,6 +2293,8 @@ pub enum ToOrb {
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
+/// {"type":"forget_fact","id":16}
+/// {"type":"restore_fact","id":16}
 /// {"type":"set_wake_word","on":false}
 /// ```
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2169,6 +2335,12 @@ pub enum FromOrb {
         number: NonZeroU32,
         met: bool,
     },
+    /// Darren tapped a fact's delete button. Jarvis checks the id against its
+    /// own storage, and answers with [`ToOrb::ShowMemory`] or
+    /// [`ToOrb::MemoryRefused`].
+    ForgetFact { id: u64 },
+    /// Darren tapped "Undo". Answered like a delete.
+    RestoreFact { id: u64 },
     /// Darren tapped the microphone button. `on` is what he wants, so sending
     /// it twice does no harm. Answered with [`ToOrb::WakeWord`] even when
     /// nothing changed.
@@ -2201,6 +2373,8 @@ pub enum MenuPanel {
     Board,
     /// The latest answers and their steps (observability 02).
     Activity,
+    /// The facts Jarvis holds (memory-quality 11).
+    Memory,
 }
 
 fn refusal_reason<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(

@@ -3,12 +3,12 @@
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
  * store and sends a Tap, an OpenPanel, an OpenMonth, a PanelClosed, a
- * PanelTouched, a SetWakeWord, or a change to a timer or a card when asked. It holds no logic about what a tap
+ * PanelTouched, a SetWakeWord, or a change to a timer, a card or a fact when asked. It holds no logic about what a tap
  * means (jarvis-ui D2). The store has four parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or month, the board's cards or the latest answers), which React reads with `useSyncExternalStore`. Only Panel messages, the
+ *   the calendar's events or month, the board's cards, the latest answers or what Jarvis remembers), which React reads with `useSyncExternalStore`. Only Panel messages, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
  *   strip. Only `timers` messages (and a drop) notify its subscribers;
@@ -17,12 +17,13 @@
  *
  * Nothing polls. There are three timers, each for one wait: the reconnect timer,
  * started when a connection closes or fails, the one that ends the wait for a
- * Panel the menu asked for, and one for whatever is over next in the board or
- * the month that shows.
+ * Panel the menu asked for, and one for whatever is over next in the board,
+ * the month or the memory that shows.
  */
 
 import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
+import { applyMemory, memoryDeadline, type MemoryEvent, type MemoryView, type Wish } from './memory';
 import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
 import { applyPanelMessage, NO_PANEL, type PanelView } from './panel';
 import {
@@ -146,6 +147,12 @@ export interface PanelSource {
   readonly moveCard: (card: string, to: BoardPlace) => void;
   /** Darren ticked a check of a card, or took the tick away. */
   readonly tickCheck: (card: string, check: BoardCheck, met: boolean) => void;
+  /** What Jarvis remembers and the wishes that wait for him while it shows; otherwise `null` (or absent, for a source that never shows it). */
+  readonly memoryView?: MemoryView | null;
+  /** Darren tapped a fact away. It stays until Jarvis's next list is without it. */
+  readonly forgetFact: (id: number) => void;
+  /** Darren tapped the fact deleted last back. */
+  readonly restoreFact: (id: number) => void;
   /** Whether Jarvis is there to open a Panel. */
   readonly isConnected: boolean;
   /** The Panel the menu asked for last, while Jarvis has not answered; otherwise `null`. */
@@ -207,6 +214,20 @@ export interface WakeWordSource {
 }
 
 const browserSocket: CreateSocket = (url) => new WebSocket(url);
+
+/** When something in what shows is over by itself next, or `null`. */
+function deadlineOf(panel: PanelView): number | null {
+  switch (panel.kind) {
+    case 'board':
+      return nextDeadline(panel.view);
+    case 'month':
+      return monthDeadline(panel.view);
+    case 'memory':
+      return memoryDeadline(panel.view);
+    default:
+      return null;
+  }
+}
 
 export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWordSource {
   #display: Display = OFFLINE;
@@ -292,6 +313,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   get activityPanel(): ActivityPanel | null {
     return this.#panel.kind === 'activity' ? this.#panel.panel : null;
+  }
+
+  get memoryView(): MemoryView | null {
+    return this.#panel.kind === 'memory' ? this.#panel.view : null;
   }
 
   get shownTimers(): ShownTimers {
@@ -439,6 +464,15 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
       { type: 'tick_check', card, number: check.number, met },
     );
 
+  /**
+   * Sends one ForgetFact, and waits for Jarvis's answer. Returns false and does
+   * nothing without such a fact on the screen, or while it waits already.
+   */
+  readonly forgetFact = (id: number): boolean => this.#wish('forget', id);
+
+  /** Sends one RestoreFact, as `forgetFact` does. Not while a fact is being deleted: then another one is the last. */
+  readonly restoreFact = (id: number): boolean => this.#wish('restore', id);
+
   /** Sends one ConfirmTimer with `id` if connected; returns false and sends nothing otherwise. */
   readonly confirmTimer = (id: number): boolean => this.#send({ type: 'confirm_timer', id });
 
@@ -508,6 +542,26 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     }
   }
 
+  #wish(kind: Wish['kind'], id: number): boolean {
+    if (this.#panel.kind !== 'memory') {
+      return false;
+    }
+    const view = applyMemory(this.#panel.view, { type: 'wish', kind, id, nowMs: performance.now() });
+    if (view === this.#panel.view || !this.#send({ type: `${kind}_fact`, id })) {
+      return false;
+    }
+    this.#setPanel({ kind: 'memory', view });
+    return true;
+  }
+
+  /** What Jarvis or the clock does to the memory. Nothing while it does not show. */
+  #updateMemory(event: MemoryEvent): void {
+    if (this.#panel.kind === 'memory') {
+      const view = applyMemory(this.#panel.view, event);
+      this.#setPanel(view === this.#panel.view ? this.#panel : { kind: 'memory', view });
+    }
+  }
+
   /** The month that shows, after a change. One it now waits for is asked for here, and only here. */
   #showMonth(view: MonthView): void {
     const { turn } = view;
@@ -557,8 +611,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
       clearTimeout(this.#viewTimer);
       this.#viewTimer = null;
     }
-    const deadline =
-      this.#panel.kind === 'board' ? nextDeadline(this.#panel.view) : this.#panel.kind === 'month' ? monthDeadline(this.#panel.view) : null;
+    const deadline = deadlineOf(this.#panel);
     if (deadline !== null) {
       // Rounded up, so it never wakes a moment before there is something to do.
       const wait = Math.max(0, Math.ceil(deadline - performance.now()));
@@ -566,6 +619,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         const time = { type: 'time', nowMs: performance.now() } as const;
         this.#updateBoard(time);
         this.#updateMonth(time);
+        this.#updateMemory(time);
       }, wait);
     }
   }
@@ -590,7 +644,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   #receivePanel(message: PanelMessage): void {
     const isUpdate =
       message.type === 'stats' ||
-      (message.type === 'show_board' && this.#panel.kind === 'board' && this.#opening?.panel !== 'board');
+      (message.type === 'show_board' && this.#panel.kind === 'board' && this.#opening?.panel !== 'board') ||
+      (message.type === 'show_memory' && this.#panel.kind === 'memory' && this.#opening?.panel !== 'memory');
     const hasAnswered = !isUpdate && this.#endOpening();
     const next = applyPanelMessage(this.#panel, message);
     if (next !== this.#panel) {
@@ -663,6 +718,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'show_calendar':
         case 'show_board':
         case 'show_activity':
+        case 'show_memory':
         case 'hide_panel':
         case 'stats':
           this.#receivePanel(message);
@@ -678,6 +734,9 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         }
         case 'board_refused':
           this.#updateBoard({ type: 'refused', id: message.card, reason: message.reason, nowMs: performance.now() });
+          return;
+        case 'memory_refused':
+          this.#updateMemory({ type: 'refused', reason: message.reason, nowMs: performance.now() });
           return;
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });

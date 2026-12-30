@@ -66,7 +66,8 @@ pub(crate) enum Command {
 pub(crate) enum MemoryCommand {
     List(Option<String>),
     Forget(MemoryId),
-    /// `/memory facts`: list the facts with their numbers.
+    /// `/memory facts` and the questions that ask what Jarvis remembers: the memory
+    /// page, or without a screen the facts with their numbers.
     Facts,
     /// `/memory forget <number>`: remove the fact with that number.
     ForgetFact(FactId),
@@ -103,7 +104,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/code-model [name]", "list the cloud models for /code, or switch until the next start"),
     ("/remember <fact>", "save a fact about you (\"remember that <fact>\" works too)"),
     ("/import <path>",   "remember a .txt or .md file (up to 1 MiB)"),
-    ("/memory facts",   "list saved facts: a number, who gave it (stated or noted) and the text (\"list my facts\" works too)"),
+    ("/memory facts",   "show the facts I hold about you on the screen, or read them out without one (\"what do you remember about me\" works too)"),
     ("/memory forget <number>", "forget the fact with that number (numbers stay the same as facts come and go)"),
     ("/memory status",   "show memory counts and embedder state"),
     ("/memory rebuild",  "re-embed every memory while idle"),
@@ -196,7 +197,7 @@ pub(crate) fn parse(input: String) -> Command {
         return Command::ListenForName(switch);
     }
 
-    if is_list_facts_phrase(trimmed) {
+    if is_list_facts_phrase(trimmed) || is_memory_question(trimmed) {
         return Command::Memory(MemoryCommand::Facts);
     }
 
@@ -420,6 +421,34 @@ const LIST_FACTS_PHRASES: &[&str] = &[
     "show my facts",
     "show me my facts",
 ];
+
+/// The other whole questions that ask what Jarvis holds about Darren, after
+/// `question_core` and without the words of a request. A longer one ("what do you
+/// remember about the trip") is left to the model.
+const MEMORY_QUESTIONS: &[&str] = &[
+    "what do you remember about me",
+    "what do you know about me",
+    "show me what you remember",
+    "what facts do you remember",
+    "what are some facts that you remember",
+    "what do you remember",
+    "what are some facts you remember",
+    "what facts do you know about me",
+    "what have you remembered about me",
+    "show me what you remember about me",
+    "show me what you know about me",
+    "show me your memory",
+    "show your memory",
+    "show me the memory page",
+    "show the memory page",
+    "open the memory page",
+];
+
+/// Whether the whole line asks what Jarvis remembers of Darren.
+fn is_memory_question(trimmed: &str) -> bool {
+    let core = question_core(trimmed);
+    MEMORY_QUESTIONS.contains(&strip_request_prefixes(&core))
+}
 
 /// A request to list the facts, ignoring case, spoken prefixes ("hey Jarvis"),
 /// closing punctuation and a trailing "please".

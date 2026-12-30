@@ -25,7 +25,7 @@ use crate::features::board::BoardChange;
 use crate::features::control::serve_board;
 use crate::features::panel::{PANEL_TIMEOUT, PanelHandle, Showing, channel};
 use crate::interfaces::orb::OrbHandle;
-use crate::storage::{ActivityRepository, ConversationArchive};
+use crate::storage::{ActivityRepository, ConversationArchive, FactsRepository};
 use crate::tools::calendar::CalendarFailure;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -52,6 +52,15 @@ impl Menu {
         board: Board,
         activity: Option<ActivityRepository>,
     ) -> Self {
+        Self::with_memory(calendar, board, activity, None)
+    }
+
+    fn with_memory(
+        calendar: Option<CalendarAccess>,
+        board: Board,
+        activity: Option<ActivityRepository>,
+        facts: Option<FactsRepository>,
+    ) -> Self {
         let (panels, inbox) = channel();
         let (to_orb, shown) = mpsc::channel(16);
         let (events, from_orb) = mpsc::channel(16);
@@ -75,6 +84,7 @@ impl Menu {
                 calendar.as_ref(),
                 &board,
                 activity.as_ref(),
+                facts.as_ref(),
                 say,
             )
             .await;
@@ -523,4 +533,28 @@ async fn an_activity_that_cannot_be_read_is_said() {
     menu.tap(MenuTap::Open(MenuPanel::Activity)).await;
 
     assert_eq!(menu.said().await.text(), "I cannot read the activity.");
+}
+
+#[tokio::test]
+async fn the_memory_page_opens_from_the_archive_and_nothing_is_said() {
+    let files = TempDir::new().expect("a directory");
+    let archive = ConversationArchive::open(files.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let board = Board::new(files.path().to_owned(), None);
+    let mut menu = Menu::with_memory(None, board, None, Some(archive.facts_repository()));
+
+    menu.tap(MenuTap::Open(MenuPanel::Memory)).await;
+
+    assert!(matches!(menu.shown().await, ToOrb::ShowMemory(_)));
+    assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_memory_page_that_cannot_be_read_is_said() {
+    let mut menu = Menu::new(None, &one_ticket());
+
+    menu.tap(MenuTap::Open(MenuPanel::Memory)).await;
+
+    assert_eq!(menu.said().await.text(), "I cannot read what I remember.");
 }

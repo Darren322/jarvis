@@ -437,7 +437,7 @@ export function Board({ view, onMove, onTick, onUse, onMoment, frames = animatio
         />
       )}
       {refusal === null ? null : (
-        <p className="board-refusal" role="alert">
+        <p className="panel-refusal" role="alert">
           {refusal.reason ?? NO_ANSWER}
         </p>
       )}

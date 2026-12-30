@@ -5,6 +5,7 @@
 //! size rules of fast-memory D8 are enforced here, inside the insert transaction.
 
 use rusqlite::{Transaction, TransactionBehavior, params};
+use tokio::sync::watch;
 use tokio_rusqlite::Connection;
 
 use super::error::StorageError;
@@ -97,9 +98,17 @@ pub(crate) enum FactError {
 #[derive(Clone)]
 pub(crate) struct FactsRepository {
     pub(super) connection: Connection,
+    /// Told after every commit that changes the list (see [`Self::changes`]).
+    pub(super) changed: watch::Sender<()>,
 }
 
 impl FactsRepository {
+    /// Follows the list, whoever changes it: each commit that adds or removes a
+    /// fact is told, also when the caller has stopped waiting for it.
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
     /// Adds a fact (the text is trimmed) and drops noted facts, oldest first, until
     /// it fits the list cap. Stated facts are never dropped: if they alone leave no
     /// room the insert is refused and nothing is dropped. The whole decision is one
@@ -111,6 +120,7 @@ impl FactsRepository {
     ) -> Result<AddedFact, FactError> {
         let text = validated(text)?.to_owned();
         let created_at_unix_ms = unix_time_ms()?;
+        let changed = self.changed.clone();
         self.connection
             .call(move |connection| {
                 let transaction =
@@ -119,6 +129,7 @@ impl FactsRepository {
                 // A refusal drops the transaction unfinished, which rolls it back.
                 if outcome.is_ok() {
                     transaction.commit()?;
+                    changed.send_replace(());
                 }
                 Ok(outcome)
             })
@@ -137,6 +148,7 @@ impl FactsRepository {
 
     /// Removes one fact and returns it, or `None` when no fact has that id.
     pub(crate) async fn remove(&self, id: FactId) -> Result<Option<Fact>, StorageError> {
+        let changed = self.changed.clone();
         let removed = self
             .connection
             .call(move |connection| {
@@ -149,10 +161,48 @@ impl FactsRepository {
                     transaction.execute("DELETE FROM facts WHERE id = ?1", [id.0])?;
                 }
                 transaction.commit()?;
+                if fact.is_some() {
+                    changed.send_replace(());
+                }
                 Ok(fact)
             })
             .await?;
         Ok(removed)
+    }
+
+    /// Puts a removed fact back as it was: same id, text, origin and time. With
+    /// its id in the list again nothing changes. No other fact is dropped for it:
+    /// a list without the room refuses it.
+    pub(crate) async fn restore(&self, fact: Fact) -> Result<(), FactError> {
+        let changed = self.changed.clone();
+        self.connection
+            .call(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let listed = list_all(&transaction)?;
+                if listed.iter().any(|other| other.id == fact.id) {
+                    return Ok(Ok(()));
+                }
+                let used: usize = listed.iter().map(Fact::line_bytes).sum();
+                if used + fact.line_bytes() > MAX_FACTS_BYTES {
+                    return Ok(Err(FactError::ListFull));
+                }
+                transaction.execute(
+                    "INSERT INTO facts (id, text, origin, created_at_unix_ms)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        fact.id.0,
+                        fact.text,
+                        fact.origin.as_sql(),
+                        fact.created_at_unix_ms
+                    ],
+                )?;
+                transaction.commit()?;
+                changed.send_replace(());
+                Ok(Ok(()))
+            })
+            .await
+            .map_err(StorageError::from)?
     }
 }
 

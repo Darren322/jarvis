@@ -431,3 +431,101 @@ async fn a_search_never_returns_a_fact() -> Result<(), Box<dyn Error>> {
     assert_eq!(hits.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restored_fact_is_the_same_fact_in_the_same_place() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::open("restore").await;
+    fixture.facts.insert("I wake at six.", Stated).await?;
+    fixture.facts.insert("The user is weak.", Noted).await?;
+    fixture.facts.insert("I like oolong tea.", Stated).await?;
+    let before = fixture.facts.list().await?;
+    let removed = fixture
+        .facts
+        .remove(before[1].id)
+        .await?
+        .expect("the fact is there");
+
+    fixture.facts.restore(removed.clone()).await?;
+    assert_eq!(fixture.facts.list().await?, before);
+    // Again: the id is there, so nothing changes.
+    fixture.facts.restore(removed).await?;
+    assert_eq!(fixture.facts.list().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_fits_to_the_last_byte_and_drops_no_fact_for_room() -> Result<(), Box<dyn Error>>
+{
+    const RESTORED_BYTES: usize = 100;
+    // Bytes the other facts take beyond what leaves the restored one room.
+    for (over, fits) in [(0_usize, true), (1, false)] {
+        let fixture = Fixture::open("restore-room").await;
+        let added = fixture
+            .facts
+            .insert(&text_of(99, RESTORED_BYTES), Stated)
+            .await?;
+        let removed = fixture.facts.remove(added.id).await?.expect("removed");
+        // Noted facts, which an insert would drop to make room, fill the rest.
+        let others = MAX_FACTS_BYTES - (RESTORED_BYTES + FACT_LINE_OVERHEAD_BYTES) + over;
+        let full = MAX_FACT_BYTES + FACT_LINE_OVERHEAD_BYTES;
+        let mut sizes = vec![(Noted, MAX_FACT_BYTES); others / full - 1];
+        let rest = others - sizes.len() * full;
+        sizes.push((Noted, rest / 2 - FACT_LINE_OVERHEAD_BYTES));
+        sizes.push((Noted, rest - rest / 2 - FACT_LINE_OVERHEAD_BYTES));
+        fixture.fill(&sizes).await;
+        let before = fixture.texts().await;
+
+        let restored = fixture.facts.restore(removed).await;
+
+        match (fits, restored) {
+            (true, Ok(())) => assert_eq!(fixture.texts().await.len(), before.len() + 1),
+            (false, Err(FactError::ListFull)) => assert_eq!(fixture.texts().await, before),
+            (_, restored) => panic!("{over} bytes over: {restored:?}"),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_change_of_the_list_is_told_and_nothing_else_is() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::open("changes").await;
+    let mut changes = fixture.facts.changes();
+    let mut told = move || {
+        let told = changes.has_changed().expect("the archive is open");
+        changes.mark_unchanged();
+        told
+    };
+    assert!(!told());
+
+    let added = fixture.facts.insert("I wake at six.", Stated).await?;
+    assert!(told(), "an insert");
+    assert!(fixture.facts.insert("", Stated).await.is_err());
+    assert!(!told(), "a refused insert");
+    let removed = fixture.facts.remove(added.id).await?.expect("removed");
+    assert!(told(), "a removal");
+    assert!(fixture.facts.remove(added.id).await?.is_none());
+    assert!(!told(), "a removal of nothing");
+    fixture.facts.restore(removed.clone()).await?;
+    assert!(told(), "a restore");
+    fixture.facts.restore(removed).await?;
+    assert!(!told(), "a restore of what is there");
+    fixture.facts.list().await?;
+    assert!(!told(), "a read");
+    Ok(())
+}
+
+/// The page is served from a repository taken at start, and a reset or half an
+/// hour of quiet opens a new session.
+#[tokio::test]
+async fn a_change_is_told_across_a_new_session() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::open("changes-session").await;
+    let changes = fixture.facts.changes();
+
+    let next = fixture.archive.next_session().await?;
+    next.facts_repository()
+        .insert("I wake at six.", Stated)
+        .await?;
+
+    assert!(changes.has_changed()?);
+    Ok(())
+}
