@@ -543,6 +543,109 @@ describe('timers', () => {
   });
 });
 
+describe('the wake word', () => {
+  const status = (name: string) => `{"type":"wake_word","status":"${name}"}`;
+  const known = (name: string, isWaiting = false) => ({ kind: 'known', status: name, isWaiting });
+
+  test('nothing is known until Jarvis says it, and then the last status holds', () => {
+    const { link, sockets } = connectedLink();
+    expect(link.wakeWord).toBeNull();
+    for (const name of ['on', 'failed', 'off']) {
+      latest(sockets).receive(status(name));
+      expect(link.wakeWord).toEqual(known(name));
+    }
+    latest(sockets).receive(status('broken'));
+    expect(link.wakeWord).toEqual(known('off'));
+  });
+
+  test.each([true, false])('asking for %s sends exactly that, and the status waits as it is', (on) => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).receive(status('failed'));
+    expect(link.setWakeWord(on)).toBe(true);
+    expect(latest(sockets).sent).toEqual([`{"type":"set_wake_word","on":${on}}`]);
+    expect(link.wakeWord).toEqual(known('failed', true));
+  });
+
+  test.each(['on', 'off', 'failed'])('the wait ends with the next status, also when it is %s as before', (name) => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).receive(status(name));
+    link.setWakeWord(true);
+    // However long it takes, and whatever else comes.
+    vi.advanceTimersByTime(60_000);
+    latest(sockets).receive(SHOW_STATS);
+    latest(sockets).receive('{"type":"state","state":"thinking"}');
+    expect(link.wakeWord).toEqual(known(name, true));
+    latest(sockets).receive(status(name));
+    expect(link.wakeWord).toEqual(known(name));
+  });
+
+  test('asking again while it waits sends it again, so a message that was lost does not hold it', () => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).receive(status('on'));
+    link.setWakeWord(false);
+    link.setWakeWord(false);
+    expect(latest(sockets).sent).toEqual(['{"type":"set_wake_word","on":false}', '{"type":"set_wake_word","on":false}']);
+  });
+
+  test('without a status, connecting or away, asking sends nothing', () => {
+    const { link, sockets } = connectedLink();
+    expect(link.setWakeWord(true)).toBe(false);
+    latest(sockets).receive(status('on'));
+    latest(sockets).fail();
+    expect(link.setWakeWord(false)).toBe(false);
+    vi.advanceTimersByTime(RECONNECT_DELAY);
+    expect(link.status).toBe('connecting');
+    expect(link.setWakeWord(false)).toBe(false);
+    expect(sockets.flatMap((socket) => socket.sent)).toEqual([]);
+  });
+
+  test('a lost connection ends the wait and leaves no status, through every try, until Jarvis says it again', () => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).receive(status('on'));
+    link.setWakeWord(false);
+    latest(sockets).fail();
+    expect(link.wakeWord).toEqual({ kind: 'away' });
+    vi.advanceTimersByTime(RECONNECT_DELAY);
+    latest(sockets).fail();
+    expect(link.wakeWord).toEqual({ kind: 'away' });
+    vi.advanceTimersByTime(RECONNECT_DELAY);
+    latest(sockets).open();
+    // He may have come back without the setting.
+    expect(link.wakeWord).toBeNull();
+    latest(sockets).receive(status('off'));
+    expect(link.wakeWord).toEqual(known('off'));
+  });
+
+  test('a Jarvis that never spoke of it is not missed when he is away', () => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).fail();
+    expect(link.wakeWord).toBeNull();
+  });
+
+  test('only a change notifies its subscribers, once, and never those of the Panel or the timers', () => {
+    const { link, sockets } = connectedLink();
+    let calls = 0;
+    let others = 0;
+    const unsubscribe = link.subscribeWakeWord(() => (calls += 1));
+    latest(sockets).receive(status('on'));
+    link.subscribePanel(() => (others += 1));
+    link.subscribeTimers(() => (others += 1));
+    latest(sockets).receive(status('on'));
+    expect(calls).toBe(1);
+    link.setWakeWord(true);
+    link.setWakeWord(true);
+    expect(calls).toBe(2);
+    latest(sockets).receive(status('on'));
+    expect([calls, others]).toEqual([3, 0]);
+    latest(sockets).receive('{"type":"state","state":"thinking"}');
+    latest(sockets).receive(SHOW_STATS);
+    expect(calls).toBe(3);
+    unsubscribe();
+    latest(sockets).receive(status('off'));
+    expect(calls).toBe(3);
+  });
+});
+
 describe('the board', () => {
   const RENAME = { id: 'timers/11', area: 'Timers 11', title: 'Rename a timer', checks: [{ number: 3, text: 'It shows', met: false }], met: 0, total: 1 };
   const none = { total: 0, cards: [] };

@@ -21,6 +21,7 @@
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
  *   {"type":"hide_panel"}
  *   {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
+ *   {"type":"wake_word","status":"on"}   (also "off" and "failed")
  *   {"type":"stats","cpu_percent":12.5,"temperature_c":55.0,"ram_used_bytes":2,"ram_total_bytes":8,
  *    "storage":{"available_bytes":207517036544,"total_bytes":251416899584},"llama":"up","bge":"down"}
  * The UI to Jarvis (FromOrb):
@@ -32,6 +33,7 @@
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
  *   {"type":"move_card","card":"timers/11-rename","to":"doing"}   (also "todo", "waiting", "done" and "bin")
  *   {"type":"tick_check","card":"timers/11-rename","number":2,"met":true}
+ *   {"type":"set_wake_word","on":false}
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
  * the built Panel's, the calendar's and the board's limits): anything else parses to `null` and is ignored.
@@ -248,6 +250,12 @@ export interface Timer {
 /** The most characters in a timer's label. Mirrors `MAX_TIMER_LABEL_CHARS`. */
 export const MAX_TIMER_LABEL_CHARS = 60;
 
+/**
+ * Whether Jarvis listens for his name: he does, he was told not to, or he
+ * cannot. Mirrors the `status` of `orb_protocol`'s `wake_word` message.
+ */
+export type WakeWordStatus = 'on' | 'off' | 'failed';
+
 /** Whether a service answered its last health check. Mirrors `orb_protocol::ServiceHealth`. */
 export type ServiceHealth = 'up' | 'down';
 
@@ -302,8 +310,11 @@ export type MonthMessage =
 /** Every timer to show, as Jarvis sends it on each change; an empty list clears the strip. */
 export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly Timer[] };
 
+/** Sent on connecting, at every change and in answer to every `set_wake_word`; never without a wake word set up. */
+export type WakeWordMessage = { readonly type: 'wake_word'; readonly status: WakeWordStatus };
+
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | TimerMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | TimerMessage | WakeWordMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -316,7 +327,8 @@ export type FromOrb =
   | { readonly type: 'confirm_timer'; readonly id: number }
   | { readonly type: 'reject_timer'; readonly id: number }
   | { readonly type: 'move_card'; readonly card: string; readonly to: BoardPlace }
-  | { readonly type: 'tick_check'; readonly card: string; readonly number: number; readonly met: boolean };
+  | { readonly type: 'tick_check'; readonly card: string; readonly number: number; readonly met: boolean }
+  | { readonly type: 'set_wake_word'; readonly on: boolean };
 
 /** The highest CPU percent `orb_protocol::CpuPercent` accepts. */
 export const MAX_CPU_PERCENT = 100;
@@ -328,6 +340,7 @@ const NAMED_PANELS: readonly string[] = ['stats', 'camera'];
 const GAUGE_SOURCES: readonly string[] = ['cpu', 'temperature', 'ram', 'storage', 'llama', 'bge'];
 const TIMER_STATES: readonly string[] = ['pending', 'running', 'ended'];
 const SERVICE_HEALTHS: readonly string[] = ['up', 'down'];
+const WAKE_WORD_STATUSES: readonly string[] = ['on', 'off', 'failed'];
 
 const STATS_KEYS = ['type', 'cpu_percent', 'ram_used_bytes', 'ram_total_bytes', 'llama', 'bge'] as const;
 /** Optional in Stats: a Pi without a sensor reading omits it. */
@@ -376,6 +389,10 @@ function isTimerState(value: unknown): value is TimerState {
 
 function isServiceHealth(value: unknown): value is ServiceHealth {
   return typeof value === 'string' && SERVICE_HEALTHS.includes(value);
+}
+
+function isWakeWordStatus(value: unknown): value is WakeWordStatus {
+  return typeof value === 'string' && WAKE_WORD_STATUSES.includes(value);
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -830,6 +847,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return hasExactKeys(record, ['type']) ? { type: 'hide_panel' } : null;
     case 'timers':
       return parseTimers(record);
+    case 'wake_word':
+      return hasExactKeys(record, ['type', 'status']) && isWakeWordStatus(record.status) ? { type: 'wake_word', status: record.status } : null;
     case 'stats':
       return parseStats(record);
     default:

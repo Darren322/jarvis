@@ -1,0 +1,67 @@
+/*
+ * The button of the wake word (wake-word 05): a menu button (`menu.css`: frame,
+ * pressed, waiting and off) in the window's top-left corner. Colours are the
+ * Panels' custom properties (`palette.ts`), set on the button. At rest nothing moves.
+ */
+
+.wake-word {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  /* The window's edge is its frame on the other two sides. */
+  border-width: 0 1px 1px 0;
+  padding: 0;
+  font-family: var(--panel-font, system-ui, 'Piboto', 'Roboto', 'Noto Sans', 'DejaVu Sans', sans-serif);
+  font-size: 13px;
+  line-height: 16px;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.wake-word-icon {
+  width: 36px;
+  height: 27px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+/* He listens: the microphone is full, as a meter with a reading. */
+.wake-word-on {
+  color: var(--panel-reading);
+}
+
+.wake-word-on .wake-word-capsule {
+  fill: currentcolor;
+}
+
+.wake-word-off {
+  color: var(--panel-ink);
+}
+
+/* Keeps the stroke through the microphone apart from it. */
+.wake-word-gap {
+  stroke: #000;
+  stroke-width: 5;
+}
+
+.wake-word-failed {
+  border-color: var(--panel-alert);
+  color: var(--panel-alert);
+}
+
+.wake-word-mark {
+  stroke-width: 2.6;
+}
+
+/* Inside, as the window ends where the button does. */
+.wake-word:focus-visible {
+  outline-offset: -3px;
+}

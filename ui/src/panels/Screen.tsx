@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { CAMERA_URL, type OrbSource, type PanelSource, type TimerSource } from '../link/link';
+import { CAMERA_URL, type OrbSource, type PanelSource, type TimerSource, type WakeWordSource } from '../link/link';
 import type { PanelName } from '../link/protocol';
 import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle, type OrbSize } from '../orb/Orb';
@@ -14,6 +14,7 @@ import { Menu } from './Menu';
 import { Month } from './month/Month';
 import { PANEL_COLOR_STYLE } from './palette';
 import { Timers } from './Timers';
+import { WakeWord } from './WakeWord';
 import './panels.css';
 import './calendar.css';
 
@@ -168,8 +169,8 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
 };
 
 export interface ScreenProps {
-  /** Where the Orb's state, the Panel and the timers come from: the link, or a fixture in the preview. */
-  readonly source: OrbSource & PanelSource & TimerSource;
+  /** Where the Orb's state, the Panel, the timers and the wake word come from: the link, or a fixture in the preview. */
+  readonly source: OrbSource & PanelSource & TimerSource & WakeWordSource;
   /** Called on a tap on the Orb. */
   readonly onTap: () => void;
   readonly createRenderer: CreateOrbRenderer;
@@ -179,7 +180,8 @@ export interface ScreenProps {
 
 /**
  * The whole screen: the Orb, the Panel Jarvis asked for (jarvis-ui D8), the
- * menu (panel-touch 01) and the timer strip (timers D15).
+ * menu (panel-touch 01), the button of the wake word (wake-word 05) and the
+ * timer strip (timers D15).
  *
  * While a Panel shows, the Orb sits in a corner (`orbPlacement`) and a layer
  * behind the Panel catches taps outside it, which close the Panel. The Orb is
@@ -191,6 +193,9 @@ export interface ScreenProps {
  * The menu is drawn over the Orb, which fills the window with no Panel, and over
  * the layer that closes a Panel, so a tap on a button is only that. It stands
  * outside the Panel, so such a tap is no touch of the Panel either.
+ *
+ * The button of the wake word is drawn over the Orb and that layer too, for the
+ * same reason: a tap on it is no Tap and closes nothing.
  *
  * The timer strip is drawn last, at the top right: above the full-size Orb and
  * the layer that closes a Panel, so a tap on it reaches only the strip. While
@@ -226,6 +231,7 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
         createRenderer={createRenderer}
         frames={frames}
       />
+      <WakeWord source={source} />
       <Menu source={source} shown={panel} />
       <LiveTimers source={source} />
     </>

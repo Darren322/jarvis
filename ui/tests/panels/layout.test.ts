@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
+import { CORE_RING_RADIUS } from '../../src/orb/gl/backdrop';
 import {
   calendarRows,
   CORNER_ORB_INSET,
@@ -12,6 +13,7 @@ import {
   panelInsets,
   TIMER_STRIP_BOX,
   TIMER_STRIP_INSET,
+  WAKE_WORD_BOX,
 } from '../../src/panels/layout';
 
 const KIOSK = { width: 800, height: 480 };
@@ -123,4 +125,37 @@ test.each([
   [null, MAX_TIMERS_ABOVE_MENU + 1, 'side'],
 ] as const)('with the Panel %s and %i timers the menu is a %s', (panel, timers, shape) => {
   expect(menuShape(panel, timers)).toBe(shape);
+});
+
+describe('the button of the wake word', () => {
+  /** How far a button takes a finger beyond its frame: `.menu-button::before` in `menu.css`. */
+  const REACH = 5;
+  const FINGER = 48;
+  const reach: Edges = {
+    left: WAKE_WORD_BOX.left,
+    top: WAKE_WORD_BOX.top,
+    right: WAKE_WORD_BOX.left + WAKE_WORD_BOX.width + REACH,
+    bottom: WAKE_WORD_BOX.top + WAKE_WORD_BOX.height + REACH,
+  };
+
+  test('is large enough for a finger', () => {
+    expect(Math.min(WAKE_WORD_BOX.width, WAKE_WORD_BOX.height)).toBeGreaterThanOrEqual(FINGER);
+  });
+
+  test('is clear of the menu, which never stands higher than its box, and of the timer strip', () => {
+    const menu = { left: MENU_BOX.left, top: MENU_BOX.top, right: MENU_BOX.left + MENU_BOX.width, bottom: KIOSK.height };
+    expect([overlaps(reach, menu), overlaps(reach, STRIP)]).toEqual([false, false]);
+  });
+
+  test.each([false, true])('is clear of the Panel, with timers %s', (hasTimers) => {
+    const { left, top, right, bottom } = panelInsets(hasTimers);
+    expect(overlaps(reach, { left, top, right: KIOSK.width - right, bottom: KIOSK.height - bottom })).toBe(false);
+  });
+
+  test.each([null, 'stats'] as const)('is clear of the face of the Orb with the Panel %s', (panel) => {
+    const { size, position } = orbPlacement(KIOSK, panel);
+    const middle = { x: position.left + size.width / 2, y: position.top + size.height / 2 };
+    const face = Math.min(size.width, size.height) * CORE_RING_RADIUS;
+    expect(Math.hypot(middle.x - reach.right, middle.y - reach.bottom)).toBeGreaterThan(face);
+  });
 });

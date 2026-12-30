@@ -13,6 +13,7 @@ import {
   MAX_BOARD_CARDS,
   MAX_DONE_CARDS,
   type Timer,
+  type WakeWordStatus,
 } from '../link/protocol';
 
 const ANSWERS = ['yes', 'slow', 'never', 'no'] as const;
@@ -25,6 +26,26 @@ export function isAnswers(value: string | null): value is Answers {
 /** How long an answer takes, in milliseconds: about as on the Pi, or slow. */
 const ANSWER_MS = 40;
 const SLOW_ANSWER_MS = 1000;
+
+/** Lets a pretend Jarvis answer for the wake word too; without a `status` he has none. `no` is a detector that fails. */
+export function withWakeWord(socket: SocketLike, status: WakeWordStatus | null, answers: Answers): SocketLike {
+  const tell = (now: WakeWordStatus) =>
+    socket.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'wake_word', status: now }) }));
+  const send = socket.send.bind(socket);
+  socket.send = (data) => {
+    send(data);
+    const message = JSON.parse(data) as FromOrb;
+    if (message.type === 'set_wake_word' && status !== null && answers !== 'never') {
+      const next = message.on ? (answers === 'no' ? 'failed' : 'on') : 'off';
+      setTimeout(() => tell(next), answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
+    }
+  };
+  if (status !== null) {
+    // After the socket has opened itself, which it queued first.
+    queueMicrotask(() => tell(status));
+  }
+  return socket;
+}
 
 const openFirst = (checks: readonly BoardCheck[]) => [...checks.filter(({ met }) => !met), ...checks.filter(({ met }) => met)];
 

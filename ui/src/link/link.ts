@@ -3,15 +3,17 @@
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
  * store and sends a Tap, an OpenPanel, an OpenMonth, a PanelClosed, a
- * PanelTouched, or a change to a timer or a card when asked. It holds no logic about what a tap
- * means (jarvis-ui D2). The store has three parts:
+ * PanelTouched, a SetWakeWord, or a change to a timer or a card when asked. It holds no logic about what a tap
+ * means (jarvis-ui D2). The store has four parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
  *   the calendar's events or month or the board's cards), which React reads with `useSyncExternalStore`. Only Panel messages, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
- *   strip. Only `timers` messages (and a drop) notify its subscribers.
+ *   strip. Only `timers` messages (and a drop) notify its subscribers;
+ * - whether Jarvis listens for his name, read the same way by its button. Only
+ *   `wake_word` messages, a tap on that button and the connection notify its subscribers.
  *
  * Nothing polls. There are three timers, each for one wait: the reconnect timer,
  * started when a connection closes or fails, the one that ends the wait for a
@@ -37,6 +39,7 @@ import {
   parseToOrb,
   type Stats,
   type Timer,
+  type WakeWordStatus,
 } from './protocol';
 
 /**
@@ -181,9 +184,28 @@ export interface TimerSource {
   readonly cancelTimer: (id: number) => void;
 }
 
+/** What the screen knows of the wake word, once Jarvis has spoken of it. */
+export type WakeWordView =
+  /** The last status he sent, and whether a tap still waits for his answer. */
+  | { readonly kind: 'known'; readonly status: WakeWordStatus; readonly isWaiting: boolean }
+  /** He is not there. What he last said no longer holds. */
+  | { readonly kind: 'away' };
+
+const AWAY: WakeWordView = { kind: 'away' };
+
+/** What the button of the wake word reads, through React, and what it asks for. */
+export interface WakeWordSource {
+  /** Calls `listener` after every change to `wakeWord`; returns the unsubscribe. */
+  readonly subscribeWakeWord: (listener: () => void) => () => void;
+  /** `null` until the first `wake_word` message of a connection: there may be no wake word at all. */
+  readonly wakeWord: WakeWordView | null;
+  /** Darren tapped the button: ask Jarvis to listen for his name, or not to. What shows stays until he answers. */
+  readonly setWakeWord: (on: boolean) => void;
+}
+
 const browserSocket: CreateSocket = (url) => new WebSocket(url);
 
-export class JarvisLink implements OrbSource, PanelSource, TimerSource {
+export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWordSource {
   #display: Display = OFFLINE;
   #panel: PanelView = NO_PANEL;
   /** The Panel the menu asked for, and the timer that ends the wait for it. */
@@ -199,6 +221,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
   readonly #panelListeners = new Set<() => void>();
   #timers: ShownTimers = NO_TIMERS;
   readonly #timerListeners = new Set<() => void>();
+  #wakeWord: WakeWordView | null = null;
+  readonly #wakeWordListeners = new Set<() => void>();
   /** When the last PanelTouched of the shown Panel went, on the `performance.now` clock. */
   #touchedAt = Number.NEGATIVE_INFINITY;
   #status: LinkStatus = 'offline';
@@ -267,6 +291,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     return this.#timers;
   }
 
+  get wakeWord(): WakeWordView | null {
+    return this.#wakeWord;
+  }
+
   /** An arrow function, so `useSyncExternalStore` can be given it as it is. */
   readonly subscribePanel = (listener: () => void): (() => void) => {
     this.#panelListeners.add(listener);
@@ -280,6 +308,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     this.#timerListeners.add(listener);
     return () => {
       this.#timerListeners.delete(listener);
+    };
+  };
+
+  /** An arrow function, so `useSyncExternalStore` can be given it as it is. */
+  readonly subscribeWakeWord = (listener: () => void): (() => void) => {
+    this.#wakeWordListeners.add(listener);
+    return () => {
+      this.#wakeWordListeners.delete(listener);
     };
   };
 
@@ -407,6 +443,21 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
    * nothing otherwise. The row stays until Jarvis sends the new list.
    */
   readonly cancelTimer = (id: number): boolean => this.#send({ type: 'cancel_timer', id });
+
+  /**
+   * Sends one SetWakeWord, and waits until Jarvis says a status, whichever it
+   * is: he answers each one. Asked again meanwhile it is sent again, so a lost
+   * message holds nothing up. Returns false and does nothing before the first
+   * status or while he is away.
+   */
+  readonly setWakeWord = (on: boolean): boolean => {
+    const view = this.#wakeWord;
+    if (view?.kind !== 'known' || !this.#send({ type: 'set_wake_word', on })) {
+      return false;
+    }
+    this.#setWakeWordView(view.isWaiting ? view : { ...view, isWaiting: true });
+    return true;
+  };
 
   #send(message: FromOrb): boolean {
     const socket = this.#socket;
@@ -552,6 +603,22 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     }
   }
 
+  #setWakeWordView(next: WakeWordView | null): void {
+    if (next === this.#wakeWord) {
+      return;
+    }
+    this.#wakeWord = next;
+    for (const listener of [...this.#wakeWordListeners]) {
+      listener();
+    }
+  }
+
+  #receiveWakeWord(status: WakeWordStatus): void {
+    const view = this.#wakeWord;
+    const isSame = view?.kind === 'known' && view.status === status && !view.isWaiting;
+    this.#setWakeWordView(isSame ? view : { kind: 'known', status, isWaiting: false });
+  }
+
   #connect(): void {
     this.#retry = null;
     this.#status = 'connecting';
@@ -568,6 +635,8 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     socket.onopen = () => {
       this.#status = 'connected';
       this.#display = CONNECTED;
+      // He may have come back without a wake word.
+      this.#setWakeWordView(null);
       this.#notifyPanel();
     };
     socket.onmessage = (event) => {
@@ -605,6 +674,9 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });
           return;
+        case 'wake_word':
+          this.#receiveWakeWord(message.status);
+          return;
       }
     };
     // A failed connection fires `error` and then `close`, so only `close` acts.
@@ -614,7 +686,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
     };
   }
 
-  /** Forgets the socket (closing it if open), shows offline and hides the Panel and the timers; Jarvis sends them again on connect. */
+  /**
+   * Forgets the socket (closing it if open), shows offline, hides the Panel and the timers, and forgets the wake word's
+   * status; Jarvis sends them again on connect.
+   */
   #drop(): void {
     const socket = this.#socket;
     const wasConnected = this.isConnected;
@@ -630,6 +705,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource {
       this.#notifyPanel();
     }
     this.#setTimers(NO_TIMERS);
+    this.#setWakeWordView(this.#wakeWord === null ? null : AWAY);
     if (socket !== null) {
       socket.onopen = null;
       socket.onmessage = null;

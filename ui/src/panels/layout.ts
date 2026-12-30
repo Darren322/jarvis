@@ -74,6 +74,14 @@ export const MENU_BOX = {
   width: CORNER_ORB_SIDE,
 } as const;
 
+/**
+ * The button of the wake word, in CSS pixels: flush in the window's top-left
+ * corner, the same with and without a Panel, so no change of view puts it under
+ * a finger that was meant for something else. The corner Orb is a circle, and
+ * this much of its square's corner is clear of its face.
+ */
+export const WAKE_WORD_BOX = { left: 0, top: 0, width: 52, height: 52 } as const;
+
 /** The most timers the strip shows, in any state, and still ends above two buttons in the bottom right corner. */
 export const MAX_TIMERS_ABOVE_MENU = 3;
 

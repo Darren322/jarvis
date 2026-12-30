@@ -38,6 +38,8 @@ test.each([
   [{ type: 'open_panel', panel: 'board' }, '{"type":"open_panel","panel":"board"}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
   [{ type: 'panel_touched' }, '{"type":"panel_touched"}'],
+  [{ type: 'set_wake_word', on: true }, '{"type":"set_wake_word","on":true}'],
+  [{ type: 'set_wake_word', on: false }, '{"type":"set_wake_word","on":false}'],
 ] as const)('%o is encoded as the Rust side expects', (message, text) => {
   expect(encodeFromOrb(message)).toBe(text);
 });
@@ -58,6 +60,27 @@ describe('panel messages', () => {
     '{"type":"show_panel"}',
     '{"type":"show_panel","panel":"stats","extra":1}',
     '{"type":"hide_panel","panel":"stats"}',
+  ])('%s is ignored', (text) => {
+    expect(parseToOrb(text)).toBeNull();
+  });
+});
+
+describe('the wake word', () => {
+  test.each(['on', 'off', 'failed'])('the status %s parses', (status) => {
+    expect(parseToOrb(`{"type":"wake_word","status":"${status}"}`)).toEqual({ type: 'wake_word', status });
+  });
+
+  test.each([
+    '{"type":"wake_word","status":"loading"}',
+    '{"type":"wake_word","status":"On"}',
+    '{"type":"wake_word","status":""}',
+    '{"type":"wake_word","status":true}',
+    '{"type":"wake_word","status":null}',
+    '{"type":"wake_word","status":["on"]}',
+    '{"type":"wake_word"}',
+    '{"type":"wake_word","on":true}',
+    '{"type":"wake_word","status":"on","reason":"no model"}',
+    '{"type":"set_wake_word","on":true}',
   ])('%s is ignored', (text) => {
     expect(parseToOrb(text)).toBeNull();
   });
