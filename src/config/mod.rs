@@ -9,6 +9,7 @@ mod panel;
 mod speech_to_text;
 mod telemetry;
 mod tts;
+mod wake_word;
 
 use std::{
     env, io,
@@ -27,6 +28,7 @@ pub use panel::{PanelConfig, PanelTimeoutError};
 pub use speech_to_text::SpeechToTextConfig;
 pub use telemetry::TelemetryConfig;
 pub use tts::{OptionalTtsConfig, TtsConfig, TtsEngine};
+pub use wake_word::WakeWordConfig;
 
 const DEFAULT_ARCHIVE_PATH: &str = "data/jarvis.sqlite3";
 
@@ -49,6 +51,9 @@ pub struct AppConfig {
     pub code_questions: Option<CodeQuestionsConfig>,
     /// `None` when no trace viewer is named.
     pub telemetry: Option<TelemetryConfig>,
+    /// `None` when no folder of wake word models is named.
+    #[expect(dead_code, reason = "wake-word 04 loads the detector from it")]
+    pub wake_word: Option<WakeWordConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -113,6 +118,7 @@ impl AppConfig {
             board: BoardConfig::from_env(&current_dir),
             code_questions: CodeQuestionsConfig::from_env(&current_dir),
             telemetry: TelemetryConfig::from_env(),
+            wake_word: WakeWordConfig::from_env(&current_dir),
         })
     }
 }

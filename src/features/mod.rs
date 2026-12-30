@@ -15,3 +15,4 @@ pub(crate) mod state;
 pub(crate) mod stats;
 pub(crate) mod timers;
 pub(crate) mod unasked;
+pub(crate) mod wake_word;
