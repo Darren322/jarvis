@@ -1,7 +1,7 @@
 # Jarvis without internet, and away from home
 
 Status: active
-Resume here: 01 is built since 2026-12-30, uncommitted; the model check passed on the Pi. Next: ticket 02, saying it by himself (O2). The cable between the Pis works since 2026-12-29 (03).
+Resume here: 01 is live since 2026-12-30. Next: ticket 02, saying it by himself (O2). The cable between the Pis works since 2026-12-29 (03).
 
 ## Problem Statement
 

@@ -1,7 +1,7 @@
 # Jarvis speaks first
 
 Status: active
-Resume here: 01 to 03 are built on the Mac since 2026-12-30, uncommitted and not on the Pi (schema 11: back up the database first). Next: Darren hears them on the Pi, then the ticket files 04 to 06. He says "sir", so the example sentences do too.
+Resume here: 01 to 03 are live since 2026-12-30 (`fbb818f`, schema 11). Next: Darren hears them, then the ticket files 04 to 06. He says "sir", so the example sentences do too.
 
 ## Problem Statement
 
@@ -32,7 +32,7 @@ Darren, 2026-12-29: "I want to jarvis to have abit of autonomou behaviour wherea
 | S6 | **One place decides,** for everything Jarvis says unasked, observability O11 included: a small list of things to say, each with the time it stops mattering, how urgent it is, and a key so that nothing is said twice, also after a restart. |
 | S7 | **It waits its turn.** It goes through the queue that timers use: never while he speaks or Jarvis answers, and it is dropped when it no longer matters. At least 10 minutes lie between two unasked sentences, except for an event that is near. |
 | S8 | **An event is announced once,** 30 minutes before it starts. All-day events are only in the summary. |
-| S9 | **The summary is two sentences,** with the ring or list on the screen: how many events and when the first one is, then what broke or waits. Once a day, at the first touch between 8:00 and noon. |
+| S9 | **The summary is two sentences,** with the ring or list on the screen: how many events and when the first one is, then what broke or waits. Once a day, at the first touch or call of the day, whatever the time (changed by Darren on 2026-12-30: "first tap/first speak no matter what time"; it was 8:00 to noon). A day begins at 4:00, so a tap after midnight does not take the next morning's. |
 | S10 | **"Stop telling me that"** switches off the kind that was just said, and "be quiet for an hour" holds all of them. What is off is saved, and "what do you tell me by yourself?" lists it. |
 
 ### Example sentences
@@ -61,3 +61,4 @@ Darren, 2026-12-29: "I want to jarvis to have abit of autonomou behaviour wherea
 | 04 | The board and finished work, with its report on the screen (P10, P11) and as a card under "For you" | 01, work-board 01, self-change 02 |
 | 05 | Remarks, and switching kinds off by voice | 01 |
 | 06 | Problems (observability G) | 01, observability B |
+| 07 | The Alerts page (Darren, 2026-12-30: "In case i missed smth from jarvis?", agreed, to build later): a menu button with the number not seen, newest first with the time, seen once opened, kept 7 days, "What did I miss?". Only keys are stored today, so the text has to be stored too. It stays on the Pi; titles are shown, never said | 01 |

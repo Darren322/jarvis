@@ -1,7 +1,7 @@
 # Seeing what Jarvis does
 
 Status: active
-Resume here: 01 (the exporter and its allowed list) is built since 2026-12-29, uncommitted and off by default. Next: 02, one span for each turn; its notes are in the Comments of 01. Jaeger on the Pi (O2) is approved and not installed. O9 to O11 (Jarvis shows and says things from the traces) come after. G is ticket 06 of speaks-first.
+Resume here: 01 (the exporter) is live and off. 02, the Activity page, is being built since 2026-12-30: Darren asked for it first. Then the span for each turn (its notes are in the Comments of 01). Jaeger on the Pi (O2) is approved and not installed. O9 to O11 come after. G is ticket 06 of speaks-first.
 
 ## Problem Statement
 
@@ -68,3 +68,8 @@ Looked at and not chosen: Langfuse (needs four services, among them ClickHouse a
 | E | Jaeger on the Pi, with its memory and Jarvis's speed before and after | O2, A |
 | F | "Why was that slow?" and the other questions, with a Panel of bars (the Panel by an Opus agent) | A, B, E |
 | G | Speaking up when something is broken | B; built as speaks-first 06 |
+| H | The Activity page, from what `/report` already stores (ticket 02) | None |
+
+## Words on the screen
+
+Darren, 2026-12-30, about the Activity page: "i feel like the traces shld include, what i said/send/prompt to jarvis and his reply so i cld also debug on the ui". So the page shows them, from `turns`, on the Pi's own screen. O4 is unchanged for exported traces: no private text leaves in a span.

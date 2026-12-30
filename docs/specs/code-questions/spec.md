@@ -140,3 +140,21 @@ Suggested: 10 steps and 60 seconds at most per question; reads of 100 lines; sea
 ## Needs from Darren
 
 Ten questions he would ask about the code.
+
+## Wanted: harder everyday tasks through OpenRouter
+
+Darren, 2026-12-30: "if gemma thinks the task is too difficult like create notes/summary/event calendars or planning, it cld route the prompt to openrouter? But im not sure if my harness is efficient for it". Not decided, no ticket. It needs its own opt-in, since private words would leave the Pi (the code questions send only public code), and a path without internet. Open: who decides (Gemma's own judgement of difficulty is doubtful, as it already skips tool calls), what may be sent, and where notes are kept. Adding events also needs calendar 06.
+
+Decided by Darren on 2026-12-30: event titles and times may go to OpenRouter for a complicated task he asks for ("I think that's fine for complicated task, i don't think my local model can do it yet"). Planning a day or a week comes first, right after the Memory page. Proposed to him and not refused: "ask the cloud to ..." always goes there, a request such as "plan my week" is offered first ("Shall I use the cloud for this, sir?"), and Gemma never decides by itself. Jarvis gathers what the task needs and sends it in one request. Not covered by this yes: facts, memories, earlier conversation, event notes, places and guests. Each needs its own yes. Before building, ask Gemma and the cloud model the same few planning questions on made-up events, to see whether the cloud is needed.
+
+## Next: fewer steps and shorter steps
+
+Approved by Darren on 2026-12-30, to be built with the code map. His first question on the Pi took 6 steps and 45,185 input tokens; every step sends the earlier ones again.
+
+1. Measure first: 10 fixed questions through OpenRouter before and after the changes (he said yes to both runs). Compare steps, tokens, time and whether the answer is right. A cheaper wrong answer is a failure.
+2. Tell the model in `instructions.txt` to ask for several look-ups in one step when they do not depend on each other. Darren: "i think its q smart to tell the model it can do mulitple things at once instead of turn by turn". `run.rs` has `tool_concurrency(1)`: the calls of one step run one after the other. Check in Rig 0.42 that a step with several calls works, and whether running them together is worth it.
+3. Put a short map of the folders in the request.
+4. Shorter search results: a few lines for each file, code before old tickets for "how does it work".
+5. Record `cached_input_tokens`, which Rig reads from OpenRouter and `record.rs` drops today.
+
+Change one thing at a time where the runs allow it, so that the gain of each is known.

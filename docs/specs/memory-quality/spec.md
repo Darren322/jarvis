@@ -60,3 +60,7 @@ Proposed by Claude, accepted by Darren on 2026-12-28. Every decision is checked 
 - Any change to the facts list: Jarvis's replies never become facts.
 - Using Jarvis's old replies in a search that did not ask for them: that is how a wrong answer came back on 2026-11-07.
 - Calendar answers, which must not become memories either: that is settled in Calendar's own spec.
+
+## Wanted: a Memory page
+
+Darren, 2026-12-30: "When i ask jarvis to show me smth like, memory stuff it remembers, then it shld tell me and also show me a list or smth? Then ill be able to interact w it delete/create. etc. I want more interacitivty with jarvis". No ticket yet; he has not confirmed the shape. Proposed: "What do you remember about me?" says how many facts and opens a list; a tap deletes one, with undo; a fact is added by voice ("remember that ..."), since the screen has no keyboard; facts he noted by himself are marked, as they are often misheard ("The user is wearing a coat" came from a misheard question that day).

@@ -1,7 +1,7 @@
 # "Hey Jarvis"
 
 Status: active
-Resume here: settled with Darren on 2026-12-29 (W1 to W6). Ticket 01: he heard about 12 of 12 calls and three close sentences did not wake him; the detector slows the voice from 0.76 to 0.87 s. Left: calls and an evening with the TV on, with Darren there, and his yes to `tract-onnx`. Nothing is built before that.
+Resume here: 02 to 05 are live on the 8 GB Pi since 2026-12-30 14:32 (`2179945`, schema 12), with the microphone open. The first two calls there woke him (0.813 and 0.768) and were answered. Off closed the recorder and on opened it again. Going back needs `~/jarvis-fbb818f.bak`, `~/jarvis-ui-dist-fbb818f.bak` and `data/jarvis.sqlite3.bak-2026-12-30b` together, and `JARVIS_WAKE_WORD_DIR` out of `.env`. Left with Darren: calls from across the room, the spoken switch, the place of the button, and an evening with the TV on, which settles the threshold.
 
 ## Problem Statement
 
@@ -57,6 +57,7 @@ Claude's choices, easy to change:
 | | Ticket | Needs |
 | --- | --- | --- |
 | 01 | Test on the 8 GB Pi with Darren's voice and an evening of TV: misses, false wakes, processor, Jarvis's speed before and after. Compare the crates | Darren, about 10 minutes |
-| 02 | One owner of the microphone, with the last two seconds in memory | 01 |
-| 03 | The name starts listening (K1 to K5, K8) | 02, approval of the crate |
-| 04 | The button on the screen and the spoken switch (Opus agent for the UI) | 03 |
+| 02 | One owner of the microphone, with the last two seconds in memory | None |
+| 03 | The detector: the three models, run with `tract-onnx` | None |
+| 04 | The name starts listening (K1 to K5, K8) | 02, 03 |
+| 05 | The button on the screen and the spoken switch (Opus agent for the UI) | 04 |

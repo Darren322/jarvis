@@ -12,8 +12,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 - Immich runs beside Jarvis on the 8 GB Pi as a trial since 2026-12-29 (`docs/agents/pi.md`); idle it does not slow Jarvis; while it reads new photos his voice takes up to 1.8 times as long to make. Darren reaches it from outside through Tailscale and at a public address of his Cloudflare tunnel (in `notes/`, never in this public repo).
 - Code questions send what `refs/remotes/origin/dev` holds, so only a fetch from the public repository may move that ref. Darren set "ZDR only" in the OpenRouter account on 2026-12-29; keep it so.
 - GEPA (`self-change` 02) is built and ran twice on 2026-12-29 with nothing wrong to improve. It needs harder made-up questions, from examples of what Darren heard go wrong.
-- Built 2026-12-29/30 on the Mac, uncommitted and not on the Pi: `speaks-first` 01 to 03 (schema 11, so back up the database first), jarvis-ui 22, `observability` 01 (off until `JARVIS_TRACES_URL` is set), `offline` 01 (model check passed on the Pi with a scratch build).
-- `wake-word` and `voice-lock` are planned with Darren (their specs hold the decisions), in that order, face later. The detector works on the 8 GB Pi (`~/wake-word-spike`) and slows his voice from 0.76 to 0.87 s. Left before building: the calls and an evening with the TV on, with Darren, and his OK for the crate `tract-onnx` (compared in the ticket).
+- Live since 2026-12-30 01:06 (`fbb818f`, schema 11): `speaks-first` 01 to 03, jarvis-ui 22, `observability` 01 (off until `JARVIS_TRACES_URL` is set), `offline` 01. Going back needs `~/jarvis-1a34fb7.bak` and `data/jarvis.sqlite3.bak-2026-12-30` together. Left: Darren hears a warning, the morning summary, "Are you online?" and a silent recording.
+- `wake-word` 02 to 05 ("Hey Jarvis", the button and the spoken switch) are live since 2026-12-30 14:32 (`2179945`, schema 12), with the summary at the first tap or call of the day. The detector costs 10 % of a core. What is left with Darren and how to go back: its spec's `Resume here:`. `voice-lock` comes next of the listening work (its spec holds the decisions), face later.
+- Darren's order since 2026-12-30: the Activity page (observability 02, being built), the Alerts page (speaks-first 07), a map of the code he reads (code-questions), and a Memory page he can change by touch (memory-quality spec, "Wanted"), which comes right after Activity. Then planning through OpenRouter (code-questions spec, "Wanted"), before Alerts and the code map.
 - After that: speaks-first 04 to 06, `offline` 02 and on, the rest of `observability`.
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
@@ -87,14 +88,15 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/features/conversation/` | Session history and archive coordination. |
 | `src/features/event_warnings/` | Reading the calendar by itself, and what there is to say of an event that is near. |
 | `src/features/internet/` | Whether there is internet: one task checks, every cloud feature asks it. |
-| `src/features/listening/` | Push-to-talk: microphone capture through `arecord`, input level and end-of-speech detection. |
+| `src/features/listening/` | The microphone: one owner that keeps it open with the last two seconds in memory (wake word), and recordings: capture through `arecord`, input level and end-of-speech detection. |
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
-| `src/features/morning_summary/` | What the first tap of the morning says of the day, before Jarvis listens. |
+| `src/features/morning_summary/` | What the first tap or call of the day says of it, before Jarvis listens. |
 | `src/features/panel/` | Which panel the screen shows, and when it goes away. |
 | `src/features/speech/` | Synthesis worker, playback, cleanup. |
 | `src/features/stats/` | The stats Dashboard's data: this Pi's readings and the 16 GB Pi's health checks. |
 | `src/features/timers/` | Proposing, confirming, ending and cancelling timers. |
 | `src/features/unasked/` | The one place that decides when Jarvis says something nobody asked for. Producers publish a list for their topic; they never speak. |
+| `src/features/wake_word/` | "Hey Jarvis": sound in, a wake out. Three models on a thread of their own; the model files are not in the repo. |
 | `src/interfaces/cli/` | Terminal input, the REPL loop, streaming display, speech control, printing notices. No command logic. |
 | `src/interfaces/orb/` | The screen's side door: a WebSocket on `127.0.0.1` that sends state, panels and timers to the UI and reads taps, plus the `/camera` route. |
 | `src/telemetry/` | Traces: the exporter, and the list of attribute names that may leave. A new span field is dropped until it is on that list. |
