@@ -198,9 +198,6 @@ pub(crate) fn parse(input: String) -> Command {
     if is_online_question(trimmed) {
         return Command::Online;
     }
-    if is_backup_question(trimmed) {
-        return Command::Backup;
-    }
     if let Some(switch) = switched_by_phrase(trimmed) {
         return Command::ListenForName(switch);
     }
@@ -259,6 +256,11 @@ pub(crate) fn parse(input: String) -> Command {
         if !detail.is_empty() {
             return Command::Memory(MemoryCommand::ForgetDetail(detail.to_owned()));
         }
+    }
+
+    // After "remember that ..." and "forget ...", which may end the same way.
+    if is_backup_question(trimmed) {
+        return Command::Backup;
     }
 
     if is_unknown_command(trimmed) {
@@ -713,11 +715,28 @@ const BACKUP_PHRASES: &[&str] = &[
     "show me my backups",
 ];
 
-/// Whether the whole line asks about the backup, with the usual polite words.
-/// Speech-to-text may write "back up" or "back-up" for it.
+/// What a line may end in to be about the backup, whatever comes before it.
+const BACKUP_ENDINGS: &[&str] = &["last backup", "latest backup"];
+
+/// The most words of a line that is still a question about the backup alone.
+const MAX_BACKUP_QUESTION_WORDS: usize = 8;
+
+/// Whether the line asks about the backup. Speech-to-text may write "back up" for
+/// it, put words before the question, and hear "when was" as "that was", so its
+/// end decides. Taking too much costs little: the stats open, and nothing changes.
 fn is_backup_question(trimmed: &str) -> bool {
     let core = question_core(trimmed).replace("back up", "backup");
-    BACKUP_PHRASES.contains(&strip_request_prefixes(&core))
+    core.split_whitespace().count() <= MAX_BACKUP_QUESTION_WORDS
+        && BACKUP_PHRASES
+            .iter()
+            .chain(BACKUP_ENDINGS)
+            .any(|ending| ends_in_words(&core, ending))
+}
+
+/// Whether `line` ends in the whole words of `ending`.
+fn ends_in_words(line: &str, ending: &str) -> bool {
+    line.strip_suffix(ending)
+        .is_some_and(|before| before.is_empty() || before.ends_with(' '))
 }
 
 /// The whole requests to stop listening for the name. "Stop listening" alone is

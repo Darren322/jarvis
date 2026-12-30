@@ -621,14 +621,37 @@ fn the_backup_can_be_asked_about_in_more_than_one_way() {
         "is the backup working",
         "did the back up work?",
         "can you show me my backups please",
+        // As speech-to-text wrote "When was the last backup?" on the Pi.
+        "That was the last backup.",
+        "I see when was the last backup.",
+        "tell me about the latest back-up",
     ] {
         assert_eq!(parse(line.to_owned()), Command::Backup, "{line}");
     }
-    for line in ["back up my photos", "when was my last backup plan"] {
+    for line in [
+        "back up my photos",
+        "when was my last backup plan",
+        "I need a backup",
+        "tell me a long story about a sailor who lost his very last backup",
+    ] {
         assert_eq!(
             parse(line.to_owned()),
             Command::Prompt(line.to_owned()),
             "{line}"
         );
     }
+}
+
+#[test]
+fn a_fact_about_a_backup_is_still_saved_or_forgotten() {
+    assert_eq!(
+        parse("remember that Sunday was the last backup".to_owned()),
+        Command::Remember("Sunday was the last backup".to_owned())
+    );
+    assert_eq!(
+        parse("forget that I have a last backup".to_owned()),
+        Command::Memory(MemoryCommand::ForgetDetail(
+            "that I have a last backup".to_owned()
+        ))
+    );
 }

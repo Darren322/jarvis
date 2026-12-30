@@ -1,6 +1,6 @@
 # 03: The backup on the screen
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30, `2a809de`; Darren tries it)
 Blocked by: memory-quality 11 (the same protocol and command files)
 Assignee: Claude (Rust: Sonnet agent. Screen: Opus agent)
 Owns (Rust): crates/orb-protocol/**, src/config/**, src/features/{stats,control}/**, src/interfaces/cli/**, src/app.rs, their tests
@@ -37,8 +37,10 @@ Two optional objects in `stats`, left out when the setting is not there (his Mac
 - [x] Each phrase and its nearest other sentence.
 - [x] The Stats page still fits 800 x 480 beside timers, with pictures: fine, old, none, unreadable, without the setting.
 - [x] `scripts/verify.sh` passes.
-- [ ] On the Pi: the page shows the real copy of the night.
+- [x] On the Pi: the page shows the real copy of the night.
 
 ## Comments
 - 2026-12-30: both halves are joined; 1,536 Rust tests in the main crate and 1,499 UI tests pass. The files' copies are dated by their change time, as rsync gives a copy the times of its source. A disk that hangs costs the question about 5 s and the page nothing.
 - The newest reading is kept between openings and judged anew for each message, so the page does not change its layout after it opens.
+- Live 2026-12-30: the page shows the first copy (3:25 PM, both fine) and the USB disk. `JARVIS_BACKUP_DISK=/mnt/photos` is in `.env`. The first copy by the timer comes at 03:30 on 2026-12-31. Going back needs `~/jarvis-aa8cd8a.bak` and `~/jarvis-ui-dist-aa8cd8a.bak`; the schema did not change (13).
+- 2026-12-30: Darren's first try failed. Speech-to-text wrote "That was the last backup." and "I see when was the last backup.", which matched no phrase, so Gemma answered that it knows nothing of backups. A line of at most 8 words that ends in one of the phrases, or in "last backup" or "latest backup", is now the question. "Remember that ..." and "forget ..." are read first.
