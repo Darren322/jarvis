@@ -1,6 +1,6 @@
 # 09: Months and dates by voice
 
-Status: in-review (live since 2026-12-30 20:15, uncommitted, schema 14; Darren tries it)
+Status: in-review (live since 2026-12-30 20:15, schema 14; Darren tries it)
 Stories: US1
 Blocked by: None (03 and 08 are live)
 Assignee: Claude (Sonnet agent)

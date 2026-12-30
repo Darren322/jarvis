@@ -17,6 +17,8 @@ Immich, Darren's photo server, runs on the 8 GB Pi since 2026-12-29 as a trial (
 
 OpenCloud, Darren's own file cloud, runs on the 8 GB Pi since 2026-12-30 (`scripts/pi/opencloud.sh`, one container, `127.0.0.1:9200`). Its files are Darren's real ones, in `/mnt/photos/jarvis/files/users/`, and the nightly backup copies them, but not OpenCloud's bin, index or half-made uploads. Do not open them without his asking. Only his Tailscale devices reach it, through `tailscale serve` (its https address is in `notes/`). Never run `tailscale funnel`, which would make it public; `tailscale funnel status` must say "tailnet only" or "No serve config". The admin password is in `~/opencloud/admin-password` there. What was measured is in `docs/specs/own-cloud/spec.md`.
 
+SearXNG, which asks search engines for Jarvis, runs on the 8 GB Pi since 2026-12-30 (`scripts/pi/searxng.sh`, one container, `127.0.0.1:8899`, no log). `JARVIS_SEARCH_URL` in Jarvis's `.env` switches searching on.
+
 Both use password login; the password is `JARVIS_PASS` in the repo's `.env` on the Mac. Use the wrapper so it never appears on a command line:
 
 ```sh

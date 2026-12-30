@@ -1,6 +1,6 @@
 # 03: Ask before searching when unsure
 
-Status: ready-for-agent
+Status: in-progress
 Stories: US1, US3
 Blocked by: None (01 is live)
 Traces to: W3, W10

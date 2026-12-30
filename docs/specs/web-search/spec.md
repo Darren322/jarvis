@@ -1,7 +1,7 @@
 # Searching the web
 
 Status: active
-Resume here: 01 is on the Pi since 2026-12-30, switched off. Before it is switched on: private questions must not go to the web (ticket 01, C7), Darren agrees to W1, and `scripts/pi/searxng.sh` runs on the Pi.
+Resume here: 01 is live and switched on since 2026-12-30 21:17. 03 (ask when unsure) is being built. Left: Darren tries it by voice.
 
 ## Problem Statement
 

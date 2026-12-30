@@ -1,6 +1,6 @@
 # 07: The Alerts page
 
-Status: in-review (live since 2026-12-30 20:15, uncommitted, schema 14; Darren tries it)
+Status: in-review (live since 2026-12-30 20:15, schema 14; Darren tries it)
 Stories: US1, US3
 Blocked by: None (01 to 03 are live)
 Assignee: Claude (Rust: Sonnet agent, effort high. Screen: Opus agent, effort high)

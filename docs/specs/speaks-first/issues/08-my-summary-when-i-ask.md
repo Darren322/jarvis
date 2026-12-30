@@ -1,6 +1,6 @@
 # 08: "Give me my summary" at any time
 
-Status: in-review (live since 2026-12-30 20:15, uncommitted, schema 14; Darren tries it)
+Status: in-review (live since 2026-12-30 20:15, schema 14; Darren tries it)
 Stories: US2
 Blocked by: None (03 is live)
 Assignee: Claude
