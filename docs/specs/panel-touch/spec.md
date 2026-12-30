@@ -1,7 +1,7 @@
 # Touching the Panels
 
 Status: active
-Resume here: 01 (a menu on the screen, asked for by Darren on 2026-12-29) is live (`bbcfcb1`). [02](issues/02-the-menu-as-a-sliding-sidebar.md) (the menu as a sliding sidebar, asked for on 2026-12-30) is being built. The rest still needs a grilling. UI work goes to an Opus agent.
+Resume here: 01 (a menu on the screen, asked for by Darren on 2026-12-29) is live (`bbcfcb1`). [02](issues/02-the-menu-as-a-sliding-sidebar.md) (the menu as a sliding sidebar, asked for on 2026-12-30) is live (`6f28f89`). The rest still needs a grilling. UI work goes to an Opus agent.
 
 Draft written 2026-12-28 at Darren's request to plan the whole roadmap. **Nothing below is settled,** apart from ticket [01](issues/01-a-menu-on-the-screen.md): every row is a recommendation for the grilling, and the ticket table is only a proposed split.
 

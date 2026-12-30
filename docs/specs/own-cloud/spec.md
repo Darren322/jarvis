@@ -42,3 +42,4 @@ Darren, 2026-12-30: "and also the notes sync too". Understood as: the notes and 
 
 - Jarvis reads a note again before he changes it, and never writes over a change made on the phone: he keeps both and says so.
 - What is in a note is not part of the yes for organizing: it stays at home.
+- 2026-12-30: a copy of the vault (457 files) is in OpenCloud as `notes`, each file compared. He goes on writing in iCloud until OpenCloud's app on the Mac and Obsidian on the iPhone are tested; then one fresh copy, and the switch. 30 links of his AI plugins were left out, as OpenCloud takes none. Settings of two plugins there may hold keys: Jarvis never reads `.obsidian`.

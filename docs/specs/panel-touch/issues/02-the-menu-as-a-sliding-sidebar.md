@@ -1,6 +1,6 @@
 # 02: The menu as a sliding sidebar
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-30, `6f28f89`; Darren tries it with a finger)
 Assignee: Claude (an Opus agent for `ui/`)
 Blocked by: 01
 
@@ -39,3 +39,4 @@ Choices, easy to change:
 ## Comments
 
 - 2026-12-30: built and reviewed. 1,549 UI tests pass, and 55 checks in a real Chrome compared the exact messages sent. The sidebar stays 0.4 s after a choice and takes taps for 0.4 s more while it leaves, so a double tap reaches nothing underneath. Home also drops a Panel that is still being read. While it is open, a tap on a timer only closes it. Eight entries fit without scrolling.
+- Live 2026-12-30. Going back needs `~/jarvis-2a809de.bak` and `~/jarvis-ui-dist-2a809de.bak`; the schema did not change (13). Only the real screen can show that the slide is smooth and the edge is felt.
