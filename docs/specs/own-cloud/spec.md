@@ -34,4 +34,4 @@ Darren, 2026-12-30: "I feel like jarvis and the ui shld know the existence of my
 
 1. Does anybody who stands before the screen see his photos and files, or only after `voice-lock` knows him?
 2. Which comes first, files or photos?
-3. May the cloud model see file names, or what is in the files, to sort them? Gemma alone is likely too weak for many files; sorting by kind and date needs no model.
+3. What may OpenRouter be sent to sort files? Darren, 2026-12-30: "i think this organize thing shld be delegated to openrouter? cus i think its too complicated for gemma". So the cloud model sorts. Proposed and not answered: folder names, file names, kinds and dates only, never what is in a file. It only proposes a list of moves; Jarvis checks each one (both ends inside the folder, nothing deleted or written over), shows it, and moves after his yes. Without internet he says that sorting needs it.
