@@ -34,4 +34,11 @@ Darren, 2026-12-30: "I feel like jarvis and the ui shld know the existence of my
 
 1. Does anybody who stands before the screen see his photos and files, or only after `voice-lock` knows him?
 2. Which comes first, files or photos?
-3. What may OpenRouter be sent to sort files? Darren, 2026-12-30: "i think this organize thing shld be delegated to openrouter? cus i think its too complicated for gemma". So the cloud model sorts. Proposed and not answered: folder names, file names, kinds and dates only, never what is in a file. It only proposes a list of moves; Jarvis checks each one (both ends inside the folder, nothing deleted or written over), shows it, and moves after his yes. Without internet he says that sorting needs it.
+3. What may OpenRouter be sent to sort files? Darren, 2026-12-30: "i think this organize thing shld be delegated to openrouter? cus i think its too complicated for gemma". So the cloud model sorts. He agreed the same day ("Okay sounds good") that a request to organize may send folder names, file names, kinds and dates only, never what is in a file. It only proposes a list of moves; Jarvis checks each one (both ends inside the folder, nothing deleted or written over), shows it, and moves after his yes. Without internet he says that sorting needs it.
+
+## Notes
+
+Darren, 2026-12-30: "and also the notes sync too". Understood as: the notes and plans Jarvis writes are plain text files in a `Notes` and a `Plans` folder of OpenCloud, so they are on his phone, and what he changes there Jarvis reads the next time. To confirm with him: not the iPhone's own Notes app, which OpenCloud does not reach.
+
+- Jarvis reads a note again before he changes it, and never writes over a change made on the phone: he keeps both and says so.
+- What is in a note is not part of the yes for organizing: it stays at home.
