@@ -13,6 +13,8 @@ A cable joins the two (`eth0`, profile `pi-cable`, `scripts/pi/cable.sh`): 10.55
 
 Immich, Darren's photo server, runs on the 8 GB Pi since 2026-12-29 as a trial (`scripts/pi/immich.sh`, port 2283, `~/immich`). Its photos are on the 1 TB USB disk, `/mnt/photos`: Darren's data, never touch it. Idle it takes about 1.3 GB, and it is the first to go when memory runs out. Measured 2026-12-29 with two cores kept busy, the most Immich may take: a spoken sentence is made in 1.40 s instead of 0.77 s (median of 12), and the wait for the first word stays 0.6 s, because Gemma runs on the other Pi. If it is too slow, Ente is the other choice. From outside it is reached two ways, both since 2026-12-29: Tailscale (`scripts/pi/tailscale.sh`), and a public address through the Cloudflare tunnel (written down in `notes/`) (`/etc/cloudflared/config.yml`, its old copy beside it as `.bak-2026-12-29`). The second is public: Immich's own login is all that guards it. The Minecraft server on the 16 GB Pi is switched off since the same day (`minecraft.service`, its world is kept in `/opt/minecraft`).
 
+`/mnt/photos/jarvis` is the one folder there that is not Immich's (Darren's yes, 2026-12-30). `backups/` gets a copy of the database at 03:30 every night, and `files/` is for his private tasks and notes, copied each night to `~/jarvis-files-backup` on the SSD. The newest 30 of each are kept. `scripts/pi/backup.py` does it (`jarvis-backup.timer`, a user unit) and says how to install it and put a database back. It does not copy `.env`. Nothing from `files/` goes into this public repo.
+
 Both use password login; the password is `JARVIS_PASS` in the repo's `.env` on the Mac. Use the wrapper so it never appears on a command line:
 
 ```sh

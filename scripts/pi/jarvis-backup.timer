@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly copy of Jarvis's database and Darren's files
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+# A night the Pi was off is made up for at the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

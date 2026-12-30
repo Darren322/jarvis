@@ -1,0 +1,10 @@
+# systemd USER service, started by jarvis-backup.timer. See scripts/pi/backup.py.
+[Unit]
+Description=Copy Jarvis's database and Darren's files to the other disk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/bin/jarvis-backup.py
+# Never in the way of Jarvis's voice.
+Nice=19
+IOSchedulingClass=idle
