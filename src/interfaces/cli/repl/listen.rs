@@ -98,7 +98,7 @@ where
             (ListenStop::OnSilence, Some(chunks)) => speech_ended(chunks).await,
             (ListenStop::Call(call), Some(chunks)) => {
                 let within = Some(call.speech_starts_within());
-                let heard = watch_speech(chunks, within, !call.past().is_zero()).await;
+                let heard = watch_speech(chunks, within, call.name_tail()).await;
                 // The recording is dropped, not stopped: stopping would transcribe it.
                 if heard == Speech::NeverBegan {
                     let _ = no_speech_sender.send(());

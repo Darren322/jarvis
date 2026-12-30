@@ -94,16 +94,17 @@ pub(crate) enum Speech {
 /// `stop` to `Recorder::record`.
 pub(crate) async fn speech_ended(chunks: broadcast::Receiver<AudioChunk>) {
     // Without a time limit it completes only as `Speech::Ended`.
-    watch_speech(chunks, None, false).await;
+    watch_speech(chunks, None, None).await;
 }
 
 /// Listens to the tap until speech has ended, or, `within` given, until that
 /// much sound has passed with no speech started. Both are measured in sound
 /// heard, not on the clock.
 ///
-/// With `begins_with_past`, the first chunk is the past part of a recording (see
-/// `Recorder::record_from`): the detector hears it, so that speech going on
-/// across the join is known as speech, but nothing in it counts.
+/// `name_tail` is for a recording begun at a wake: its first chunk is the past
+/// part (see `Recorder::record_from`), and for this long after it the name may
+/// still be ending. The detector hears both, so that speech going on is known as
+/// speech, but no speech in them counts.
 ///
 /// It never completes on silence alone without a limit, and never when the tap
 /// closes: the recorder's own caps end those recordings. A lagged tap loses
@@ -113,19 +114,20 @@ pub(crate) async fn speech_ended(chunks: broadcast::Receiver<AudioChunk>) {
 pub(crate) async fn watch_speech(
     mut chunks: broadcast::Receiver<AudioChunk>,
     within: Option<Duration>,
-    begins_with_past: bool,
+    name_tail: Option<Duration>,
 ) -> Speech {
     let mut detector = Detector::default_boxed();
     let mut state = SpeechEnd::new();
     // Samples of the frame being filled; the rest of a chunk carries into the next.
     let mut frame: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES);
-    let mut is_past = begins_with_past;
-    // Frames that counted so far.
+    let mut is_past = name_tail.is_some();
+    let name_tail = name_tail.unwrap_or_default();
+    // Frames since the past part.
     let mut heard_frames = 0u32;
     loop {
         match chunks.recv().await {
             Ok(chunk) => {
-                let counts = !mem::take(&mut is_past);
+                let is_past_chunk = mem::take(&mut is_past);
                 // An odd trailing byte cannot occur (chunks hold whole samples); it is ignored.
                 let (samples, _odd_trailing_byte) = chunk.as_chunks::<2>();
                 for bytes in samples {
@@ -137,11 +139,12 @@ pub(crate) async fn watch_speech(
                     // measurement), so this runs inline, not in `spawn_blocking`.
                     let score = detector.predict_i16(&frame);
                     frame.clear();
-                    if !counts {
+                    if is_past_chunk {
                         continue;
                     }
+                    let is_name = frames_long(heard_frames) < name_tail;
                     heard_frames = heard_frames.saturating_add(1);
-                    if state.push(score >= SPEECH_SCORE) {
+                    if state.push(score >= SPEECH_SCORE && !is_name) {
                         return Speech::Ended;
                     }
                     if let SpeechEnd::Waiting { speech_run } = state

@@ -11,6 +11,10 @@ use crate::features::control::{after_the_name, from_the_name};
 /// How far back the recording with the name begins, so that a question said in
 /// one breath with it is whole.
 const NAME_PAST: Duration = Duration::from_secs(2);
+/// How long after the wake the name may still be ending. Of five voices saying
+/// only the name, two went on long enough to count as a question (2026-12-30); in
+/// one breath the question goes on well past this.
+const NAME_TAIL: Duration = Duration::from_millis(300);
 /// In one breath, speech goes on or starts this soon after the wake.
 const ONE_BREATH_WINDOW: Duration = Duration::from_millis(700);
 /// How long after the listening sound the question may take to start.
@@ -49,6 +53,14 @@ impl CallRecording {
         match self {
             Self::WithTheName => NAME_PAST,
             Self::Question => Duration::ZERO,
+        }
+    }
+
+    /// How long the end of the name may still be heard, where it can be.
+    pub(crate) const fn name_tail(self) -> Option<Duration> {
+        match self {
+            Self::WithTheName => Some(NAME_TAIL),
+            Self::Question => None,
         }
     }
 

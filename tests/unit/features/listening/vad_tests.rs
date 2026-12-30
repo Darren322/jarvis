@@ -175,12 +175,16 @@ fn speech_is_in_time_only_when_it_starts_before_the_limit() {
 }
 
 /// What the watcher makes of `chunks`; `None` while it still waits.
-async fn watched(chunks: &[&[u8]], within: Duration, begins_with_past: bool) -> Option<Speech> {
+async fn watched(
+    chunks: &[&[u8]],
+    within: Duration,
+    name_tail: Option<Duration>,
+) -> Option<Speech> {
     let (tx, rx) = broadcast::channel(1024);
     for chunk in chunks {
         tx.send(AudioChunk::from(*chunk)).unwrap();
     }
-    timeout(WAIT, watch_speech(rx, Some(within), begins_with_past))
+    timeout(WAIT, watch_speech(rx, Some(within), name_tail))
         .await
         .ok()
 }
@@ -197,16 +201,16 @@ async fn speech_that_starts_in_time_is_heard_to_its_end_and_later_speech_is_not_
     ];
     for (before, within, expected) in cases {
         let pcm = [&silence(before), SPEECH, &silence(1_500)].concat();
-        let came = watched(&[&pcm], ms(within), false).await;
+        let came = watched(&[&pcm], ms(within), None).await;
         assert_eq!(came, Some(expected), "{before} ms of silence, {within}");
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn nothing_is_decided_until_the_limit_has_been_heard() {
-    assert_eq!(watched(&[&silence(650)], ms(700), false).await, None);
+    assert_eq!(watched(&[&silence(650)], ms(700), None).await, None);
     assert_eq!(
-        watched(&[&silence(720)], ms(700), false).await,
+        watched(&[&silence(720)], ms(700), None).await,
         Some(Speech::NeverBegan)
     );
 }
@@ -215,7 +219,7 @@ async fn nothing_is_decided_until_the_limit_has_been_heard() {
 async fn speech_in_the_past_part_counts_for_nothing() {
     let past = [SPEECH, &silence(200)].concat();
 
-    let came = watched(&[&past, &silence(1_500)], ms(700), true).await;
+    let came = watched(&[&past, &silence(1_500)], ms(700), Some(ms(0))).await;
 
     // Counted, it would have ended the recording: speech, then a second of silence.
     assert_eq!(came, Some(Speech::NeverBegan));
@@ -225,7 +229,27 @@ async fn speech_in_the_past_part_counts_for_nothing() {
 async fn speech_that_goes_on_past_the_past_part_is_in_time() {
     let (past, rest) = SPEECH.split_at(32_000);
 
-    let came = watched(&[past, rest, &silence(1_500)], ms(700), true).await;
+    let came = watched(&[past, rest, &silence(1_500)], ms(700), Some(ms(0))).await;
 
+    assert_eq!(came, Some(Speech::Ended));
+}
+
+/// The name can go on for a moment after the wake: that is no question.
+#[tokio::test(start_paused = true)]
+async fn speech_that_ends_with_the_name_is_no_question_and_speech_that_goes_on_is() {
+    // The clip is speech from its first frame on.
+    let bytes = |milliseconds: usize| milliseconds * 32;
+    let past = &SPEECH[..bytes(1_000)];
+    // (how much of the speech comes after the wake, what comes of it)
+    let cases = [(288, Speech::NeverBegan), (900, Speech::Ended)];
+    for (after, expected) in cases {
+        let rest = &SPEECH[bytes(1_000)..bytes(1_000 + after)];
+        let sound = [rest, &silence(1_500)].concat();
+        let came = watched(&[past, &sound], ms(700), Some(ms(300))).await;
+        assert_eq!(came, Some(expected), "{after} ms");
+    }
+    // Without the tail the short one would count: this is what the tail is for.
+    let sound = [&SPEECH[bytes(1_000)..bytes(1_288)], &silence(1_500)].concat();
+    let came = watched(&[past, &sound], ms(700), Some(ms(0))).await;
     assert_eq!(came, Some(Speech::Ended));
 }
