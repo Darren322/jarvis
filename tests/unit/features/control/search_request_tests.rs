@@ -1,4 +1,4 @@
-use super::asks_to_search;
+use super::{asks_to_search, may_search_for, needs_the_web};
 
 #[test]
 fn a_request_to_search_in_so_many_words_is_one() {
@@ -45,5 +45,62 @@ fn anything_else_is_left_to_the_model() {
         "Search the web for what is on my schedule",
     ] {
         assert!(!asks_to_search(prompt), "{prompt}");
+    }
+}
+
+#[test]
+fn a_sentence_about_his_own_life_is_never_sent_unless_he_asks_for_a_search() {
+    for prompt in [
+        "When is mum's birthday dinner?",
+        "Where is my dentist appointment?",
+        "What's on tomorrow?",
+        "When is Mara's birthday?",
+        "What did our landlord say?",
+        "Is Dad coming on Friday?",
+    ] {
+        assert!(!may_search_for(prompt), "{prompt}");
+    }
+    for prompt in [
+        "What are some things that I can do in Korea?",
+        "Is the Louvre open on Mondays?",
+        "How much is a room at the Trap Street hotel?",
+        "Search the web for a birthday present for my mum",
+    ] {
+        assert!(may_search_for(prompt), "{prompt}");
+    }
+}
+
+#[test]
+fn prices_opening_hours_and_news_need_the_web() {
+    for prompt in [
+        "How much is a room at the Trap Street hotel?",
+        "Jarvis, how much does the Louvre cost?",
+        "Is the Louvre open on Mondays?",
+        "Are the shops open tomorrow?",
+        "What are the opening hours of the Louvre?",
+        "What time does the Louvre close?",
+        "What does a rail pass cost?",
+        "What's the news about ramen?",
+        "Any news from Seoul?",
+        "Who won the ramen contest last week?",
+    ] {
+        assert!(needs_the_web(prompt), "{prompt}");
+    }
+    for prompt in [
+        "How much is my rent?",
+        "Any news from my sister?",
+        "How much memory is used?",
+        "How much is two plus two?",
+        "How much time is left?",
+        "How much is that?",
+        "How much do you know?",
+        "Is the door to the garage red?",
+        "Is it open?",
+        "What are some things that I can do in Korea?",
+        "Open the calendar",
+        "Tell me a joke",
+        "",
+    ] {
+        assert!(!needs_the_web(prompt), "{prompt}");
     }
 }

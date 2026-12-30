@@ -30,6 +30,81 @@ const AFTER_ONLINE: &[&str] = &["now", "please", "jarvis"];
 /// What he calls his calendar, after "my". The web does not hold it.
 const CALENDAR_NAMES: &[&str] = &["calendar", "schedule", "diary", "agenda"];
 
+/// Words of a sentence about his own life, which stays at home.
+const HIS_OWN: &[&str] = &[
+    "my",
+    "mine",
+    "our",
+    "ours",
+    "mum",
+    "mom",
+    "mummy",
+    "mommy",
+    "mama",
+    "mother",
+    "dad",
+    "daddy",
+    "papa",
+    "father",
+    "birthday",
+    "birthdays",
+    "anniversary",
+    "appointment",
+    "appointments",
+];
+
+/// Whether what he said may be sent to a search engine, whatever the model picks
+/// (web-search W10): not a question about his calendar, nor one with a word of
+/// [`HIS_OWN`], unless he asks for the search in so many words. A name alone is
+/// not seen.
+pub(crate) fn may_search_for(prompt: &str) -> bool {
+    asks_to_search(prompt)
+        || !asks_the_calendar(prompt)
+            && !words(prompt)
+                .iter()
+                .any(|word| HIS_OWN.contains(&word.as_str()))
+}
+
+/// What "how much is ..." may ask about at home: this is no price.
+const NO_PRICE: &[&str] = &[
+    "memory", "ram", "disk", "space", "storage", "battery", "time", "left", "timer", "timers",
+    "plus", "minus", "times", "percent", "you", "jarvis", "pi", "that", "this", "it",
+];
+
+/// Whether `prompt` asks for a price, for opening hours, news or a winner, which only
+/// the web knows. Gemma promised to look them up and called nothing (measured on the
+/// real model on 2026-12-30), so the caller forces a call, under the same
+/// conditions as for [`asks_to_search`].
+pub(crate) fn needs_the_web(prompt: &str) -> bool {
+    let Some(asked) = after_the_name(prompt).filter(|_| may_search_for(prompt)) else {
+        return false;
+    };
+    asked.split(['.', '?', '!']).any(|sentence| {
+        let words = words(sentence);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let start = words
+            .iter()
+            .position(|word| !QUESTION_OPENERS.contains(word))
+            .unwrap_or(words.len());
+        let is_open = |word: &&str| matches!(*word, "open" | "closed");
+        match &words[start..] {
+            ["how", "much", "is" | "are" | "does" | "do", rest @ ..] => {
+                !rest.is_empty() && !rest.iter().any(|word| NO_PRICE.contains(word))
+            }
+            // "Is the Louvre open on Mondays?", but not "is it open?".
+            ["is" | "are", "the", _, rest @ ..] => rest.iter().any(is_open),
+            ["any", "news", ..] | ["who", "won", ..] => true,
+            ["when" | "what", rest @ ..] => {
+                rest.contains(&"news")
+                    || rest.windows(2).any(|pair| pair == ["opening", "hours"])
+                    || rest.contains(&"does")
+                        && matches!(rest.last(), Some(&("open" | "close" | "cost")))
+            }
+            _ => false,
+        }
+    })
+}
+
 /// Whether `prompt` asks for a web search in so many words. A request about the
 /// calendar is none. The caller also checks that the run searches no memory and
 /// that there is a tool to call.

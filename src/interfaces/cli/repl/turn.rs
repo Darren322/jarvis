@@ -5,7 +5,7 @@ use tokio::{io::AsyncBufRead, sync::mpsc};
 
 use crate::features::{
     assistant::{Assistant, AssistantTextDelta, ToolUse},
-    control::{TapAction, proposal_line, tap_action},
+    control::{TapAction, may_search_for, proposal_line, tap_action},
     conversation::{ConversationSession, ConversationTurn},
     memory::{MemoryService, RecallMode},
     panel::PanelHandle,
@@ -246,13 +246,16 @@ where
         presenter.notice(line)?;
     }
     let (sender, deltas) = mpsc::channel(TEXT_DELTA_QUEUE);
-    // What `web_search` may send (web-search W3, W4): what Darren just said, and
-    // only in a run that searches no memory. A run Jarvis starts has none of his.
+    // What `web_search` may send (web-search W3, W4, W10): what Darren just said,
+    // when it is not about his own life, and only in a run that searches no
+    // memory. A run Jarvis starts has none of his.
     let searching = match (recall, tools) {
-        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required) => {
+        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required)
+            if may_search_for(prompt) =>
+        {
             assistant.for_search(prompt)
         }
-        (RecallMode::Skip, ToolUse::Forbidden) | (RecallMode::Search(_), _) => None,
+        (RecallMode::Skip, _) | (RecallMode::Search(_), _) => None,
     };
     let answering = searching.as_ref().unwrap_or(assistant);
     let mut text = TextStream {

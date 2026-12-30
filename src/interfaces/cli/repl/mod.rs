@@ -969,7 +969,9 @@ async fn reset_conversation(
 fn tool_use(prompt: &str, recall: RecallMode, optional: OptionalTools) -> ToolUse {
     let skips_memory = matches!(recall, RecallMode::Skip);
     let asks_the_calendar = optional.calendar && skips_memory && control::asks_the_calendar(prompt);
-    let asks_to_search = optional.web_search && skips_memory && control::asks_to_search(prompt);
+    let asks_to_search = optional.web_search
+        && skips_memory
+        && (control::asks_to_search(prompt) || control::needs_the_web(prompt));
     if asks_the_calendar || asks_to_search || control::must_call_tool(prompt) {
         ToolUse::Required
     } else if control::is_time_remark(prompt) {

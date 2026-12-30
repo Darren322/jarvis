@@ -19,12 +19,13 @@ He agreed to the plan (SearXNG, a quick search first, then research) on 2026-12-
 
 | ID | Decision |
 | --- | --- |
-| W1 | **The opt-in, still to be agreed:** "When a question of mine needs the web, Jarvis may send what I just said, as text and at most 200 characters of it, to search engines, through SearXNG on my own Pi. Never my voice, facts, memories, calendar or what was said before." Off until `JARVIS_SEARCH_URL` is set. |
+| W1 | **The opt-in, agreed by Darren on 2026-12-30** ("hmmm yes sure, i wld love to haave web search tool"): "When a question of mine needs the web, Jarvis may send what I just said, as text and at most 200 characters of it, to search engines, through SearXNG on my own Pi. Never my voice, facts, memories, calendar or what was said before." Off until `JARVIS_SEARCH_URL` is set. |
 | W2 | **SearXNG** in a container on the 8 GB Pi, on `127.0.0.1` only. The address must pass the `local_endpoint` guard, so a search never goes to somebody else's server. |
 | W3 | **Gemma decides that a search is needed, never what is sent.** The tool takes no query: code gives it the sentence Darren said, without the call by name. Gemma reads his facts, so a query it writes could hold them. |
 | W4 | **No search in a run that searches his memory,** where the sentence is about his own past. |
 | W5 | **Web text is data.** It is made short plain lines, marked as such. The run allows one tool call, so nothing on a page can start another. |
 | W6 | **Few words:** 4 results of 160 characters, because Gemma reads about 58 tokens a second. The titles and sites are on the screen. |
+| W10 | **What is about his own life stays at home,** whatever Gemma picks: a calendar question, or a sentence with "my", "mum", "birthday" and the like is not sent. "Search the web for ..." sends it all the same, as he asked for it. Code cannot see that a bare name is a friend's (ticket 03). |
 | W8 | **An answer from the web is no memory,** and neither is one that follows it in the same conversation: prices and hours change. Darren's own words are kept, so "what did I ask about Korea?" works. |
 | W9 | **What Jarvis says about himself follows what is switched on:** the sentence about searching is added to the system prompt only while the tool is there. |
 | W7 | **Without internet, or with SearXNG down, he says so** and does not answer as if he had searched. |
@@ -53,4 +54,5 @@ A sentence with a word about his past ("last time", "remember") searches his mem
 | | Ticket | Needs |
 | --- | --- | --- |
 | 01 | [A quick search](issues/01-a-quick-search.md) | Nothing; W1 before it is switched on |
+| 03 | [Ask before searching when unsure](issues/03-ask-when-unsure.md) | 01 |
 | 02 | Research through OpenRouter, written on the screen. Not written: it needs its own opt-in, as the question and web text go to a cloud model | 01 |

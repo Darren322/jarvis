@@ -44,9 +44,8 @@ const ANSWER: &str = "Answer the user from them in two or three short spoken sen
 /// what Jarvis says about himself is true with and without it. Without the last
 /// sentence Gemma promised to look something up and called nothing (measured on
 /// the real model on 2026-12-30).
-pub(super) const ABOUT_SEARCH: &str = "Web search is switched on, so it uses the internet too: it \
-     sends the user's question to a search engine, and nothing else. For opening hours, prices, \
-     places and news, call `web_search` at once: you have no other way to look anything up.";
+pub(super) const ABOUT_SEARCH: &str = "Web search is switched on: it sends the user's question to \
+     a search engine on the internet. Jokes and small talk need no tool: answer them yourself.";
 const NOTHING_FOUND: &str = "The search found nothing. Tell the user: \"I found nothing on that.\"";
 const NOT_SEARCHED: &str = "No web search was made: this question is not one to search the web \
                             for. Answer without it, and never say that you searched.";
@@ -246,8 +245,9 @@ impl Tool for WebSearchTool {
     fn description(&self) -> String {
         "Searches the web. Use it for any question about places, travel, news, prices, opening \
          hours, or recent or changing facts, and for anything the user asks to look up, such as \
-         \"what can I do in Korea?\". Do not use it for the user's own calendar, timers or past \
-         talks. It takes no arguments: it searches for what the user just said."
+         \"what can I do in Korea?\" or \"is the museum open on Sundays?\". Call it at once: there \
+         is no other way to look anything up. Do not use it for the user's own events, family, \
+         birthdays, timers or past talks. It takes no arguments: it searches for what the user just said."
             .to_string()
     }
 

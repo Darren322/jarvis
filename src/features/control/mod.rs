@@ -42,7 +42,7 @@ pub(crate) use name::listen_for_name;
 pub(crate) use online::{CloudFeatures, online};
 pub(crate) use panel::{close_panel, show_panel, what_is_shown};
 pub(crate) use report::show_report;
-pub(crate) use search_request::asks_to_search;
+pub(crate) use search_request::{asks_to_search, may_search_for, needs_the_web};
 pub(crate) use tap::{Tap, TapAction, tap_action};
 pub(crate) use timer::{
     AnswerOutcome, TimerReaction, TimerTap, alert_of_timer, answer_tap, answer_timer,
