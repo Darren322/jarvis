@@ -1213,7 +1213,12 @@ async fn search_run(
 
 #[tokio::test]
 async fn a_prompt_sends_the_sentence_alone_while_the_facts_are_in_the_model_request() {
-    for tools in [ToolUse::Offered, ToolUse::Remark, ToolUse::Required] {
+    for tools in [
+        ToolUse::Offered,
+        ToolUse::Remark,
+        ToolUse::Required,
+        ToolUse::Search,
+    ] {
         let said = format!("Hey Jarvis, {SEARCH_PROMPT}");
 
         let (searched, requests) = search_run(&said, RecallMode::Skip, tools).await;

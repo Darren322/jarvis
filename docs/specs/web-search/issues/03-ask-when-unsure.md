@@ -28,3 +28,4 @@ Traces to: W3, W10
 - "Tell me what's fun in Korea" was answered "I found that ..." with nothing searched. Such a claim is not caught in general; that wording is now forced (X23).
 - "Where does Mara live?": Gemma mostly says that she does not know, and nothing is sent. Either that or the question is right (X19).
 - Known: "I'm going to Korea in spring, I can't wait!" searches when Gemma offers to look something up (X11). After a promise his words are archived twice, and "forget that" reaches the second only.
+- 2026-12-30, tried on the Pi before installing (`scripts/pi/try.sh`): "can you show me what to do in Korea?" after another question was still answered with a panel Gemma built herself. A forced call may be any tool, and llama.cpp (b11177) ignores a named one. A run that is to search now ends its prompt with a note that names `web_search` (`ToolUse::Search`).

@@ -15,6 +15,9 @@ use crate::tools::{register, register_web_search};
 const NAMED: &str = "Where does Mara live?";
 /// A sentence whose words call for a search, about his own life: no model run.
 const FORCED: &str = "How much is a present for my mum?";
+/// What a prompt that must be searched for ends with, for the model.
+const SEARCH_NOTE: &str =
+    "\n\n(Call web_search for this. It also shows the results on the screen.)";
 /// A sentence that may be sent and is not forced.
 const PLAIN: &str = "Tell me about the Trap Street hotel";
 const PROMISE: &str = "I can certainly look that up for you, sir.";
@@ -124,7 +127,10 @@ async fn a_search_for_a_name_is_asked_about_and_a_yes_sends_the_sentence() {
     let requests = harness.model.requests();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[2].tool_choice, Some(ToolChoice::Required));
-    assert_eq!(requests[2].chat_history.last(), Some(&user_message(NAMED)));
+    assert_eq!(
+        requests[2].chat_history.last(),
+        Some(&user_message(&format!("{NAMED}{SEARCH_NOTE}")))
+    );
     // The system prompt, the facts and the question: the exchange that searched
     // nothing is gone.
     assert_eq!(requests[2].chat_history.len(), 3);
@@ -148,7 +154,10 @@ async fn a_search_the_words_call_for_is_asked_about_with_no_model_run() {
     let requests = harness.model.requests();
     assert_eq!(requests.len(), 2, "only the yes runs the model");
     assert_eq!(requests[0].tool_choice, Some(ToolChoice::Required));
-    assert_eq!(requests[0].chat_history.last(), Some(&user_message(FORCED)));
+    assert_eq!(
+        requests[0].chat_history.last(),
+        Some(&user_message(&format!("{FORCED}{SEARCH_NOTE}")))
+    );
 }
 
 #[tokio::test]

@@ -460,7 +460,7 @@ where
                 let (tools, search) = match own {
                     Some(OwnLine::PromisedSearch) => {
                         session.drop_unsearched_exchange(&raw);
-                        (ToolUse::Required, SearchConsent::Send)
+                        (ToolUse::Search, SearchConsent::Send)
                     }
                     Some(OwnLine::Reminder) | None => (ToolUse::Forbidden, SearchConsent::StayHome),
                 };
@@ -866,7 +866,7 @@ where
                         let timers = timers.as_ref().map(|link| &link.handle);
                         let (tools, search) = if said_yes {
                             session.drop_unsearched_exchange(&prompt);
-                            (ToolUse::Required, SearchConsent::Send)
+                            (ToolUse::Search, SearchConsent::Send)
                         } else {
                             let search =
                                 consent_to_search(&prompt, recall, assistant, session, timers)
@@ -1106,8 +1106,10 @@ fn tool_use(prompt: &str, recall: RecallMode, optional: OptionalTools) -> ToolUs
     let asks_to_search = optional.web_search
         && skips_memory
         && (control::asks_to_search(prompt) || control::needs_the_web(prompt));
-    if asks_the_calendar || asks_to_search || control::must_call_tool(prompt) {
+    if asks_the_calendar || control::must_call_tool(prompt) {
         ToolUse::Required
+    } else if asks_to_search {
+        ToolUse::Search
     } else if control::is_time_remark(prompt) {
         ToolUse::Remark
     } else {

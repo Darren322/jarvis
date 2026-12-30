@@ -342,7 +342,10 @@ where
     // What `web_search` may do with what Darren just said (web-search W3, W10).
     // A run that searches memory, or one Jarvis starts himself, sends nothing (W4).
     let search = match (recall, tools) {
-        (RecallMode::Skip, ToolUse::Offered | ToolUse::Remark | ToolUse::Required) => search,
+        (
+            RecallMode::Skip,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search,
+        ) => search,
         (RecallMode::Skip, ToolUse::Forbidden) | (RecallMode::Search(_), _) => {
             SearchConsent::StayHome
         }
@@ -363,7 +366,11 @@ where
     };
     // A forced run that called nothing all the same has promised too; a remark asks
     // for nothing.
-    let keeps_promises = keeps_promises && matches!(tools, ToolUse::Offered | ToolUse::Required);
+    let keeps_promises = keeps_promises
+        && matches!(
+            tools,
+            ToolUse::Offered | ToolUse::Required | ToolUse::Search
+        );
     let mut proposal = Aftermath::new(timers, may, keeps_promises);
     let answering = searching.as_ref().unwrap_or(assistant);
     let mut text = TextStream {

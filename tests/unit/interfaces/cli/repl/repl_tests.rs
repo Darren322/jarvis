@@ -3854,7 +3854,7 @@ fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
     };
     let e2 = "Search the web for a good ramen place in Seoul";
     for (prompt, recall, optional, expected) in [
-        (e2, RecallMode::Skip, search_only, ToolUse::Required),
+        (e2, RecallMode::Skip, search_only, ToolUse::Search),
         (e2, RecallMode::Skip, calendar_only(true), ToolUse::Offered),
         (e2, searching, search_only, ToolUse::Offered),
     ] {
@@ -3871,7 +3871,7 @@ fn a_request_to_search_forces_a_call_only_with_the_tool_and_without_a_search() {
     for (prompt, expected) in [
         (
             "What are some things that I can do in Korea?",
-            ToolUse::Required,
+            ToolUse::Search,
         ),
         ("What's the capital of France?", ToolUse::Offered),
         ("What's on my calendar today?", ToolUse::Required),

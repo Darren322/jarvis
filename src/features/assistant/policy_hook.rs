@@ -34,7 +34,7 @@ impl AgentHook for JarvisPolicyHook {
             1 => {
                 let choice = match self.tools {
                     ToolUse::Offered | ToolUse::Remark => ToolChoice::Auto,
-                    ToolUse::Required => ToolChoice::Required,
+                    ToolUse::Required | ToolUse::Search => ToolChoice::Required,
                     ToolUse::Forbidden => ToolChoice::None,
                 };
                 let patch = RequestPatch::new()
@@ -75,7 +75,9 @@ impl AgentHook for JarvisPolicyHook {
         event: rig_agent::agent::ModelTurnFinished<'_>,
     ) -> rig_agent::agent::ModelTurnAction {
         let policy_turn = match (event.turn, self.tools) {
-            (1, ToolUse::Offered | ToolUse::Remark | ToolUse::Required) => PolicyTurn::Initial,
+            (1, ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search) => {
+                PolicyTurn::Initial
+            }
             (1, ToolUse::Forbidden) => PolicyTurn::ToolsForbidden,
             (2, _) => PolicyTurn::AfterTool,
             _ => return ModelTurnAction::stop("Unexpected model turn"),

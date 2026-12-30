@@ -50,6 +50,12 @@ pub(crate) const SYSTEM_PREAMBLE: &str = include_str!("preamble.txt");
 const REMARK_NOTE: &str = "\n\n(Just chatting, no timer needed: reply with one short, playful sentence, and do not say \
      what time it is.)";
 
+/// Follows a prompt that is to be searched for (`ToolUse::Search`). A forced call may
+/// be any tool, and llama.cpp ignores the name of one: for "can you show me what to do
+/// in Korea?" Gemma built a panel of her own (seen on the Pi on 2026-12-30).
+const SEARCH_NOTE: &str =
+    "\n\n(Call web_search for this. It also shows the results on the screen.)";
+
 /// Follows a prompt that several recalled memories are sent with. Without it Gemma
 /// named both of two that disagree ("level 2 and level 4"), and denied knowing what
 /// the search had just found. Dates and notes beside the memories did not help
@@ -134,6 +140,8 @@ pub(crate) enum ToolUse {
     /// made up the time (2026-12-28). It forces a call, never which tool, and grants
     /// nothing `Offered` does not.
     Required,
+    /// As `Required`, for what only a web search answers: sent with [`SEARCH_NOTE`].
+    Search,
     /// A run Jarvis starts on its own, such as a timer's reminder (timers D20):
     /// the answer is text only, so nothing in it can make Jarvis act.
     Forbidden,
@@ -146,6 +154,7 @@ impl ToolUse {
     fn prompt_for_model(self, prompt: &str) -> String {
         match self {
             Self::Remark => format!("{prompt}{REMARK_NOTE}"),
+            Self::Search => format!("{prompt}{SEARCH_NOTE}"),
             Self::Offered | Self::Required | Self::Forbidden => prompt.to_owned(),
         }
     }
@@ -374,7 +383,7 @@ impl Assistant {
         if let Some(date) = SaidDate::in_prompt(prompt) {
             context.insert(date);
         }
-        // The notes, in order: the remark's, the screen's, the recall's.
+        // The notes, in order: the remark's or the search's, the screen's, the recall's.
         let asked = tools.prompt_for_model(prompt);
         let recall_note = match documents.len() {
             0 => "",

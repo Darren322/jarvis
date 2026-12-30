@@ -164,7 +164,7 @@ impl ConversationSession {
     /// after one promise in the conversation Gemma repeats it. The archive keeps
     /// the turn.
     pub(crate) fn drop_unsearched_exchange(&mut self, prompt: &str) {
-        self.history.drop_last_if_asked(&Message::user(prompt));
+        self.history.drop_last_if_asked(prompt);
     }
 
     /// When `recall_mode` is `Search`, retrieves bounded memory once and sends it as
@@ -239,15 +239,19 @@ impl ConversationSession {
         let from_web = called(report, WebSearchTool::NAME);
         let completed_eligibility = match tools {
             ToolUse::Forbidden => MemoryEligibility::ArchiveOnly,
-            ToolUse::Offered | ToolUse::Remark | ToolUse::Required if from_calendar => {
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search
+                if from_calendar =>
+            {
                 MemoryEligibility::ArchiveOnly
             }
-            ToolUse::Offered | ToolUse::Remark | ToolUse::Required
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search
                 if from_web || self.history.holds_answer_not_to_recall() =>
             {
                 MemoryEligibility::WordsOnly
             }
-            ToolUse::Offered | ToolUse::Remark | ToolUse::Required => MemoryEligibility::Eligible,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search => {
+                MemoryEligibility::Eligible
+            }
         };
         let (outcome, eligibility) = match &run {
             Ok(run) => (
@@ -472,7 +476,9 @@ fn turn_report(report: &RunReport, tools: ToolUse, searched_memory: bool) -> Tur
     TurnReport {
         kind: match tools {
             ToolUse::Forbidden => TurnKind::Reminder,
-            ToolUse::Offered | ToolUse::Remark | ToolUse::Required => TurnKind::Prompt,
+            ToolUse::Offered | ToolUse::Remark | ToolUse::Required | ToolUse::Search => {
+                TurnKind::Prompt
+            }
         },
         total: report.elapsed,
         searched_memory,
