@@ -1,5 +1,6 @@
-use std::{future::Future, io, pin::Pin, time::Instant};
+use std::{future::Future, io, mem, pin::Pin, time::Instant};
 
+use futures_util::FutureExt;
 use jiff::Zoned;
 use tokio::{io::AsyncBufRead, sync::mpsc};
 
@@ -304,8 +305,8 @@ impl TextStream<'_> {
 /// that answer is kept whole (see `TextStream::is_storing`), so an answer is never
 /// stored without also being shown and added to the history.
 ///
-/// A cache warm-up still running from an earlier turn is stopped before this run
-/// starts, and one is started as soon as this turn is stored if it trimmed the
+/// A cache warm-up still running from an earlier turn is waited for before this run
+/// starts (a tap that drops the run stops it too), and one is started as soon as this turn is stored if it trimmed the
 /// history (see [`WarmupTask`]).
 #[expect(
     clippy::too_many_arguments,
@@ -338,7 +339,6 @@ where
         keeps_promises,
     } = request;
     let prompt_started = Instant::now();
-    warmup.cancel();
     presenter.state(AssistantState::Thinking)?;
     if let Some(line) = filler {
         // Shown before the model has produced anything. A terminal write failure here
@@ -380,10 +380,11 @@ where
         );
     let mut proposal = Aftermath::new(timers, may, keeps_promises);
     let answering = searching.as_ref().unwrap_or(assistant);
+    let running_warmup = mem::take(warmup);
     let mut text = TextStream {
-        response: Box::pin(
-            session.respond_stream(answering, memory, recall, tools, panels, prompt, sender),
-        ),
+        response: Box::pin(running_warmup.finish().then(|()| {
+            session.respond_stream(answering, memory, recall, tools, panels, prompt, sender)
+        })),
         deltas,
         deltas_open: true,
         is_done: false,

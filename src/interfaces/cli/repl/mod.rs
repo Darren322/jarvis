@@ -191,7 +191,7 @@ where
     let mut promised_search: Option<String> = None;
     // Which filler line the next search says; it lives as long as the session.
     let mut filler_position = 0;
-    // Stopped when the next model run starts and when the loop ends.
+    // Waited for when the next model run starts, stopped when the loop ends.
     let mut warmup = WarmupTask::default();
     if let Some(startup_warmup) = startup_warmup {
         warmup.start(assistant, startup_warmup);

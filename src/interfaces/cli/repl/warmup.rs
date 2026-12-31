@@ -1,16 +1,23 @@
-use tokio::task::JoinHandle;
+use std::time::Duration;
+
+use tokio::{task::JoinHandle, time::Instant};
 
 use crate::error_chain::error_chain;
 use crate::features::assistant::{Assistant, CacheWarmup};
 use crate::features::conversation::ConversationSession;
 
+/// How long a prompt waits for the warm-up before it goes ahead beside it. A cold
+/// read of a whole request takes about this long.
+pub(super) const WARMUP_WAIT: Duration = Duration::from_secs(40);
+
 /// The cache warm-up in flight, if any.
 ///
 /// A warm-up runs beside the loop, so it overlaps the spoken answer, the wait for
-/// the next input, listening and transcribing. Only the next model run ends it
-/// early: the model server should be reading one prompt at a time, and the prompt
-/// somebody is waiting for wins. Stopping it is always safe, because a warm-up
-/// stores nothing and whatever the server had read stays cached.
+/// the next input, listening and transcribing. The next model run waits for it to
+/// end: sent beside it, the prompt goes to the server's other slot, which has read
+/// nothing, and both read the whole conversation at half the speed (on the Pi 22 s
+/// for what takes 15 s; stopping the warm-up first is no better, as the server
+/// ends its batch). Stopping it is safe, because a warm-up stores nothing.
 #[derive(Default)]
 pub(super) struct WarmupTask {
     task: Option<JoinHandle<()>>,
@@ -30,6 +37,21 @@ impl WarmupTask {
                 );
             }
         }));
+    }
+
+    /// Waits for the warm-up to end, if one is running, for [`WARMUP_WAIT`] at most;
+    /// one still running then is stopped, as it is when this future is dropped.
+    pub(super) async fn finish(mut self) {
+        let Some(task) = self.task.as_mut().filter(|task| !task.is_finished()) else {
+            return;
+        };
+        let started = Instant::now();
+        // A warm-up that failed has said so itself.
+        let _ = tokio::time::timeout(WARMUP_WAIT, task).await;
+        eprintln!(
+            "Waited for the conversation to be read: {:?}",
+            started.elapsed()
+        );
     }
 
     /// Stops the warm-up, if one is running.

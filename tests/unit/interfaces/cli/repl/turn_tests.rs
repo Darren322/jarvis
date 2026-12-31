@@ -40,6 +40,7 @@ use crate::{
 
 use super::*;
 use crate::features::assistant::ToolUse;
+use crate::interfaces::cli::repl::warmup::WARMUP_WAIT;
 
 type Log = Rc<RefCell<Vec<String>>>;
 
@@ -928,8 +929,8 @@ async fn let_background_tasks_run() {
     }
 }
 
-#[tokio::test]
-async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_stops_it() {
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_waits_for_it() {
     // `MAX_EXCHANGES` in `features/conversation/history.rs`.
     const UPPER: usize = 20;
     let trimming_turn = UPPER + 1;
@@ -1000,8 +1001,12 @@ async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_s
     assert_eq!(started.load(Ordering::SeqCst), 1);
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
 
-    // The next model run stops it, and starts none of its own.
+    // The next model run waits for it, but not for ever: one that never ends is
+    // stopped. It starts none of its own.
+    let asked = tokio::time::Instant::now();
     ask(&mut warmup).await;
+    assert!(asked.elapsed() >= WARMUP_WAIT);
+    assert!(asked.elapsed() < WARMUP_WAIT + std::time::Duration::from_secs(1));
     assert_eq!(started.load(Ordering::SeqCst), 1);
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
 }
