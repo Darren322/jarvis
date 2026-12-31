@@ -7,10 +7,10 @@ use tokio_rusqlite::Connection;
 use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
-    ActivityRepository, BoardRepository, CodeRunReport, FactsRepository, MemoryRepository,
-    MemorySaveState, SessionId, SourceId, TimersRepository, TitlesRepository, TurnId, TurnReport,
-    TurnReportsRepository, UnaskedRepository, WakeWordRepository, code_runs, memory_repository,
-    schema, sqlite_vec, turn_reports,
+    ActivityRepository, BoardRepository, CodeRunReport, ConversationsRepository, FactsRepository,
+    MemoryRepository, MemorySaveState, SessionId, SourceId, TimersRepository, TitlesRepository,
+    TurnId, TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository, code_runs,
+    memory_repository, schema, sqlite_vec, turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -21,8 +21,9 @@ pub(crate) struct ConversationArchive {
     session_id: i64,
     /// Shared by every facts repository, across sessions.
     facts_changed: watch::Sender<()>,
-    /// Shared by every titles repository, across sessions.
-    titles_changed: watch::Sender<()>,
+    /// The session of the newest of these archives, shared by all of them; `None`
+    /// while the next one is not there yet, and for good when it cannot be made.
+    present: watch::Sender<Option<SessionId>>,
 }
 
 impl ConversationArchive {
@@ -52,7 +53,7 @@ impl ConversationArchive {
             connection,
             session_id,
             facts_changed: watch::Sender::new(()),
-            titles_changed: watch::Sender::new(()),
+            present: watch::Sender::new(Some(SessionId(session_id))),
         })
     }
 
@@ -73,7 +74,6 @@ impl ConversationArchive {
     pub(crate) fn titles_repository(&self) -> TitlesRepository {
         TitlesRepository {
             connection: self.connection.clone(),
-            changed: self.titles_changed.clone(),
         }
     }
 
@@ -111,6 +111,15 @@ impl ConversationArchive {
         }
     }
 
+    /// The past conversations (sessions 02), on the same SQLite worker. It follows
+    /// which one is present across sessions.
+    pub(crate) fn conversations_repository(&self) -> ConversationsRepository {
+        ConversationsRepository {
+            connection: self.connection.clone(),
+            present: self.present.subscribe(),
+        }
+    }
+
     /// What was told unasked (speaks-first 01), on the same SQLite worker.
     pub(crate) fn unasked_repository(&self) -> UnaskedRepository {
         UnaskedRepository {
@@ -127,6 +136,7 @@ impl ConversationArchive {
 
     /// Opens a fresh archived session on the same SQLite worker.
     pub(crate) async fn next_session(&self) -> Result<Self, StorageError> {
+        self.present.send_replace(None);
         let started_at_unix_ms = unix_time_ms()?;
         let session_id = self
             .connection
@@ -138,11 +148,12 @@ impl ConversationArchive {
                 Ok(session_id)
             })
             .await?;
+        self.present.send_replace(Some(SessionId(session_id)));
         Ok(Self {
             connection: self.connection.clone(),
             session_id,
             facts_changed: self.facts_changed.clone(),
-            titles_changed: self.titles_changed.clone(),
+            present: self.present.clone(),
         })
     }
 

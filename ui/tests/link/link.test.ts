@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { shownBoard } from '../../src/link/board';
+import { ANSWER_WAIT, REFUSAL_TIME, shownBoard } from '../../src/link/board';
 import { CAMERA_URL, cameraUrl, JARVIS_PORT, JARVIS_URL, JarvisLink, PICTURE_URL, pictureUrls, RECONNECT_DELAY } from '../../src/link/link';
 import { latest, socketFactory } from './fakeSocket';
 import { DECEMBER, FEBRUARY, JANUARY, monthLine } from './months';
@@ -933,6 +933,62 @@ describe('the alerts', () => {
     expect(link.openingPanel).toBe('alerts');
     socket.receive(alerts('b', 'a'));
     expect(link.openingPanel).toBeNull();
+  });
+});
+
+describe('the conversations', () => {
+  const list = (...ids: readonly number[]) =>
+    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: 'hello', day: 'Today', time: '1:30 PM', present: false })), has_more: false });
+  const OPENED = '{"type":"show_conversation","id":1,"exchanges":[{"asked":"hello"}],"has_more":false}';
+  const REFUSED = '{"type":"conversation_refused","id":1,"reason":"Gone."}';
+  const ASK = '{"type":"open_conversation","id":1}';
+
+  function withConversations() {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    socket.receive(list(2, 1));
+    /** The one that is waited for, the one that is open, and why one did not open. */
+    const now = () => [link.conversationsView?.asked?.id ?? null, link.conversationsView?.opened?.id ?? null, link.conversationsView?.refusal ?? null];
+    return { link, socket, now };
+  }
+
+  test('a tapped one is asked for once, opens, and going back tells Jarvis nothing', () => {
+    const { link, socket, now } = withConversations();
+    expect([link.shownPanel, link.openConversation(1), link.openConversation(1), now()]).toEqual(['conversations', true, false, [1, null, null]]);
+    socket.receive(OPENED);
+    expect([now(), vi.getTimerCount()]).toEqual([[null, 1, null], 0]);
+    link.closeConversation();
+    expect([now(), link.shownPanel, socket.sent]).toEqual([[null, null, null], 'conversations', [ASK]]);
+  });
+
+  test('one that is gone, and an answer that never comes, leave the list and are told for a while', () => {
+    const { link, socket, now } = withConversations();
+    link.openConversation(1);
+    socket.receive(REFUSED);
+    expect(now()).toEqual([null, null, expect.objectContaining({ reason: 'Gone.' })]);
+    vi.advanceTimersByTime(REFUSAL_TIME);
+    expect(now()).toEqual([null, null, null]);
+    link.openConversation(1);
+    vi.advanceTimersByTime(ANSWER_WAIT);
+    expect(now()).toEqual([null, null, expect.objectContaining({ reason: null })]);
+  });
+
+  test('nothing opens after the page was closed, and nothing is asked for without it', () => {
+    const { link, socket } = withConversations();
+    link.openConversation(1);
+    link.closePanel();
+    socket.receive(OPENED);
+    expect([link.shownPanel, link.conversationsView, link.openConversation(1), vi.getTimerCount()]).toEqual([null, null, false, 0]);
+  });
+
+  test('the menu and a tap on a conversation each end the wait for the other, as Jarvis drops it', () => {
+    const { link, socket, now } = withConversations();
+    link.openConversation(1);
+    link.openPanel('board');
+    expect([now(), link.openingPanel]).toEqual([[null, null, null], 'board']);
+    link.openConversation(1);
+    expect([now(), link.openingPanel]).toEqual([[1, null, null], null]);
+    expect(socket.sent).toEqual([ASK, '{"type":"open_panel","panel":"board"}', ASK]);
   });
 });
 

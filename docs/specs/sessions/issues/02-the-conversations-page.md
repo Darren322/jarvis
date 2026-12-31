@@ -1,6 +1,6 @@
 # 02: The Conversations page
 
-Status: in-progress
+Status: in-review
 Assignee: Claude (Opus agent)
 Stories: US2
 Blocked by: none (01 is live)
@@ -19,10 +19,17 @@ Traces to: C3, C6, C7
 - The menu gets a ninth row and still fits 480 px without scrolling, with rows of at least 44 px.
 
 ## Acceptance criteria
-- [ ] The list, its order, the marked one, and conversations without a word of his left out.
-- [ ] Each limit at its boundary.
-- [ ] Opening one, going back to the list, one that is gone, and a database that cannot be read.
-- [ ] The phrases, and sentences that only hold them.
-- [ ] Looked at on 800 x 480, with long titles and long answers.
+- [x] The list, its order, the marked one, and conversations without a word of his left out.
+- [x] Each limit at its boundary.
+- [x] Opening one, going back to the list, one that is gone, and a database that cannot be read.
+- [x] The phrases, and sentences that only hold them.
+- [x] Looked at on 800 x 480, with long titles and long answers.
 
 ## Comments
+
+- 2026-12-31: built by an Opus agent, reviewed and joined with 04 by the coordinator. A row shows Gemma's title once there is one, and a deleted conversation has no row.
+- The list goes by what was said last, not by when a conversation began, so it stays right when one is continued. It is a snapshot: a change shows when the page is opened again.
+- Forgotten exchanges are left out, as on the Activity page.
+- Jarvis's own prompts (reminders) are told apart by proof that a prompt was Darren's (`HIS_PROMPT`). On the live database 3 of 521 turns have none.
+- A conversation opens at the start of what is shown.
+- `memory_page_tests` failed once in two agents' full runs under load and passed alone: a "facts changed" signal can come late. Not looked into yet.

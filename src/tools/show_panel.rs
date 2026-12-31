@@ -91,6 +91,7 @@ impl Tool for ShowPanelTool {
             | PanelName::Activity
             | PanelName::Memory
             | PanelName::Alerts
+            | PanelName::Conversations
             | PanelName::Search => "The panel is now shown on the screen.".to_owned(),
         })
     }

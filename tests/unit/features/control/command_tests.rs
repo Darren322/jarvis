@@ -742,6 +742,35 @@ fn only_the_summary_of_the_day_is_asked_for() {
 }
 
 #[test]
+fn the_past_conversations_are_asked_for_without_the_model() {
+    for line in [
+        "/conversations",
+        "show my conversations",
+        "Show me my past conversations.",
+        "Show my chats",
+        "Open my old chats, please.",
+        "Hey Jarvis, show me our conversations",
+        "Jarvis, can you show my conversations please?",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::ShowConversations, "{line}");
+    }
+    for line in [
+        "show my conversations with Anna about Korea",
+        "why did you show my conversations",
+        "show me the conversation we had yesterday",
+        "I had two conversations today",
+        "my conversations",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+    assert!(help_text().contains("/conversations"));
+}
+
+#[test]
 fn what_jarvis_told_by_himself_is_asked_for_without_the_model() {
     for line in [
         "/alerts",

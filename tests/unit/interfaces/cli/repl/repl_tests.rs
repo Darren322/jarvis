@@ -4595,6 +4595,47 @@ fn titled_warning() -> crate::features::unasked::Saying {
 
 const SECRET_TITLE: &str = "Zebrafish appointment";
 
+/// Sessions 02: the words of a conversation go to the screen alone.
+#[tokio::test]
+async fn show_my_conversations_opens_the_page_without_the_model_and_says_only_how_many() {
+    let mut harness = harness().await;
+    let mut screen = with_screens(&mut harness, 1);
+
+    let shown = run_with(&mut harness, &mut None, async |user| {
+        user.type_(b"what should i pack for zanzibar\n").await;
+        user.wait_for(AssistantState::Thinking).await;
+        user.wait_for(AssistantState::Idle).await;
+        user.type_(b"Show my conversations.\n").await;
+        user.wait_for_notice_containing("One conversation, sir.")
+            .await;
+        user.type_(b"/conversations\n").await;
+        user.wait_for_notice_containing("One conversation, sir.")
+            .await;
+    })
+    .await;
+
+    assert_eq!(
+        notices(&shown),
+        ["One conversation, sir. It is on the screen."; 2]
+    );
+    assert_eq!(
+        harness.model.requests().len(),
+        1,
+        "only the question ran it"
+    );
+    assert_eq!(archived_turns(&harness), 1);
+    for _ in 0..2 {
+        let Some(orb_protocol::ToOrb::ShowConversations(page)) = screen.recv().await else {
+            panic!("the page opens");
+        };
+        let [row] = page.conversations() else {
+            panic!("one is listed");
+        };
+        assert_eq!(row.title, "what should i pack for zanzibar");
+        assert!(row.present);
+    }
+}
+
 /// Speaks-first 07: opening the page takes no model run, and the alert's title
 /// reaches neither the next model request nor the archive.
 #[tokio::test]

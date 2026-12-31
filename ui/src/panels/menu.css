@@ -125,11 +125,11 @@
   inset: -5px;
 }
 
-/* One row of the sidebar, as wide as that. */
+/* One row of the sidebar, as wide as that. Nine of them and what is above fill the 480 px. */
 .menu-entry {
   display: block;
   width: 100%;
-  height: 52px;
+  height: 46px;
   padding: 0 16px 0 24px;
   border-width: 0 0 1px;
   border-color: var(--panel-track);

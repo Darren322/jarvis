@@ -10,7 +10,7 @@
  * - `level`: the raw loudness, clamped to 0 to 1 (default 0.08, typical speech).
  * - `w`, `h`: the Orb's size in CSS pixels (default: the window). Ignored with `panel`.
  * - `x`, `y`: its top-left corner (default 0, 0). Ignored with `panel`.
- * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory`, `alerts`, `search` or
+ * - `panel`: `stats`, `built` (`BUILT_PANEL` in `fixtures.ts`), `calendar`, `board`, `activity`, `memory`, `alerts`, `conversations`, `search` or
  *   `camera` (its picture fails without Jarvis) shows the whole screen as
  *   Jarvis would, with that Panel and the Orb in its corner.
  * - `timers`: the timer strip's rows, one of `TIMER_FIXTURES` in `fixtures.ts`:
@@ -40,6 +40,9 @@
  *   and puts back.
  * - `alerts`: what he told by himself, one of `ALERTS` in `fixtures.ts`: `eight` (default, three of them new), `none`, `one`,
  *   `fifty` (and older ones not sent) or `longest`.
+ * - `conversations`: the past conversations, one of `CONVERSATIONS` in `fixtures.ts`: `fifty` (default, and older ones not
+ *   sent), `few`, `none` or `longest`. Add `opened` for one that lies over them, one of `OPENED_CONVERSATIONS`: `short`,
+ *   `long`, `older` (30 exchanges, and older ones not sent) or `longest`; or `refused`, for one that could not be opened.
  * - `search`: what a web search found, one of `SEARCHES` in `fixtures.ts`: `eight` (default), `some` (three without a picture),
  *   `bare` (none has one), `one`, `one-bare`, `two`, `three` or `longest`. The pictures are drawn (`pretendPictures.ts`). Add
  *   `broken` for the places, from 0, whose picture fails: `broken=0,3`.
@@ -49,7 +52,7 @@
  *   (`pretendMenu.ts`); without it such a tap is only logged.
  * - `menu`: `open`, or `half` for one that a finger holds half drawn. It closes after 10 seconds without a touch, as always.
  *   For the home screen use `timers=none`, with `state=offline` for entries that are off.
- * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity`, `memory` or `alerts`: with `menu=open`, that entry waits.
+ * - `busy`: `board`, `calendar`, `stats`, `camera`, `activity`, `memory`, `alerts` or `conversations`: with `menu=open`, that entry waits.
  * - `wake`: the button of the wake word: `on`, `off`, `failed` or `away` (use that with `state=offline`); by default
  *   there is none. Add `wake-busy` for one that waits. Shows the whole screen. With the board, a month or the memory the pretend
  *   Jarvis switches it, as `answers` says.
@@ -63,6 +66,7 @@
 
 import { createRef, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { ConversationsView } from '../link/conversations';
 import type { Display } from '../link/display';
 import { JarvisLink, type OrbSource, type PanelSource, type SocketLike, type TimerSource, type WakeWordSource } from '../link/link';
 import type { MenuPanel, PanelName, Timer, WakeWordStatus } from '../link/protocol';
@@ -72,7 +76,7 @@ import type { Moment } from '../orb/moment';
 import { type FrameScheduler, Orb, type OrbHandle } from '../orb/Orb';
 import { SIDEBAR_WIDTH } from '../panels/layout';
 import { Screen } from '../panels/Screen';
-import { ACTIVITIES, ALERTS, BOARDS, BUILT_PANEL, CALENDARS, MEMORIES, READINGS, SEARCHES, TIMER_FIXTURES } from './fixtures';
+import { ACTIVITIES, ALERTS, BOARDS, BUILT_PANEL, CALENDARS, CONVERSATIONS, MEMORIES, OPENED_CONVERSATIONS, READINGS, SEARCHES, TIMER_FIXTURES } from './fixtures';
 import { PretendCalendar } from './pretendCalendar';
 import { PretendMemory } from './pretendMemory';
 import { PretendMenu } from './pretendMenu';
@@ -125,7 +129,7 @@ function frozenFrames(seconds: number): FrameScheduler {
   };
 }
 
-const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory', 'alerts', 'search'];
+const PANEL_NAMES: readonly string[] = ['stats', 'built', 'camera', 'calendar', 'board', 'activity', 'memory', 'alerts', 'conversations', 'search'];
 
 function isPanelName(value: string | null): value is PanelName {
   return value !== null && PANEL_NAMES.includes(value);
@@ -133,6 +137,14 @@ function isPanelName(value: string | null): value is PanelName {
 
 function isMenuPanel(value: string | null): value is MenuPanel {
   return isPanelName(value) && value !== 'built' && value !== 'search';
+}
+
+/** The conversations the URL names, with one of them opened or refused if it says so. */
+function fixedConversations(params: URLSearchParams): ConversationsView | null {
+  const list = CONVERSATIONS[params.get('conversations') ?? 'fifty'];
+  const opened = OPENED_CONVERSATIONS[params.get('opened') ?? ''] ?? null;
+  const refusal = params.has('refused') ? { reason: 'That conversation is gone.', until: Number.POSITIVE_INFINITY } : null;
+  return list === undefined ? null : { list, asked: null, opened, refusal };
 }
 
 /** A Panel source that shows `panel` (or none) with the fixtures the URL names and never changes; a tap logs what Jarvis would get. */
@@ -149,6 +161,7 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     calendarPanel: panel === 'calendar' ? (CALENDARS[params.get('calendar') ?? 'today'] ?? null) : null,
     activityPanel: panel === 'activity' ? (ACTIVITIES[params.get('activity') ?? 'many'] ?? null) : null,
     alertsPanel: panel === 'alerts' ? (ALERTS[params.get('alerts') ?? 'eight'] ?? null) : null,
+    conversationsView: panel === 'conversations' ? fixedConversations(params) : null,
     searchPanel: panel === 'search' ? (SEARCHES[params.get('search') ?? 'eight'] ?? null) : null,
     pictureUrl: (_, result) => (broken.includes(`${result}`) ? BROKEN_PICTURE : pretendPicture(result)),
     unseenAlerts: isConnected ? (numberParam(params, 'unseen') ?? 0) : 0,
@@ -162,6 +175,8 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     tickCheck: () => undefined,
     turnMonth: () => undefined,
     forgetFact: () => undefined,
+    openConversation: (id) => console.info(JSON.stringify({ type: 'open_conversation', id })),
+    closeConversation: () => undefined,
     restoreFact: () => undefined,
   };
 }

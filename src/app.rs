@@ -427,6 +427,8 @@ impl App {
             );
         }
         let activity = session.activity_repository();
+        // Taken once: it follows which conversation is the present one.
+        let conversations = session.conversations_repository();
         // Taken once: a new session keeps the same list and its changes.
         let facts = session.facts_repository();
         let serve_menu = async {
@@ -439,6 +441,7 @@ impl App {
                     activity.as_ref(),
                     facts.as_ref(),
                     &alerts,
+                    conversations.as_ref(),
                     menu_announcements,
                 )
                 .await;

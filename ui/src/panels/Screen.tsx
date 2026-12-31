@@ -10,6 +10,7 @@ import { Board } from './board/Board';
 import { Built } from './Built';
 import { Calendar } from './Calendar';
 import { Camera } from './Camera';
+import { Conversations } from './conversations/Conversations';
 import { Dashboard } from './Dashboard';
 import { orbPlacement, panelInsets } from './layout';
 import { Memory } from './memory/Memory';
@@ -107,6 +108,13 @@ function LiveAlerts({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Alerts panel={panel} />;
 }
 
+/** The past conversations, fed from the source. Each time Jarvis sends the list it starts anew, at the newest, with none opened. */
+function LiveConversations({ source }: { readonly source: PanelSource }) {
+  const view = useSyncExternalStore(source.subscribePanel, () => source.conversationsView ?? null);
+  const count = useSendCount(view?.list ?? null);
+  return view === null ? null : <Conversations key={count} view={view} onOpen={source.openConversation} onClose={source.closeConversation} />;
+}
+
 /** What a web search found, fed from the source. Another search starts anew, with nothing opened. */
 function LiveSearch({ source }: { readonly source: PanelSource }) {
   const panel = useSyncExternalStore(source.subscribePanel, () => source.searchPanel ?? null);
@@ -142,6 +150,8 @@ function PanelContent({
       return <LiveMemory source={source} />;
     case 'alerts':
       return <LiveAlerts source={source} />;
+    case 'conversations':
+      return <LiveConversations source={source} />;
     case 'search':
       return <LiveSearch source={source} />;
   }
@@ -206,6 +216,7 @@ const PANEL_LABELS: Readonly<Record<PanelName, string>> = {
   activity: 'Activity',
   memory: 'Memory',
   alerts: 'Alerts',
+  conversations: 'Conversations',
   search: 'Web search',
 };
 

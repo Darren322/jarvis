@@ -158,11 +158,11 @@ describe("the menu's sidebar", () => {
     expect(SIDEBAR_WIDTH).toBeLessThan(PANEL_LEFT);
   });
 
-  test('has its entries under the wake word, each large enough for a finger, and room for one more than the seven', () => {
+  test('has its entries under the wake word, nine of them, each at least 44 px high (sessions 02)', () => {
     const height = Number(/\.menu-entry \{[^}]*?height: (\d+)px/.exec(cssSource('panels/menu.css'))?.[1]);
     expect(SIDEBAR_TOP).toBeGreaterThanOrEqual(WAKE_WORD.bottom);
-    expect(height).toBeGreaterThanOrEqual(FINGER);
-    expect(8 * height).toBeLessThanOrEqual(KIOSK.height - SIDEBAR_TOP);
+    expect(height).toBeGreaterThanOrEqual(44);
+    expect(9 * height).toBeLessThanOrEqual(KIOSK.height - SIDEBAR_TOP);
   });
 });
 

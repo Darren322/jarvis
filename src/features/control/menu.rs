@@ -5,11 +5,11 @@ use orb_protocol::{CalendarMonth, MenuPanel, PanelName};
 use tokio::sync::mpsc;
 
 use super::{
-    Notice, alerts_page, memory_page, show_activity, show_alerts, show_board, show_memory,
-    show_panel,
+    Notice, alerts_page, conversations_page::open_conversation, memory_page, show_activity,
+    show_alerts, show_board, show_conversations, show_memory, show_panel,
 };
 use crate::features::{board::Board, panel::PanelHandle, unasked::Alerts};
-use crate::storage::{ActivityRepository, FactsRepository};
+use crate::storage::{ActivityRepository, ConversationsRepository, FactsRepository};
 use crate::tools::calendar::{
     CalendarAccess, CalendarFailure, month_can_be_opened, open_calendar_month, open_calendar_week,
     turn_calendar_month,
@@ -17,13 +17,15 @@ use crate::tools::calendar::{
 
 const NO_CALENDAR: &str = "The calendar is not set up.";
 
-/// One tap on the menu, or a turn of the calendar. Untrusted input: it can only
-/// open, turn or leave a Panel.
+/// One tap on the menu, a turn of the calendar, or a tap on a conversation.
+/// Untrusted input: it can only open, turn or leave a Panel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuTap {
     Open(MenuPanel),
     /// Another month of the calendar that shows (calendar 08).
     Month(CalendarMonth),
+    /// One of the conversations on their page (sessions 02).
+    Conversation(u64),
     /// The screen closed the Panel, so one still being read must not open.
     Left,
 }
@@ -53,6 +55,7 @@ pub(crate) async fn serve_menu(
     activity: Option<&ActivityRepository>,
     facts: Option<&FactsRepository>,
     alerts: &Alerts,
+    conversations: Option<&ConversationsRepository>,
     said: mpsc::Sender<Notice>,
 ) {
     let mut next = next_tap(&mut taps).await;
@@ -60,7 +63,7 @@ pub(crate) async fn serve_menu(
         next = tokio::select! {
             biased;
             newer = next_tap(&mut taps) => newer,
-            () = open(tap, panels, calendar, board, activity, facts, alerts, &said) => {
+            () = open(tap, panels, calendar, board, activity, facts, alerts, conversations, &said) => {
                 next_tap(&mut taps).await
             }
         };
@@ -89,11 +92,13 @@ async fn open(
     activity: Option<&ActivityRepository>,
     facts: Option<&FactsRepository>,
     alerts: &Alerts,
+    conversations: Option<&ConversationsRepository>,
     said: &mpsc::Sender<Notice>,
 ) {
     let panel = match tap {
         MenuTap::Open(panel) => panel,
         MenuTap::Month(month) => return turn_to(month, panels, calendar).await,
+        MenuTap::Conversation(id) => return open_conversation(id, panels, conversations).await,
         MenuTap::Left => return,
     };
     let failure = match panel {
@@ -127,6 +132,13 @@ async fn open(
             Err(unread) => {
                 eprintln!("Warning: {}", unread.warning);
                 Some(alerts_page::unreadable())
+            }
+        },
+        MenuPanel::Conversations => match show_conversations(panels, conversations).await {
+            Ok(_) => None,
+            Err(unread) => {
+                eprintln!("Warning: {}", unread.warning);
+                Some(unread.said)
             }
         },
         MenuPanel::Calendar => match calendar {

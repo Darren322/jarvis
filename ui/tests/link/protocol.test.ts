@@ -39,6 +39,8 @@ test.each([
   [{ type: 'open_panel', panel: 'activity' }, '{"type":"open_panel","panel":"activity"}'],
   [{ type: 'open_panel', panel: 'memory' }, '{"type":"open_panel","panel":"memory"}'],
   [{ type: 'open_panel', panel: 'alerts' }, '{"type":"open_panel","panel":"alerts"}'],
+  [{ type: 'open_panel', panel: 'conversations' }, '{"type":"open_panel","panel":"conversations"}'],
+  [{ type: 'open_conversation', id: 41 }, '{"type":"open_conversation","id":41}'],
   [{ type: 'forget_fact', id: 16 }, '{"type":"forget_fact","id":16}'],
   [{ type: 'restore_fact', id: 16 }, '{"type":"restore_fact","id":16}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
@@ -1019,6 +1021,85 @@ describe('a search', () => {
     ['results that are no list', search({}), false],
     ['a search by name', '{"type":"show_panel","panel":"search"}', false],
   ])('%s', (_, line, isRead) => {
+    expect(parseToOrb(line) !== null).toBe(isRead);
+  });
+});
+
+describe('the conversations', () => {
+  // The lines of `conversations_panel_tests.rs`, word for word: the contract with Jarvis.
+  const LIST =
+    '{"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"has_more":false}';
+  const OPENED =
+    '{"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."},{"replied":"Your timer is up, sir."},{"asked":"are you there"}],"has_more":true}';
+  const REFUSED = '{"type":"conversation_refused","id":41,"reason":"That conversation is gone."}';
+
+  test('the lines Jarvis writes parse', () => {
+    expect(parseToOrb(LIST)).toEqual({
+      type: 'show_conversations',
+      panel: { conversations: [{ id: 41, title: 'what should i pack for korea', day: 'Yesterday', time: '9:12 PM', isPresent: false }], hasMore: false },
+    });
+    expect(parseToOrb(OPENED)).toEqual({
+      type: 'show_conversation',
+      conversation: {
+        id: 41,
+        exchanges: [
+          { asked: 'what should i pack for korea', replied: 'A warm coat, sir.' },
+          { asked: null, replied: 'Your timer is up, sir.' },
+          { asked: 'are you there', replied: null },
+        ],
+        hasMore: true,
+      },
+    });
+    expect(parseToOrb(REFUSED)).toEqual({ type: 'conversation_refused', id: 41, reason: 'That conversation is gone.' });
+  });
+
+  // Each replaces the first match in its line.
+  test.each([
+    [LIST, '"id":41', '"id":-1'],
+    [LIST, '"title":"what should i pack for korea",', ''],
+    [LIST, '"present":false', '"present":0'],
+    [LIST, '"day"', '"x":1,"day"'],
+    [LIST, '"has_more":false', '"has_more":null'],
+    [LIST, '{"id"', 'null,{"id"'],
+    [OPENED, '"id":41', '"id":"41"'],
+    [OPENED, '"asked":"what should i pack for korea"', '"asked":null'],
+    [OPENED, '"replied":"A warm coat, sir."', '"replied":1'],
+    [OPENED, '"asked"', '"x":1,"asked"'],
+    [OPENED, ',"has_more":true', ''],
+    [REFUSED, '"id":41,', ''],
+    [REFUSED, '"That conversation is gone."', 'null'],
+  ])('%s with %s replaced by %s is ignored', (line, from, to) => {
+    const changed = line.replace(from, to);
+    expect(changed).not.toBe(line);
+    expect(parseToOrb(changed)).toBeNull();
+  });
+
+  const text = (count: number) => '🍎'.repeat(count);
+  const row = (changes: object = {}) => ({ id: 1, title: 'x', day: 'Today', time: '1:30 PM', present: false, ...changes });
+  const list = (rows: readonly object[]) => JSON.stringify({ type: 'show_conversations', conversations: rows, has_more: true });
+  const opened = (exchanges: readonly object[]) => JSON.stringify({ type: 'show_conversation', id: 1, exchanges, has_more: true });
+  const refused = (reason: string) => JSON.stringify({ type: 'conversation_refused', id: 1, reason });
+  const many = (count: number, one: object) => Array.from({ length: count }, () => one);
+
+  // The ticket sets 50 conversations and 30 exchanges; the other limits are those of `orb_protocol`.
+  test.each([
+    ['50 conversations', list(many(50, row())), true],
+    ['51 conversations', list(many(51, row())), false],
+    ['a title of 120', list([row(), row({ title: text(120) })]), true],
+    ['a title of 121', list([row(), row({ title: text(121) })]), false],
+    ['a day of 40', list([row({ day: text(40) })]), true],
+    ['a day of 41', list([row({ day: text(41) })]), false],
+    ['a time of 40', list([row({ time: text(40) })]), true],
+    ['a time of 41', list([row({ time: text(41) })]), false],
+    ['30 exchanges', opened(many(30, { asked: 'x' })), true],
+    ['31 exchanges', opened(many(31, { asked: 'x' })), false],
+    ['a question of 1,000', opened([{ asked: text(1000) }]), true],
+    ['a question of 1,001', opened([{ asked: text(1001) }]), false],
+    ['a reply of 4,000', opened([{ replied: text(4000) }]), true],
+    ['a reply of 4,001', opened([{ replied: text(4001) }]), false],
+    ['a reason of 120', refused(text(120)), true],
+    ['a reason of 121', refused(text(121)), false],
+  ])('%s: %#', (_, line, isRead) => {
     expect(parseToOrb(line) !== null).toBe(isRead);
   });
 });

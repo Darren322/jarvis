@@ -15,6 +15,7 @@ type Choice = Entry | 'new_conversation';
 
 const ENTRIES: readonly { readonly entry: Entry; readonly name: string }[] = [
   { entry: 'home', name: 'Home' },
+  { entry: 'conversations', name: 'Conversations' },
   { entry: 'board', name: 'Board' },
   { entry: 'calendar', name: 'Calendar' },
   { entry: 'stats', name: 'Stats' },

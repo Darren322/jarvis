@@ -342,26 +342,21 @@ async fn a_conversation_is_offered_until_its_third_failure() {
 }
 
 #[tokio::test]
-async fn a_stored_title_is_announced_and_is_never_replaced() {
+async fn a_stored_title_is_never_replaced() {
     let mut fixture = Fixture::open().await;
     let id = fixture.ended_conversation("about the thing").await;
-    // A repository of a later session: the page asks one and the noter another.
-    let mut changes = fixture.archive.titles_repository().changes();
 
     fixture
         .titles
         .save_title(id, "The thing".to_owned())
         .await
         .expect("saved");
-    assert!(changes.has_changed().expect("the sender lives"));
-    changes.mark_unchanged();
     fixture
         .titles
         .save_title(id, "Another".to_owned())
         .await
         .expect("not an error");
 
-    assert!(!changes.has_changed().expect("the sender lives"));
     assert_eq!(
         fixture.title_and_failures(id),
         (Some("The thing".to_owned()), 0)
@@ -373,7 +368,6 @@ async fn a_stored_title_is_announced_and_is_never_replaced() {
 async fn a_deleted_conversation_is_never_offered_or_titled() {
     let mut fixture = Fixture::open().await;
     let id = fixture.ended_conversation("about the thing").await;
-    let changes = fixture.titles.changes();
     // Deleted on the page while the model was running.
     fixture.delete(id);
 
@@ -384,5 +378,4 @@ async fn a_deleted_conversation_is_never_offered_or_titled() {
         .await
         .expect("not an error");
     assert_eq!(fixture.title_and_failures(id), (None, 0));
-    assert!(!changes.has_changed().expect("the sender lives"));
 }

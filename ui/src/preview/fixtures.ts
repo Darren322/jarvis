@@ -1,5 +1,5 @@
 /**
- * Fixed Stats readings, a built Panel, calendars, boards, answers, facts, alerts, searches and timers for the dev-only
+ * Fixed Stats readings, a built Panel, calendars, boards, answers, facts, alerts, conversations, searches and timers for the dev-only
  * preview, so the Panels and the timer strip can be seen and screenshotted
  * without Jarvis.
  */
@@ -17,9 +17,12 @@ import type {
   BuiltPanel,
   CalendarEvent,
   CalendarPanel,
+  Conversation,
+  ConversationsPanel,
   Fact,
   FactOrigin,
   MemoryPanel,
+  OpenedConversation,
   SearchPanel,
   SearchResult,
   Stats,
@@ -576,6 +579,86 @@ export const MEMORIES: Readonly<Record<string, MemoryPanel>> = {
   },
   deleted: { facts: EIGHT_FACTS.filter(({ id }) => id !== 16), removed: { id: 16, text: 'The user is weak.' } },
   'last-deleted': { facts: [], removed: { id: 16, text: 'The user is weak.' } },
+};
+
+/** First sentences as speech-to-text writes them. */
+const FIRST_SENTENCES: readonly string[] = [
+  'what should i pack for korea',
+  'okay so i was thinking about the trip next month and i really do not know whether we should take the train or',
+  "what's the weather like in penang tomorrow afternoon and do i need an umbrella",
+  'set a timer for the pasta',
+  'tell me something about the palaces in seoul which one is the oldest and can i go there on a monday',
+  'Hi Jarvis.',
+  'how much storage is left',
+  'do i have anything on friday evening because anna asked me whether we could have dinner at the new place',
+];
+
+const TIMES: readonly string[] = ['2:31 PM', '12:47 PM', '11:20 AM', '8:41 AM', '7:00 AM'];
+const DAYS: readonly string[] = ['Today', 'Yesterday', 'Tuesday 29 December', 'Monday 28 December', 'Sunday 27 December'];
+
+/** Newest first, from id 90 down, as many on each day as there are times. */
+const conversations = (count: number): readonly Conversation[] =>
+  Array.from({ length: count }, (_, index) => ({
+    id: 90 - index,
+    title: FIRST_SENTENCES[index % FIRST_SENTENCES.length] ?? '',
+    day: DAYS[Math.min(Math.floor(index / TIMES.length), DAYS.length - 1)] ?? '',
+    time: TIMES[index % TIMES.length] ?? '',
+    isPresent: index === 0,
+  }));
+
+/** The past conversations by their `conversations` URL parameter. */
+export const CONVERSATIONS: Readonly<Record<string, ConversationsPanel>> = {
+  // As many as Jarvis sends (`MAX_CONVERSATIONS`), and older ones left out.
+  fifty: { conversations: conversations(50), hasMore: true },
+  few: { conversations: conversations(7), hasMore: false },
+  none: { conversations: [], hasMore: false },
+  // Every text at its limit (120 and 40 characters), words and one word.
+  longest: {
+    conversations: [
+      { id: 90, title: words('okay so i was thinking about the trip next month and i really do not know ', 120), day: words('Wednesday 30 December ', 40), time: words('12:47 PM ', 40), isPresent: true },
+      { id: 89, title: words('Donaudampfschifffahrtsgesellschaft', 120), day: 'Wednesday 30 December', time: '12:47 PM', isPresent: false },
+    ],
+    hasMore: false,
+  },
+};
+
+const PACKING = `For a week in Korea in January I would take:
+
+- a warm coat, as it can be ten below zero in Seoul
+- gloves and a hat
+- shoes that you can take off quickly, because you do that in many restaurants and in every home
+- a plug adapter of type F
+
+The heating indoors is strong, so wear layers under the coat. You can buy everything else there, and warm packs for your pockets are sold in every convenience store.`;
+
+const PALACES = `Gyeongbokgung is the oldest of the five. It was built in 1395, in the first years of the Joseon dynasty, was burnt down in 1592 and stood empty for more than two hundred years before it was built again.
+It is closed on Tuesdays, so a Monday is fine. Most of the others are closed on Mondays.
+Go at ten for the changing of the guard.`;
+
+const LONG_TALK: OpenedConversation['exchanges'] = [
+  { asked: 'what should i pack for korea', replied: PACKING },
+  { asked: 'okay and tell me something about the palaces in seoul which one is the oldest and can i go there on a monday because that is the only day we have left', replied: PALACES },
+  { asked: null, replied: 'Your pasta is ready, sir.' },
+  { asked: 'thanks', replied: 'You are welcome, sir.' },
+  { asked: 'how long is the flight from penang', replied: null },
+  { asked: 'how long is the flight', replied: 'About six and a half hours to Seoul, sir, and there is no direct one every day.' },
+];
+
+/** One conversation over the list, by its `opened` URL parameter: always the newest one. */
+export const OPENED_CONVERSATIONS: Readonly<Record<string, OpenedConversation>> = {
+  short: { id: 90, exchanges: [{ asked: 'what should i pack for korea', replied: 'A warm coat, sir.' }], hasMore: false },
+  long: { id: 90, exchanges: LONG_TALK, hasMore: false },
+  // As many as Jarvis sends (`MAX_CONVERSATION_EXCHANGES`), and older ones left out.
+  older: { id: 90, exchanges: Array.from({ length: 30 }, (_, index) => LONG_TALK[(index + 3) % LONG_TALK.length] ?? { asked: null, replied: null }), hasMore: true },
+  // Both texts at their limits (1,000 and 4,000 characters), words and one word.
+  longest: {
+    id: 90,
+    exchanges: [
+      { asked: words('and then i thought we could also go to the market ', 1000), replied: words('There is a market near the river, and another one by the station. ', 4000) },
+      { asked: words('Donaudampfschifffahrtsgesellschaft', 1000), replied: words('Donaudampfschifffahrtsgesellschaft', 4000) },
+    ],
+    hasMore: true,
+  },
 };
 
 const alert = (kind: AlertKind, text: string, time: string, day = 'Today', isNew = false): Alert => ({ kind, text, day, time, isNew });

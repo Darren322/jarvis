@@ -27,6 +27,11 @@
  *   {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],
  *    "has_more":false}   ("kind" is also "summary", "timer" and "notice")
  *   {"type":"alerts_unseen","count":2}
+ *   {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday",
+ *    "time":"9:12 PM","present":false}],"has_more":false}
+ *   {"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."}],
+ *    "has_more":false}   (without "asked" when Jarvis spoke up by himself, without "replied" when there was no answer)
+ *   {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}
  *   {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr",
  *    "text":"Palaces, markets and food.","picture":true}]}
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
@@ -40,9 +45,10 @@
  *    ("state" is also "old", and "none", which has no "last"; "backup" and "disk" only where Jarvis has a backup disk)
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
- *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "alerts", "calendar" and "calendar_week")
+ *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "alerts", "conversations", "calendar" and "calendar_week")
  *   {"type":"new_conversation"}
  *   {"type":"open_month","month":"2027-01"}
+ *   {"type":"open_conversation","id":41}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
@@ -52,7 +58,7 @@
  *   {"type":"forget_fact","id":16}   (also "restore_fact")
  *
  * Parsing is as strict as the Rust decoder (`deny_unknown_fields`, `CpuPercent`,
- * the built Panel's, the calendar's, the board's, the activity's, the memory's, the alerts' and the search's limits): anything else parses to `null` and is ignored.
+ * the built Panel's, the calendar's, the board's, the activity's, the memory's, the alerts', the conversations' and the search's limits): anything else parses to `null` and is ignored.
  */
 
 /** What Jarvis is doing. Mirrors `orb_protocol::OrbState`. */
@@ -64,13 +70,13 @@ export type LevelSource = 'speech' | 'mic';
 /**
  * A Panel the UI can show. Mirrors `orb_protocol::PanelName`. The camera's
  * picture does not come over the WebSocket: the camera Panel loads it from
- * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity, the memory, the alerts and a search open with
- * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, `show_memory`, `show_alerts` and `show_search`, which carry their content, never by name.
+ * Jarvis's `/camera` route. A built Panel, the calendar, the board, the activity, the memory, the alerts, the conversations and a search open with
+ * `show_built_panel`, `show_calendar` or `show_month`, `show_board`, `show_activity`, `show_memory`, `show_alerts`, `show_conversations` and `show_search`, which carry their content, never by name.
  */
-export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'search';
+export type PanelName = 'stats' | 'camera' | 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'conversations' | 'search';
 
 /** A Panel a `show_panel` message may name: every Panel that needs no content. */
-export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'search'>;
+export type NamedPanel = Exclude<PanelName, 'built' | 'calendar' | 'board' | 'activity' | 'memory' | 'alerts' | 'conversations' | 'search'>;
 
 /**
  * What a button can ask for: every Panel but a built one, which only the model
@@ -375,6 +381,50 @@ export const MAX_ALERT_CHARS = 200;
 export const MAX_ALERT_LABEL_CHARS = 40;
 export const MAX_ALERTS_UNSEEN = 99;
 
+/** One conversation of the list. Mirrors `orb_protocol`, as all of the conversations. */
+export interface Conversation {
+  readonly id: number;
+  /** The first sentence Darren said in it, as speech-to-text wrote it, on one line. */
+  readonly title: string;
+  /** When something was last said in it, in Jarvis's words, e.g. "Today" and "1:30 PM". */
+  readonly day: string;
+  readonly time: string;
+  /** Whether it was going on when the page opened. */
+  readonly isPresent: boolean;
+}
+
+/** Darren's conversations with Jarvis, newest first, within the limits below. */
+export interface ConversationsPanel {
+  readonly conversations: readonly Conversation[];
+  /** Whether older ones are not sent. */
+  readonly hasMore: boolean;
+}
+
+/** What Darren said and what Jarvis answered: shown as text, never as markup. */
+export interface Exchange {
+  /** `null` when Jarvis spoke up by himself (the wire omits the key). */
+  readonly asked: string | null;
+  /** `null` when there was no answer (the wire omits the key). */
+  readonly replied: string | null;
+}
+
+/** The newest exchanges of one conversation, in the order they were said. */
+export interface OpenedConversation {
+  readonly id: number;
+  readonly exchanges: readonly Exchange[];
+  /** Whether older exchanges are not sent. */
+  readonly hasMore: boolean;
+}
+
+/** The most conversations and exchanges, and the most characters in a title, in a day or time, in what was asked and replied, and in the reason of a refusal. */
+export const MAX_CONVERSATIONS = 50;
+export const MAX_CONVERSATION_EXCHANGES = 30;
+export const MAX_CONVERSATION_TITLE_CHARS = 120;
+export const MAX_CONVERSATION_WHEN_CHARS = 40;
+export const MAX_EXCHANGE_ASKED_CHARS = 1000;
+export const MAX_EXCHANGE_REPLIED_CHARS = 4000;
+export const MAX_CONVERSATION_REASON_CHARS = 120;
+
 /** One result of a web search. Mirrors `orb_protocol`, as all of the search. Its words are a stranger's: shown as text, never as markup. */
 export interface SearchResult {
   readonly title: string;
@@ -497,6 +547,7 @@ export type PanelMessage =
   | { readonly type: 'show_activity'; readonly panel: ActivityPanel }
   | { readonly type: 'show_memory'; readonly panel: MemoryPanel }
   | { readonly type: 'show_alerts'; readonly panel: AlertsPanel }
+  | { readonly type: 'show_conversations'; readonly panel: ConversationsPanel }
   | { readonly type: 'show_search'; readonly panel: SearchPanel }
   | { readonly type: 'hide_panel' }
   | { readonly type: 'stats'; readonly stats: Stats };
@@ -506,6 +557,11 @@ export type RefusalMessage = { readonly type: 'board_refused'; readonly card: st
 
 /** Jarvis did not delete a fact or put it back, and says why. The list stays as it was. */
 export type MemoryRefusalMessage = { readonly type: 'memory_refused'; readonly reason: string };
+
+/** One conversation of the list, opened, or why it could not be, in one sentence. */
+export type ConversationMessage =
+  | { readonly type: 'show_conversation'; readonly conversation: OpenedConversation }
+  | { readonly type: 'conversation_refused'; readonly id: number; readonly reason: string };
 
 /** Another month of the calendar, or why it could not be read, in one sentence. The first month opens the calendar. */
 export type MonthMessage =
@@ -522,7 +578,7 @@ export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly 
 export type WakeWordMessage = { readonly type: 'wake_word'; readonly status: WakeWordStatus };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | AlertsUnseenMessage | TimerMessage | WakeWordMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | ConversationMessage | AlertsUnseenMessage | TimerMessage | WakeWordMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -530,6 +586,7 @@ export type FromOrb =
   | { readonly type: 'open_panel'; readonly panel: MenuPanel }
   | { readonly type: 'new_conversation' }
   | { readonly type: 'open_month'; readonly month: string }
+  | { readonly type: 'open_conversation'; readonly id: number }
   | { readonly type: 'panel_closed' }
   | { readonly type: 'panel_touched' }
   | { readonly type: 'cancel_timer'; readonly id: number }
@@ -1135,6 +1192,69 @@ function parseAlerts(record: Record<string, unknown>): PanelMessage | null {
   return alerts.some((alert) => alert === null) ? null : { type: 'show_alerts', panel: { alerts: alerts as Alert[], hasMore: record.has_more } };
 }
 
+/** One conversation of the list, or `null`. */
+function parseConversation(value: unknown): Conversation | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['id', 'title', 'day', 'time', 'present']) &&
+    isWireInteger(value.id) &&
+    isText(value.title, MAX_CONVERSATION_TITLE_CHARS) &&
+    isText(value.day, MAX_CONVERSATION_WHEN_CHARS) &&
+    isText(value.time, MAX_CONVERSATION_WHEN_CHARS) &&
+    typeof value.present === 'boolean'
+    ? { id: value.id, title: value.title, day: value.day, time: value.time, isPresent: value.present }
+    : null;
+}
+
+/** A ShowConversations within every limit; otherwise `null`. */
+function parseConversations(record: Record<string, unknown>): PanelMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'conversations', 'has_more']) ||
+    !Array.isArray(record.conversations) ||
+    record.conversations.length > MAX_CONVERSATIONS ||
+    typeof record.has_more !== 'boolean'
+  ) {
+    return null;
+  }
+  const conversations = record.conversations.map(parseConversation);
+  return conversations.some((conversation) => conversation === null)
+    ? null
+    : { type: 'show_conversations', panel: { conversations: conversations as Conversation[], hasMore: record.has_more } };
+}
+
+/** One exchange, or `null`. */
+function parseExchange(value: unknown): Exchange | null {
+  return isRecord(value) &&
+    hasKeys(value, [], ['asked', 'replied']) &&
+    (value.asked === undefined || isText(value.asked, MAX_EXCHANGE_ASKED_CHARS)) &&
+    (value.replied === undefined || isText(value.replied, MAX_EXCHANGE_REPLIED_CHARS))
+    ? { asked: value.asked ?? null, replied: value.replied ?? null }
+    : null;
+}
+
+/** A ShowConversation within every limit; otherwise `null`. */
+function parseOpenedConversation(record: Record<string, unknown>): ConversationMessage | null {
+  if (
+    !hasExactKeys(record, ['type', 'id', 'exchanges', 'has_more']) ||
+    !isWireInteger(record.id) ||
+    !Array.isArray(record.exchanges) ||
+    record.exchanges.length > MAX_CONVERSATION_EXCHANGES ||
+    typeof record.has_more !== 'boolean'
+  ) {
+    return null;
+  }
+  const exchanges = record.exchanges.map(parseExchange);
+  return exchanges.some((exchange) => exchange === null)
+    ? null
+    : { type: 'show_conversation', conversation: { id: record.id, exchanges: exchanges as Exchange[], hasMore: record.has_more } };
+}
+
+/** A ConversationRefused: which one, and why; otherwise `null`. */
+function parseConversationRefusal(record: Record<string, unknown>): ConversationMessage | null {
+  return hasExactKeys(record, ['type', 'id', 'reason']) && isWireInteger(record.id) && isText(record.reason, MAX_CONVERSATION_REASON_CHARS)
+    ? { type: 'conversation_refused', id: record.id, reason: record.reason }
+    : null;
+}
+
 /** One result, or `null`. */
 function parseResult(value: unknown): SearchResult | null {
   return isRecord(value) &&
@@ -1290,7 +1410,7 @@ function parseStats(record: Record<string, unknown>): PanelMessage | null {
  * missing or extra field (in an object of a Stats reading or a built Panel's part
  * too), a level that is not a finite number, a Stats reading out of range, or
  * a built Panel with a part not in the Catalog, or a built Panel, calendar,
- * month, board, activity, memory, list of alerts or search over a limit. A finite level outside 0 to 1 is kept as sent; the display
+ * month, board, activity, memory, list of alerts, list of conversations, conversation or search over a limit. A finite level outside 0 to 1 is kept as sent; the display
  * clamps it.
  */
 export function parseToOrb(text: string): ToOrb | null {
@@ -1342,6 +1462,12 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseMemoryRefusal(record);
     case 'show_alerts':
       return parseAlerts(record);
+    case 'show_conversations':
+      return parseConversations(record);
+    case 'show_conversation':
+      return parseOpenedConversation(record);
+    case 'conversation_refused':
+      return parseConversationRefusal(record);
     case 'show_search':
       return parseSearch(record);
     case 'alerts_unseen':

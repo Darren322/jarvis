@@ -664,7 +664,11 @@ async fn a_touch_starts_the_time_of_a_shown_panel_again() {
             PanelName::Calendar => rig.show_calendar().await,
             PanelName::Board => rig.show_board().await,
             PanelName::Search => rig.show_search().await,
-            PanelName::Camera | PanelName::Activity | PanelName::Memory | PanelName::Alerts => {
+            PanelName::Camera
+            | PanelName::Activity
+            | PanelName::Memory
+            | PanelName::Alerts
+            | PanelName::Conversations => {
                 unreachable!("it has no time to start again")
             }
         }
@@ -1364,6 +1368,34 @@ async fn the_alerts_page_stays_until_it_is_closed_and_the_model_is_not_told() {
     rig.nothing_sent();
     let by_name = rig.panels.show(PanelName::Alerts).await;
     assert!(matches!(by_name, Err(PanelError::AlertsByName)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_conversations_page_stays_until_it_is_closed_and_the_model_is_not_told() {
+    let mut rig = start();
+    let page =
+        || orb_protocol::ConversationsPanel::new(Vec::new(), false).expect("an empty page is one");
+    let opened =
+        || orb_protocol::OpenedConversation::new(3, Vec::new(), false).expect("within limits");
+    let showing = rig.panels.show_conversations(page()).await;
+    assert!(matches!(showing, Ok(Showing::OnScreen)));
+    let sent = rig.shown_to_orb.recv().await;
+    assert_eq!(sent, Some(ToOrb::ShowConversations(page())));
+
+    let answered = rig.panels.show_conversation(opened()).await;
+    assert!(answered.is_ok());
+    let sent = rig.shown_to_orb.recv().await;
+    assert_eq!(sent, Some(ToOrb::ShowConversation(opened())));
+    tokio::time::advance(OVER_AN_HOUR).await;
+    settle().await;
+
+    let shown = rig.panels.on_screen().expect("it shows");
+    assert_eq!(shown, ShownPanel::Conversations);
+    assert!(!shown.is_told_to_the_model());
+    assert_eq!(shown.described(), "the conversations page");
+    rig.nothing_sent();
+    let by_name = rig.panels.show(PanelName::Conversations).await;
+    assert!(matches!(by_name, Err(PanelError::ConversationsByName)));
 }
 
 /// An update says whether it was sent, so that nothing is marked as seen that

@@ -2,13 +2,13 @@
  * The UI's connection to Jarvis: one WebSocket on localhost.
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
- * store and sends a Tap, an OpenPanel, an OpenMonth, a PanelClosed, a
+ * store and sends a Tap, an OpenPanel, an OpenMonth, an OpenConversation, a PanelClosed, a
  * PanelTouched, a SetWakeWord, or a change to a timer, a card or a fact when asked. It holds no logic about what a tap
  * means (jarvis-ui D2). The store has four parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
  * - the Panel (which one shows, its latest reading, a built Panel's parts and
- *   the calendar's events or month, the board's cards, the latest answers, what Jarvis remembers, what he told by himself or what a search found) and how many
+ *   the calendar's events or month, the board's cards, the latest answers, what Jarvis remembers, what he told by himself, the past conversations or what a search found) and how many
  *   alerts are not seen, which React reads with `useSyncExternalStore`. Only Panel messages, a new number, the
  *   menu's buttons and the connection notify its subscribers;
  * - the timers of the last `timers` message, read the same way by the timer
@@ -19,10 +19,11 @@
  * Nothing polls. There are three timers, each for one wait: the reconnect timer,
  * started when a connection closes or fails, the one that ends the wait for a
  * Panel the menu asked for, and one for whatever is over next in the board,
- * the month or the memory that shows.
+ * the month, the memory or the conversations that show.
  */
 
 import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
+import { applyConversations, type ConversationsEvent, conversationsDeadline, type ConversationsView } from './conversations';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyMemory, memoryDeadline, type MemoryEvent, type MemoryView, type Wish } from './memory';
 import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
@@ -177,6 +178,12 @@ export interface PanelSource {
   readonly restoreFact: (id: number) => void;
   /** What Jarvis told by himself while it shows; otherwise `null` (or absent, for a source that never shows it). */
   readonly alertsPanel?: AlertsPanel | null;
+  /** The past conversations, the one opened on them and the one that waits for Jarvis, while they show; otherwise `null` (or absent, for a source that never shows them). */
+  readonly conversationsView?: ConversationsView | null;
+  /** Darren tapped a conversation of the list: ask Jarvis for it. The list stays until he answers. */
+  readonly openConversation: (id: number) => void;
+  /** Darren went back from the opened conversation to the list. */
+  readonly closeConversation: () => void;
   /** What a web search found while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly searchPanel?: SearchPanel | null;
   /** Where the picture of a result comes from; default `PICTURE_URL`. */
@@ -256,6 +263,8 @@ function deadlineOf(panel: PanelView): number | null {
       return monthDeadline(panel.view);
     case 'memory':
       return memoryDeadline(panel.view);
+    case 'conversations':
+      return conversationsDeadline(panel.view);
     default:
       return null;
   }
@@ -359,6 +368,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     return this.#panel.kind === 'alerts' ? this.#panel.panel : null;
   }
 
+  get conversationsView(): ConversationsView | null {
+    return this.#panel.kind === 'conversations' ? this.#panel.view : null;
+  }
+
   get searchPanel(): SearchPanel | null {
     return this.#panel.kind === 'search' ? this.#panel.panel : null;
   }
@@ -432,7 +445,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
    * Sends one OpenPanel if connected, and holds `panel` as `openingPanel` until
    * Jarvis opens or closes a Panel, `OPEN_WAIT` passes or another is asked for.
    * Returns false and does nothing otherwise. The Panel already open may be
-   * asked for again: Jarvis sends it anew. He drops a month that is being read.
+   * asked for again: Jarvis sends it anew. He drops a month or a conversation that is being read.
    */
   readonly openPanel = (panel: MenuPanel): boolean => {
     if (!this.#send({ type: 'open_panel', panel })) {
@@ -443,6 +456,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     if (this.#panel.kind === 'month') {
       this.#showMonth(applyMonth(this.#panel.view, { type: 'dropped' }));
     }
+    this.#updateConversations({ type: 'dropped' });
     const timer = setTimeout(() => {
       this.#endOpening();
       this.#notifyPanel();
@@ -492,6 +506,28 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     this.#showMonth(view);
     return true;
   };
+
+  /**
+   * Sends one OpenConversation, and waits for Jarvis's answer. He then drops a
+   * Panel the menu asked for. Returns false and does nothing without such a
+   * conversation on the list, or while it is waited for already.
+   */
+  readonly openConversation = (id: number): boolean => {
+    if (this.#panel.kind !== 'conversations') {
+      return false;
+    }
+    const view = applyConversations(this.#panel.view, { type: 'ask', id, nowMs: performance.now() });
+    if (view === this.#panel.view || !this.#send({ type: 'open_conversation', id })) {
+      return false;
+    }
+    this.#endOpening();
+    this.#isMonthAsked = false;
+    this.#setPanel({ kind: 'conversations', view });
+    return true;
+  };
+
+  /** Shows the list again. Jarvis is not told: the page stays. */
+  readonly closeConversation = (): void => this.#updateConversations({ type: 'closed' });
 
   /**
    * Sends one PanelTouched. Returns false and sends nothing when no Panel shows
@@ -619,6 +655,14 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     }
   }
 
+  /** What Jarvis, Darren or the clock does to the conversations. Nothing while they do not show. */
+  #updateConversations(event: ConversationsEvent): void {
+    if (this.#panel.kind === 'conversations') {
+      const view = applyConversations(this.#panel.view, event);
+      this.#setPanel(view === this.#panel.view ? this.#panel : { kind: 'conversations', view });
+    }
+  }
+
   /** The month that shows, after a change. One it now waits for is asked for here, and only here. */
   #showMonth(view: MonthView): void {
     const { turn } = view;
@@ -677,6 +721,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         this.#updateBoard(time);
         this.#updateMonth(time);
         this.#updateMemory(time);
+        this.#updateConversations(time);
       }, wait);
     }
   }
@@ -778,6 +823,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
         case 'show_activity':
         case 'show_memory':
         case 'show_alerts':
+        case 'show_conversations':
         case 'show_search':
         case 'hide_panel':
         case 'stats':
@@ -797,6 +843,12 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
           return;
         case 'memory_refused':
           this.#updateMemory({ type: 'refused', reason: message.reason, nowMs: performance.now() });
+          return;
+        case 'show_conversation':
+          this.#updateConversations({ type: 'sent', conversation: message.conversation });
+          return;
+        case 'conversation_refused':
+          this.#updateConversations({ type: 'refused', id: message.id, reason: message.reason, nowMs: performance.now() });
           return;
         case 'alerts_unseen':
           if (message.count !== this.#unseenAlerts) {

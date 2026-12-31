@@ -813,6 +813,33 @@ describe('the alerts Panel', () => {
   });
 });
 
+describe('the conversations Panel', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', FakeResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const page = () => container.querySelector<HTMLElement>('section[aria-label="Conversations"]');
+  const list = (...ids: readonly number[]) =>
+    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: `talk ${id}`, day: 'Today', time: '1:30 PM', present: false })), has_more: false });
+  const click = (element: Element | null | undefined) => act(async () => void element?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+
+  test('a tapped one opens over the list, Back shows the list at its place, and a new list starts at the newest', async () => {
+    const { receive } = await mountScreen();
+    await receive(list(2, 1));
+    const area = page()?.querySelector('.scroll-content');
+    if (area === null || area === undefined) {
+      throw new Error('nothing scrolls');
+    }
+    area.scrollTop = 120;
+    await click(page()?.querySelectorAll('.conversations-row')[1]);
+    await receive('{"type":"show_conversation","id":1,"exchanges":[{"asked":"hello"}],"has_more":false}');
+    expect(page()?.querySelector('article h2')?.textContent).toBe('talk 1');
+    await click(page()?.querySelector('.conversation-back'));
+    expect([page()?.querySelector('article'), page()?.querySelector('.scroll-content') === area, area.scrollTop]).toEqual([null, true, 120]);
+    await receive(list(3, 2, 1));
+    expect([page()?.querySelector('.scroll-content') === area, page()?.querySelectorAll('.conversations-row').length]).toEqual([false, 3]);
+  });
+});
+
 describe('the ring of days', () => {
   let ringFrames: ManualFrames;
   let now: number;

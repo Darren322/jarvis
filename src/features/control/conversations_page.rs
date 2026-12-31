@@ -1,0 +1,175 @@
+//! The conversations page (sessions 02), without the model: "show my
+//! conversations", `/conversations`, the menu's button, and a tap on one of them.
+//! It only reads. What was said goes from the archive to this Pi's screen and
+//! nowhere else: not to the terminal, a log, a span or a model request.
+
+use jiff::Zoned;
+use orb_protocol::{
+    Conversation, ConversationsPanel, Exchange, MAX_CONVERSATION_EXCHANGES,
+    MAX_CONVERSATION_TITLE_CHARS, MAX_CONVERSATIONS, MAX_EXCHANGE_ASKED_CHARS,
+    MAX_EXCHANGE_REPLIED_CHARS, OpenedConversation,
+};
+
+use super::{
+    Notice,
+    activity::{LineBreaks, shown, when},
+    memory_page::counted,
+};
+use crate::features::panel::{PanelHandle, Showing};
+use crate::storage::{
+    ConversationsRepository, PastConversation, PastConversations, PastExchange, SessionId,
+};
+
+const UNREADABLE: &str = "I cannot read our conversations.";
+const NOTHING: &str = "Nothing yet, sir.";
+const NO_SCREEN: &str = "No screen is connected to show them on.";
+/// Why one conversation did not open.
+const GONE: &str = "That conversation is gone.";
+const NOT_READ: &str = "I cannot read that conversation.";
+
+/// What is said of conversations that could not be read, and what the terminal is
+/// warned of.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ConversationsUnread {
+    pub(crate) said: Notice,
+    pub(crate) warning: String,
+}
+
+impl ConversationsUnread {
+    fn new(warning: String) -> Self {
+        Self {
+            said: Notice::Info(UNREADABLE.to_owned()),
+            warning,
+        }
+    }
+}
+
+/// Opens the conversations page with the list as it is now, and gives what is then
+/// said: how many there are, and never what was said in one. With none yet the
+/// page still opens. No model is involved.
+pub(crate) async fn show_conversations(
+    panels: &PanelHandle,
+    conversations: Option<&ConversationsRepository>,
+) -> Result<Notice, ConversationsUnread> {
+    let Some(conversations) = conversations else {
+        return Err(ConversationsUnread::new(
+            "there are no conversations: local memory storage is unavailable".to_owned(),
+        ));
+    };
+    let read = conversations
+        .newest(MAX_CONVERSATIONS)
+        .await
+        // The message of a `StorageError` already names its cause.
+        .map_err(|error| {
+            ConversationsUnread::new(format!("the conversations could not be read: {error}"))
+        })?;
+    let showing = panels
+        .show_conversations(conversations_panel(&read, &Zoned::now()))
+        .await
+        .map_err(|error| {
+            ConversationsUnread::new(format!("could not show the conversations: {error}"))
+        })?;
+    Ok(Notice::Info(said_of(&read, showing)))
+}
+
+/// Opens one conversation on the page that shows, or tells it why not. It never
+/// opens the page, and says nothing aloud.
+pub(super) async fn open_conversation(
+    id: u64,
+    panels: &PanelHandle,
+    conversations: Option<&ConversationsRepository>,
+) {
+    // Without the archive the page never opens, so there is nothing to tap.
+    let Some(conversations) = conversations else {
+        return;
+    };
+    // One too large for storage names no conversation, like any other unknown id.
+    let session = SessionId(i64::try_from(id).unwrap_or(i64::MAX));
+    // One more than is shown, to know whether older ones are left out.
+    let read = conversations
+        .exchanges(session, MAX_CONVERSATION_EXCHANGES + 1)
+        .await;
+    let answered = match read {
+        Ok(exchanges) if exchanges.is_empty() => {
+            panels.refuse_conversation(id, GONE.to_owned()).await
+        }
+        Ok(exchanges) => panels.show_conversation(opened(id, &exchanges)).await,
+        Err(error) => {
+            eprintln!("Warning: a conversation could not be read: {error}");
+            panels.refuse_conversation(id, NOT_READ.to_owned()).await
+        }
+    };
+    if let Err(error) = answered {
+        eprintln!("Warning: could not answer the conversations page: {error}");
+    }
+}
+
+/// How many there are, and where to see them.
+fn said_of(read: &PastConversations, showing: Showing) -> String {
+    let total = usize::try_from(read.total).unwrap_or(usize::MAX);
+    if total == 0 {
+        return NOTHING.to_owned();
+    }
+    let count = counted(total, "conversation");
+    let place = match showing {
+        Showing::NoScreen => NO_SCREEN.to_owned(),
+        Showing::OnScreen if total == 1 => "It is on the screen.".to_owned(),
+        Showing::OnScreen if total > read.newest.len() => {
+            format!("The newest {} are on the screen.", read.newest.len())
+        }
+        Showing::OnScreen => "They are on the screen.".to_owned(),
+    };
+    format!("{count}, sir. {place}")
+}
+
+/// The page of `read`, its days named as seen at `now`.
+fn conversations_panel(read: &PastConversations, now: &Zoned) -> ConversationsPanel {
+    let conversations: Vec<Conversation> = read
+        .newest
+        .iter()
+        .take(MAX_CONVERSATIONS)
+        .map(|past| row(past, now))
+        .collect();
+    let has_more = usize::try_from(read.total).is_ok_and(|total| total > conversations.len());
+    ConversationsPanel::new(conversations, has_more)
+        .expect("the list and each title are cut to their limits, and a day is short")
+}
+
+fn row(past: &PastConversation, now: &Zoned) -> Conversation {
+    let (day, time) = when(past.at_unix_ms, now);
+    Conversation {
+        // Storage gives ids from 1 up.
+        id: u64::try_from(past.id.0).unwrap_or_default(),
+        title: shown(
+            past.title.trim(),
+            MAX_CONVERSATION_TITLE_CHARS,
+            LineBreaks::Spaces,
+        ),
+        day,
+        time,
+        present: past.is_present,
+    }
+}
+
+/// The conversation of `exchanges`, oldest first, without the oldest beyond the limit.
+fn opened(id: u64, exchanges: &[PastExchange]) -> OpenedConversation {
+    let left_out = exchanges.len().saturating_sub(MAX_CONVERSATION_EXCHANGES);
+    let cut = |text: &Option<String>, limit| {
+        text.as_deref()
+            .map(|text| shown(text.trim(), limit, LineBreaks::Kept))
+    };
+    let said = exchanges
+        .iter()
+        .skip(left_out)
+        .map(|exchange| Exchange {
+            asked: cut(&exchange.asked, MAX_EXCHANGE_ASKED_CHARS),
+            replied: cut(&exchange.replied, MAX_EXCHANGE_REPLIED_CHARS),
+        })
+        .collect();
+    OpenedConversation::new(id, said, left_out > 0)
+        .expect("the exchanges and each text are cut to their limits")
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/control/conversations_page_tests.rs"]
+mod tests;

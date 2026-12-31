@@ -16,6 +16,9 @@ const WEEK = {
   has_more: false,
 };
 
+/** What was said in both conversations. */
+const EXCHANGES = [{ asked: 'what should i pack', replied: 'A warm coat, sir.' }];
+
 const PANELS: Readonly<Record<MenuPanel, object>> = {
   stats: { type: 'show_panel', panel: 'stats' },
   camera: { type: 'show_panel', panel: 'camera' },
@@ -25,6 +28,14 @@ const PANELS: Readonly<Record<MenuPanel, object>> = {
   activity: { type: 'show_activity', today: { answers: 0, failed: 0 }, answers: [] },
   memory: { type: 'show_memory', facts: [] },
   alerts: { type: 'show_alerts', alerts: [], has_more: false },
+  conversations: {
+    type: 'show_conversations',
+    conversations: [
+      { id: 2, title: 'what should i pack for korea', day: 'Today', time: '2:31 PM', present: true },
+      { id: 1, title: 'what should i pack for the beach', day: 'Yesterday', time: '6:48 PM', present: false },
+    ],
+    has_more: false,
+  },
 };
 
 export class PretendMenu implements SocketLike {
@@ -49,11 +60,19 @@ export class PretendMenu implements SocketLike {
   send(data: string): void {
     console.info(data);
     const message = JSON.parse(data) as FromOrb;
-    if (message.type === 'open_panel' || message.type === 'panel_closed') {
+    if (message.type === 'open_panel' || message.type === 'open_conversation' || message.type === 'panel_closed') {
       clearTimeout(this.#reading);
     }
     if (message.type === 'open_panel' && this.#answers !== 'never') {
       const answer = this.#answers === 'no' ? { type: 'hide_panel' } : PANELS[message.panel];
+      this.#reading = setTimeout(() => this.#tell(answer), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
+    }
+    if (message.type === 'open_conversation' && this.#answers !== 'never') {
+      const { id } = message;
+      const answer =
+        this.#answers === 'no'
+          ? { type: 'conversation_refused', id, reason: 'That conversation is gone.' }
+          : { type: 'show_conversation', id, exchanges: EXCHANGES, has_more: false };
       this.#reading = setTimeout(() => this.#tell(answer), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
     }
   }

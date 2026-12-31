@@ -14,9 +14,10 @@ use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_m
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
-    FactsRepository, MemoryEligibility, MemoryRepository, MemorySaveState, ModelStageReport,
-    SourceId, StorageError, TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId,
-    TurnKind, TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
+    ConversationsRepository, FactsRepository, MemoryEligibility, MemoryRepository, MemorySaveState,
+    ModelStageReport, SourceId, StorageError, TimersRepository, TitlesRepository, ToolOutcome,
+    ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository, UnaskedRepository,
+    WakeWordRepository,
 };
 use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 
@@ -176,6 +177,13 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::activity_repository)
+    }
+
+    /// What the conversations page reads (sessions 02).
+    pub(crate) fn conversations_repository(&self) -> Option<ConversationsRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::conversations_repository)
     }
 
     pub(crate) fn clear_history(&mut self) {

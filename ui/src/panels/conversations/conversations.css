@@ -1,0 +1,263 @@
+/*
+ * The past conversations (sessions 02): a list that scrolls, in the alerts'
+ * frame, and one of them over it. Colours are the Panels' custom properties
+ * (`palette.ts`). Nothing moves by itself. There is no `:hover` look: on the Pi
+ * a finger arrives as a mouse, so the last row touched would keep it.
+ */
+.panel-conversations:not(.panel-camera) {
+  /* The Panel's own fill over black, but solid: text scrolls away under it. */
+  --panel-solid: #02060a;
+  --conversations-padding: 10px 14px 12px;
+  justify-content: flex-start;
+  padding: var(--conversations-padding);
+  background: var(--panel-solid);
+}
+
+.panel-conversations.panel-beside-timers:not(.panel-camera) {
+  --conversations-padding: 10px 10px 12px;
+}
+
+/* No specificity, so each part's own spacing wins, the shared ones' too. */
+:where(.panel-conversations) :where(h2, h3, p, ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-conversations .panel-heading {
+  flex: none;
+  line-height: 20px;
+}
+
+.conversations-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversations-day {
+  padding: 14px 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--panel-label);
+}
+
+li:first-child > .conversations-day {
+  padding-top: 0;
+}
+
+.conversations-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 52px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-top: 1px solid var(--panel-track);
+  border-radius: 0;
+  background: none;
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 19px;
+  line-height: 26px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* One line each, however long. */
+.conversations-title,
+.conversations-time,
+.conversation-heading > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversations-title {
+  flex: 1;
+}
+
+.conversations-time {
+  flex: none;
+  max-width: 40%;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-label);
+}
+
+/* The one going on: the bar and the fill of the menu's, and a word. */
+.conversations-row[aria-current] {
+  background: var(--panel-track);
+  box-shadow: inset 4px 0 0 var(--panel-reading);
+}
+
+.conversations-now {
+  flex: none;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--panel-reading);
+}
+
+.conversations-row:is(:active, [aria-busy='true']),
+.conversation-back:active {
+  border-color: var(--panel-reading);
+  background: var(--panel-track);
+  color: var(--panel-reading);
+}
+
+.conversations-row:focus-visible,
+.conversation-back:focus-visible,
+.conversation-open .scroll-content:focus-visible {
+  outline: 2px solid var(--panel-reading);
+  outline-offset: -2px;
+}
+
+.conversations-more,
+.conversation-older {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--panel-ink-dim);
+}
+
+.conversations-more {
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--panel-track);
+}
+
+/* It is all there is to show: large, in the middle, as an empty day of the calendar. */
+.conversations-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding-bottom: 24px;
+  font-size: 34px;
+  line-height: 42px;
+  text-align: center;
+}
+
+/* The list has no foot to stand clear of. */
+.panel-conversations .panel-refusal {
+  bottom: 14px;
+}
+
+.conversation-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--conversations-padding);
+  background: var(--panel-solid);
+  outline: none;
+  animation: panel-in 160ms ease-out;
+}
+
+.conversation-heading {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--panel-line);
+  line-height: 24px;
+}
+
+.conversation-heading h2 {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.conversation-heading p {
+  flex: none;
+  max-width: 50%;
+  font-size: 15px;
+  color: var(--panel-label);
+}
+
+.conversation-older {
+  padding: 4px 0 12px;
+  text-align: center;
+}
+
+/* There is nothing in it to press, so a finger holds the text as one. */
+.conversation-said {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 4px 4px 12px;
+  pointer-events: none;
+}
+
+.conversation-said li {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 19px;
+  line-height: 27px;
+}
+
+.conversation-asked,
+.conversation-replied {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-asked {
+  align-self: flex-end;
+  box-sizing: border-box;
+  max-width: 80%;
+  padding: 8px 14px 9px;
+  background: var(--panel-track);
+}
+
+.conversation-silent {
+  font-size: 16px;
+  color: var(--panel-ink-dim);
+}
+
+.conversation-who {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One row for what can be done with it. */
+.conversation-foot {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+
+.conversation-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 0 18px 0 8px;
+  border: 1px solid var(--panel-line);
+  border-radius: 0;
+  background: rgb(0 0 0 / 60%);
+  color: var(--panel-ink);
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-open {
+    animation: none;
+  }
+}

@@ -4,7 +4,8 @@ import { applyPanelMessage, NO_PANEL, type PanelView } from '../../src/link/pane
 import { openMonth } from '../../src/link/month';
 import { DECEMBER } from './months';
 import { openBoard } from '../../src/link/board';
-import type { ActivityPanel, AlertsPanel, BoardPanel, BuiltPanel, CalendarPanel, MemoryPanel, PanelMessage, SearchPanel, Stats } from '../../src/link/protocol';
+import { openConversations } from '../../src/link/conversations';
+import type { ActivityPanel, AlertsPanel, BoardPanel, BuiltPanel, CalendarPanel, ConversationsPanel, MemoryPanel, PanelMessage, SearchPanel, Stats } from '../../src/link/protocol';
 
 const FIRST: Stats = {
   cpuPercent: 12.5,
@@ -179,7 +180,18 @@ const search = (id: number): SearchPanel => ({ id, results: [{ title: 'a', site:
 const SEARCH: PanelView = { kind: 'search', panel: search(1) };
 const ALERTS: PanelView = { kind: 'alerts', panel: alerts('a') };
 
+const conversations = (id: number): ConversationsPanel => ({ conversations: [{ id, title: 'a', day: 'Today', time: '1:30 PM', isPresent: true }], hasMore: false });
+const listed = (id: number): PanelView => ({ kind: 'conversations', view: openConversations(conversations(id)) });
+const ONE_OPENED: PanelView = {
+  kind: 'conversations',
+  view: { ...openConversations(conversations(1)), opened: { id: 1, exchanges: [], hasMore: false } },
+};
+
 test.each<[string, PanelView, PanelMessage, PanelView]>([
+  ['ShowConversations opens the list', NO_PANEL, { type: 'show_conversations', panel: conversations(1) }, listed(1)],
+  ['another list closes the conversation that is open', ONE_OPENED, { type: 'show_conversations', panel: conversations(2) }, listed(2)],
+  ['a reading while the conversations show is dropped', ONE_OPENED, reading(FIRST), ONE_OPENED],
+  ['HidePanel closes the conversations', ONE_OPENED, HIDE, NO_PANEL],
   ['ShowAlerts opens the alerts', NO_PANEL, { type: 'show_alerts', panel: alerts('a') }, ALERTS],
   ['the alerts replace the board', BOARD, { type: 'show_alerts', panel: alerts('a') }, ALERTS],
   ['another list replaces the one that shows', ALERTS, { type: 'show_alerts', panel: alerts('b') }, { kind: 'alerts', panel: alerts('b') }],

@@ -673,6 +673,13 @@ fn each_message_from_an_orb_goes_where_it_is_read() {
             )),
             0,
         ),
+        (
+            FromOrb::OpenConversation { id: 41 },
+            0,
+            0,
+            Some(MenuTap::Conversation(41)),
+            0,
+        ),
         (FromOrb::ConfirmTimer { id: 1 }, 0, 1, None, 0),
         (FromOrb::RejectTimer { id: 1 }, 0, 1, None, 0),
         (FromOrb::CancelTimer { id: 1 }, 0, 1, None, 0),

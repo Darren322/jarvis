@@ -32,6 +32,9 @@ pub(crate) enum Command {
     ShowActivity,
     /// What Jarvis told Darren by himself (speaks-first 07).
     ShowAlerts,
+    /// "show my conversations", its fixed variants and `/conversations`: the past
+    /// conversations (sessions 02). No model call.
+    ShowConversations,
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
@@ -132,6 +135,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/backup",          "hear when the database and your files were last copied (\"when was the last backup\" works too)"),
     ("/summary",         "hear what is left today and what waits for you (\"give me my summary\" works too)"),
     ("/alerts",          "show what I told you by myself (\"what did I miss\" works too)"),
+    ("/conversations",   "show our past conversations (\"show my conversations\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
     ("yes / no",         "answer what Jarvis just asked: a timer, or a web search (otherwise sent to the model)"),
@@ -165,6 +169,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/report" => return Command::Report,
         "/activity" => return Command::ShowActivity,
         "/alerts" => return Command::ShowAlerts,
+        "/conversations" => return Command::ShowConversations,
         "/backup" => return Command::Backup,
         "/summary" => return Command::Summary,
         "/recall" => return Command::Usage(RECALL_USAGE),
@@ -204,6 +209,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_alerts_request(trimmed) {
         return Command::ShowAlerts;
+    }
+    if is_conversations_request(trimmed) {
+        return Command::ShowConversations;
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
@@ -710,6 +718,39 @@ const ALERTS_PHRASES: &[&str] = &[
 fn is_alerts_request(trimmed: &str) -> bool {
     let core = question_core(trimmed);
     ALERTS_PHRASES.contains(&strip_request_prefixes(&core))
+}
+
+/// How a request for the conversations page may begin, before one of
+/// [`CONVERSATIONS_NAMES`].
+const CONVERSATIONS_LEADS: &[&str] = &["show me ", "show ", "open "];
+
+/// What the past conversations are called. "The conversation" is none of these.
+const CONVERSATIONS_NAMES: &[&str] = &[
+    "my conversations",
+    "my past conversations",
+    "my old conversations",
+    "our conversations",
+    "our past conversations",
+    "our old conversations",
+    "the conversations",
+    "the past conversations",
+    "the conversations page",
+    "past conversations",
+    "my chats",
+    "my past chats",
+    "my old chats",
+    "our chats",
+];
+
+/// Whether the whole line asks for the list of past conversations. "Show my
+/// conversations about Korea" is left to the model.
+fn is_conversations_request(trimmed: &str) -> bool {
+    let core = question_core(trimmed);
+    let request = strip_request_prefixes(&core);
+    CONVERSATIONS_LEADS
+        .iter()
+        .find_map(|lead| request.strip_prefix(lead))
+        .is_some_and(|named| CONVERSATIONS_NAMES.contains(&named))
 }
 
 /// The whole questions that ask what Jarvis can do.

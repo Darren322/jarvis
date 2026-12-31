@@ -25,7 +25,9 @@ use crate::features::board::BoardChange;
 use crate::features::control::serve_board;
 use crate::features::panel::{PANEL_TIMEOUT, PanelHandle, Showing, channel};
 use crate::interfaces::orb::OrbHandle;
-use crate::storage::{ActivityRepository, ConversationArchive, FactsRepository};
+use crate::storage::{
+    ActivityRepository, ConversationArchive, ConversationsRepository, FactsRepository,
+};
 use crate::tools::calendar::CalendarFailure;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -64,12 +66,35 @@ impl Menu {
         Self::with_alerts(calendar, board, activity, facts, Alerts::default())
     }
 
+    fn with_conversations(files: &TempDir, conversations: ConversationsRepository) -> Self {
+        let board = Board::new(files.path().to_owned(), None);
+        Self::serve(
+            None,
+            board,
+            None,
+            None,
+            Alerts::default(),
+            Some(conversations),
+        )
+    }
+
     fn with_alerts(
         calendar: Option<CalendarAccess>,
         board: Board,
         activity: Option<ActivityRepository>,
         facts: Option<FactsRepository>,
         alerts: Alerts,
+    ) -> Self {
+        Self::serve(calendar, board, activity, facts, alerts, None)
+    }
+
+    fn serve(
+        calendar: Option<CalendarAccess>,
+        board: Board,
+        activity: Option<ActivityRepository>,
+        facts: Option<FactsRepository>,
+        alerts: Alerts,
+        conversations: Option<ConversationsRepository>,
     ) -> Self {
         let (panels, inbox) = channel();
         let (to_orb, shown) = mpsc::channel(16);
@@ -96,6 +121,7 @@ impl Menu {
                 activity.as_ref(),
                 facts.as_ref(),
                 &alerts,
+                conversations.as_ref(),
                 say,
             )
             .await;
@@ -598,4 +624,32 @@ async fn an_alerts_page_that_cannot_be_read_is_said() {
     menu.tap(MenuTap::Open(MenuPanel::Alerts)).await;
 
     assert_eq!(menu.said().await.text(), "I cannot read the alerts.");
+}
+
+#[tokio::test]
+async fn the_conversations_page_and_one_of_them_open_and_nothing_is_said() {
+    let files = TempDir::new().expect("a directory");
+    let archive = ConversationArchive::open(files.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let mut menu = Menu::with_conversations(&files, archive.conversations_repository());
+
+    menu.tap(MenuTap::Open(MenuPanel::Conversations)).await;
+    assert!(matches!(menu.shown().await, ToOrb::ShowConversations(_)));
+
+    menu.tap(MenuTap::Conversation(7)).await;
+    assert!(matches!(
+        menu.shown().await,
+        ToOrb::ConversationRefused { id: 7, .. }
+    ));
+    assert!(menu.said.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn conversations_that_cannot_be_read_are_said() {
+    let mut menu = Menu::new(None, &one_ticket());
+
+    menu.tap(MenuTap::Open(MenuPanel::Conversations)).await;
+
+    assert_eq!(menu.said().await.text(), "I cannot read our conversations.");
 }

@@ -20,13 +20,14 @@ const SHOW = {
   Activity: '{"type":"show_activity","today":{"answers":0,"failed":0},"answers":[]}',
   Memory: '{"type":"show_memory","facts":[]}',
   Alerts: '{"type":"show_alerts","alerts":[],"has_more":false}',
+  Conversations: '{"type":"show_conversations","conversations":[],"has_more":false}',
 };
 const SHOW_BUILT = '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"}]}';
 const HIDE_PANEL = '{"type":"hide_panel"}';
 const STATS =
   '{"type":"stats","cpu_percent":12.5,"ram_used_bytes":2469606195,"ram_total_bytes":8464105472,"llama":"up","bge":"down"}';
 const PANEL_CLOSED = '{"type":"panel_closed"}';
-const PANELS = ['Board', 'Calendar', 'Stats', 'Camera', 'Activity', 'Memory', 'Alerts'] as const;
+const PANELS = ['Conversations', 'Board', 'Calendar', 'Stats', 'Camera', 'Activity', 'Memory', 'Alerts'] as const;
 const open = (name: string) => `{"type":"open_panel","panel":"${name.toLowerCase()}"}`;
 
 let container: HTMLDivElement;

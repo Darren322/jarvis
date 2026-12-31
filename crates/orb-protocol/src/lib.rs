@@ -283,6 +283,22 @@ pub const MAX_ALERT_WHEN_CHARS: usize = 40;
 /// The most alerts the screen is told are not seen; more are counted as this.
 pub const MAX_ALERTS_UNSEEN: u8 = 99;
 
+/// The most conversations the conversations page lists (sessions 02).
+pub const MAX_CONVERSATIONS: usize = 50;
+/// The most exchanges of the conversation that is opened on it.
+pub const MAX_CONVERSATION_EXCHANGES: usize = 30;
+/// The most characters in a conversation's title.
+pub const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
+/// The most characters in a conversation's day or time.
+pub const MAX_CONVERSATION_WHEN_CHARS: usize = 40;
+/// The most characters of what was asked in an exchange.
+pub const MAX_EXCHANGE_ASKED_CHARS: usize = 1_000;
+/// The most characters of what was replied in an exchange: about as long as the
+/// model at home can answer.
+pub const MAX_EXCHANGE_REPLIED_CHARS: usize = 4_000;
+/// The most characters of why a conversation could not be opened.
+pub const MAX_CONVERSATION_REASON_CHARS: usize = 120;
+
 /// The fewest results a search Panel shows (web-search 04).
 pub const MIN_SEARCH_RESULTS: usize = 1;
 /// The most results a search Panel shows.
@@ -388,6 +404,39 @@ const WIDEST_ALERTS_LINE_BYTES: usize = r#"{"type":"show_alerts","alerts":["#.le
     + (MAX_ALERTS - 1)
     + r#"],"has_more":false}"#.len();
 
+/// The widest conversation of the list.
+const WIDEST_CONVERSATION_BYTES: usize = r#"{"id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","title":"#.len()
+    + widest_string(MAX_CONVERSATION_TITLE_CHARS)
+    + r#","day":"#.len()
+    + widest_string(MAX_CONVERSATION_WHEN_CHARS)
+    + r#","time":"#.len()
+    + widest_string(MAX_CONVERSATION_WHEN_CHARS)
+    + r#","present":false}"#.len();
+
+/// The bytes of the widest [`ToOrb::ShowConversations`].
+const WIDEST_CONVERSATIONS_LINE_BYTES: usize = r#"{"type":"show_conversations","conversations":["#
+    .len()
+    + MAX_CONVERSATIONS * WIDEST_CONVERSATION_BYTES
+    + (MAX_CONVERSATIONS - 1)
+    + r#"],"has_more":false}"#.len();
+
+/// The widest exchange.
+const WIDEST_EXCHANGE_BYTES: usize = r#"{"asked":"#.len()
+    + widest_string(MAX_EXCHANGE_ASKED_CHARS)
+    + r#","replied":"#.len()
+    + widest_string(MAX_EXCHANGE_REPLIED_CHARS)
+    + "}".len();
+
+/// The bytes of the widest [`ToOrb::ShowConversation`].
+const WIDEST_CONVERSATION_LINE_BYTES: usize = r#"{"type":"show_conversation","id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","exchanges":["#.len()
+    + MAX_CONVERSATION_EXCHANGES * WIDEST_EXCHANGE_BYTES
+    + (MAX_CONVERSATION_EXCHANGES - 1)
+    + r#"],"has_more":false}"#.len();
+
 /// The widest search result.
 const WIDEST_SEARCH_RESULT_BYTES: usize = r#"{"title":"#.len()
     + widest_string(MAX_SEARCH_TITLE_CHARS)
@@ -418,6 +467,7 @@ const WIDEST_BUILT_PANEL_LINE_BYTES: usize = r#"{"type":"show_built_panel","titl
 /// the newline: the widest of the widest [`ToOrb::ShowBoard`],
 /// [`ToOrb::ShowBuiltPanel`], [`ToOrb::ShowCalendar`], [`ToOrb::ShowMonth`],
 /// [`ToOrb::ShowActivity`], [`ToOrb::ShowMemory`], [`ToOrb::ShowAlerts`],
+/// [`ToOrb::ShowConversations`], [`ToOrb::ShowConversation`],
 /// [`ToOrb::ShowSearch`] and [`ToOrb::Timers`] the limits allow. A bound by construction; tests build the widest line and check
 /// it equals this.
 pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
@@ -434,7 +484,13 @@ pub const MAX_TO_ORB_LINE_BYTES: usize = wider(
                         WIDEST_MEMORY_LINE_BYTES,
                         wider(
                             WIDEST_ALERTS_LINE_BYTES,
-                            wider(WIDEST_SEARCH_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                            wider(
+                                wider(
+                                    WIDEST_CONVERSATIONS_LINE_BYTES,
+                                    WIDEST_CONVERSATION_LINE_BYTES,
+                                ),
+                                wider(WIDEST_SEARCH_LINE_BYTES, WIDEST_TIMERS_BYTES),
+                            ),
                         ),
                     ),
                 ),
@@ -576,7 +632,8 @@ impl From<CpuPercent> for f32 {
 }
 
 /// A panel the orb can show. On the wire: `"stats"`, `"camera"`, `"built"`,
-/// `"calendar"`, `"board"`, `"activity"`, `"memory"`, `"alerts"` or `"search"`.
+/// `"calendar"`, `"board"`, `"activity"`, `"memory"`, `"alerts"`,
+/// `"conversations"` or `"search"`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelName {
@@ -613,6 +670,11 @@ pub enum PanelName {
     /// name.
     #[serde(skip_deserializing)]
     Alerts,
+    /// The past conversations ([`ConversationsPanel`]). It opens with
+    /// [`ToOrb::ShowConversations`], which carries them, and like `Built` never
+    /// by name.
+    #[serde(skip_deserializing)]
+    Conversations,
     /// What a web search found ([`SearchPanel`]). It opens with
     /// [`ToOrb::ShowSearch`], which carries the results, and like `Built` never
     /// by name.
@@ -2210,6 +2272,217 @@ impl TryFrom<UncheckedAlertsPanel> for AlertsPanel {
     }
 }
 
+/// One row of the conversations page. `day` and `time` are Jarvis's words.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conversation {
+    pub id: u64,
+    pub title: String,
+    pub day: String,
+    pub time: String,
+    /// What is said next belongs to it.
+    pub present: bool,
+}
+
+/// The conversations page: the past conversations, newest first. Within its
+/// limits by construction; decoding checks them too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedConversationsPanel")]
+pub struct ConversationsPanel {
+    conversations: Vec<Conversation>,
+    /// Older conversations were left out.
+    has_more: bool,
+}
+
+/// A conversations page as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedConversationsPanel {
+    conversations: Vec<Conversation>,
+    has_more: bool,
+}
+
+/// Why conversations are not a page. `conversation` counts from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum ConversationsPanelError {
+    #[error("the page lists at most {MAX_CONVERSATIONS} conversations, not {conversations}")]
+    TooManyConversations { conversations: usize },
+    #[error(
+        "conversation {conversation}: a title has at most {MAX_CONVERSATION_TITLE_CHARS} characters, not {chars}"
+    )]
+    TitleTooLong { conversation: usize, chars: usize },
+    #[error(
+        "conversation {conversation}: a day has at most {MAX_CONVERSATION_WHEN_CHARS} characters, not {chars}"
+    )]
+    DayTooLong { conversation: usize, chars: usize },
+    #[error(
+        "conversation {conversation}: a time has at most {MAX_CONVERSATION_WHEN_CHARS} characters, not {chars}"
+    )]
+    TimeTooLong { conversation: usize, chars: usize },
+}
+
+impl ConversationsPanel {
+    pub fn new(
+        conversations: Vec<Conversation>,
+        has_more: bool,
+    ) -> Result<Self, ConversationsPanelError> {
+        if conversations.len() > MAX_CONVERSATIONS {
+            return Err(ConversationsPanelError::TooManyConversations {
+                conversations: conversations.len(),
+            });
+        }
+        for (index, row) in conversations.iter().enumerate() {
+            let conversation = index + 1;
+            if let Some(chars) = over_limit(&row.title, MAX_CONVERSATION_TITLE_CHARS) {
+                return Err(ConversationsPanelError::TitleTooLong {
+                    conversation,
+                    chars,
+                });
+            }
+            if let Some(chars) = over_limit(&row.day, MAX_CONVERSATION_WHEN_CHARS) {
+                return Err(ConversationsPanelError::DayTooLong {
+                    conversation,
+                    chars,
+                });
+            }
+            if let Some(chars) = over_limit(&row.time, MAX_CONVERSATION_WHEN_CHARS) {
+                return Err(ConversationsPanelError::TimeTooLong {
+                    conversation,
+                    chars,
+                });
+            }
+        }
+        Ok(Self {
+            conversations,
+            has_more,
+        })
+    }
+
+    pub fn conversations(&self) -> &[Conversation] {
+        &self.conversations
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+}
+
+impl TryFrom<UncheckedConversationsPanel> for ConversationsPanel {
+    type Error = ConversationsPanelError;
+
+    fn try_from(unchecked: UncheckedConversationsPanel) -> Result<Self, Self::Error> {
+        Self::new(unchecked.conversations, unchecked.has_more)
+    }
+}
+
+/// What Darren said and what Jarvis answered.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exchange {
+    /// Absent when Jarvis spoke up by himself, for a timer.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub asked: Option<String>,
+    /// Absent when there was no answer.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub replied: Option<String>,
+}
+
+/// One conversation of the page, opened: its newest exchanges, in the order they
+/// were said. Within its limits by construction; decoding checks them too.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedOpenedConversation")]
+pub struct OpenedConversation {
+    id: u64,
+    exchanges: Vec<Exchange>,
+    /// Older exchanges were left out.
+    has_more: bool,
+}
+
+/// An opened conversation as it arrives, before its limits are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncheckedOpenedConversation {
+    id: u64,
+    exchanges: Vec<Exchange>,
+    has_more: bool,
+}
+
+/// Why exchanges are not an opened conversation. `exchange` counts from 1.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum OpenedConversationError {
+    #[error(
+        "a conversation is opened with at most {MAX_CONVERSATION_EXCHANGES} exchanges, not {exchanges}"
+    )]
+    TooManyExchanges { exchanges: usize },
+    #[error(
+        "exchange {exchange}: what was asked has at most {MAX_EXCHANGE_ASKED_CHARS} characters, not {chars}"
+    )]
+    AskedTooLong { exchange: usize, chars: usize },
+    #[error(
+        "exchange {exchange}: a reply has at most {MAX_EXCHANGE_REPLIED_CHARS} characters, not {chars}"
+    )]
+    RepliedTooLong { exchange: usize, chars: usize },
+}
+
+impl OpenedConversation {
+    pub fn new(
+        id: u64,
+        exchanges: Vec<Exchange>,
+        has_more: bool,
+    ) -> Result<Self, OpenedConversationError> {
+        if exchanges.len() > MAX_CONVERSATION_EXCHANGES {
+            return Err(OpenedConversationError::TooManyExchanges {
+                exchanges: exchanges.len(),
+            });
+        }
+        for (index, said) in exchanges.iter().enumerate() {
+            let exchange = index + 1;
+            let over = |text: &Option<String>, limit| {
+                text.as_deref().and_then(|text| over_limit(text, limit))
+            };
+            if let Some(chars) = over(&said.asked, MAX_EXCHANGE_ASKED_CHARS) {
+                return Err(OpenedConversationError::AskedTooLong { exchange, chars });
+            }
+            if let Some(chars) = over(&said.replied, MAX_EXCHANGE_REPLIED_CHARS) {
+                return Err(OpenedConversationError::RepliedTooLong { exchange, chars });
+            }
+        }
+        Ok(Self {
+            id,
+            exchanges,
+            has_more,
+        })
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn exchanges(&self) -> &[Exchange] {
+        &self.exchanges
+    }
+
+    pub fn has_more(&self) -> bool {
+        self.has_more
+    }
+}
+
+impl TryFrom<UncheckedOpenedConversation> for OpenedConversation {
+    type Error = OpenedConversationError;
+
+    fn try_from(unchecked: UncheckedOpenedConversation) -> Result<Self, Self::Error> {
+        Self::new(unchecked.id, unchecked.exchanges, unchecked.has_more)
+    }
+}
+
 fn alerts_unseen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
     match u8::deserialize(deserializer)? {
         count if count <= MAX_ALERTS_UNSEEN => Ok(count),
@@ -2553,6 +2826,9 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"memory_refused","reason":"The list is full. Forget something first."}
 /// {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],"has_more":false}
 /// {"type":"alerts_unseen","count":2}
+/// {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"has_more":false}
+/// {"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."}],"has_more":false}
+/// {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}
 /// {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr","text":"Palaces, markets and food.","picture":true}]}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -2569,8 +2845,8 @@ pub enum ToOrb {
     Level { level: Level, source: LevelSource },
     /// Opens a panel over the orb. Never `PanelName::Built`,
     /// `PanelName::Calendar`, `PanelName::Board`, `PanelName::Activity`,
-    /// `PanelName::Memory`, `PanelName::Alerts` or `PanelName::Search`: those
-    /// open with the message that carries their content.
+    /// `PanelName::Memory`, `PanelName::Alerts`, `PanelName::Conversations` or
+    /// `PanelName::Search`: those open with the message that carries their content.
     ShowPanel { panel: PanelName },
     /// Opens a built Panel over the orb, replacing any panel: its title and
     /// parts and the "show" in one message. `HidePanel` closes it.
@@ -2620,6 +2896,18 @@ pub enum ToOrb {
     AlertsUnseen {
         #[serde(deserialize_with = "alerts_unseen")]
         count: u8,
+    },
+    /// Opens the conversations page over the orb, replacing any panel, with the
+    /// list as it was when it was asked for. `HidePanel` closes it.
+    ShowConversations(ConversationsPanel),
+    /// Opens one conversation on the page that shows. It opens no page.
+    ShowConversation(OpenedConversation),
+    /// A conversation could not be opened: why, as a sentence. The list on the
+    /// screen stays.
+    ConversationRefused {
+        id: u64,
+        #[serde(deserialize_with = "refusal_reason::<_, MAX_CONVERSATION_REASON_CHARS>")]
+        reason: String,
     },
     /// Opens what a web search found over the orb, replacing any panel.
     /// `HidePanel` closes it. The pictures do not travel in this message: the UI
@@ -2679,7 +2967,9 @@ pub enum ToOrb {
 /// {"type":"open_panel","panel":"calendar_week"}
 /// {"type":"open_panel","panel":"activity"}
 /// {"type":"open_panel","panel":"alerts"}
+/// {"type":"open_panel","panel":"conversations"}
 /// {"type":"open_month","month":"2027-01"}
+/// {"type":"open_conversation","id":41}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
@@ -2708,6 +2998,10 @@ pub enum FromOrb {
     /// [`ToOrb::MonthRefused`] while the calendar shows, and not at all for a
     /// month that cannot be opened.
     OpenMonth { month: CalendarMonth },
+    /// Darren tapped a conversation on its page. Jarvis checks the id against his
+    /// own storage, and answers with [`ToOrb::ShowConversation`] or
+    /// [`ToOrb::ConversationRefused`] while the page shows.
+    OpenConversation { id: u64 },
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },
@@ -2770,6 +3064,8 @@ pub enum MenuPanel {
     Memory,
     /// What Jarvis told by himself (speaks-first 07).
     Alerts,
+    /// The past conversations (sessions 02).
+    Conversations,
 }
 
 fn refusal_reason<'de, D: serde::Deserializer<'de>, const LIMIT: usize>(

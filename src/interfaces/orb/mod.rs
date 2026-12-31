@@ -20,9 +20,9 @@
 //! or a timer message, without this module learning what the messages mean.
 //! Timers have their own routes ([`timers`]): the list goes out through the same
 //! `to_orb` queue, and a tap on a timer's Set, Don't or Cancel comes back as a
-//! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu, or a
-//! turn of the calendar, has its own queue too (`features::control::serve_menu`
-//! reads it), and so has a move or a tick on the work board
+//! [`TimerTaps`] item, so the panel loop never sees it. A tap on the menu or on a
+//! conversation, or a turn of the calendar, has its own queue too
+//! (`features::control::serve_menu` reads it), and so has a move or a tick on the work board
 //! (`features::control::serve_board`), a delete or an undo on the memory page
 //! (`features::control::serve_memory`) and a tap on the microphone button
 //! ([`wake_word`]).
@@ -88,7 +88,7 @@ const FROM_ORB_QUEUE: usize = 16;
 /// taps. When full, the newest are dropped: the row is still on the screen, and
 /// the orb must never be able to make Jarvis wait.
 const TIMER_QUEUE: usize = 8;
-/// Taps on the menu and turns of the calendar waiting to be handled. Each one
+/// Taps on the menu and on a conversation, and turns of the calendar, waiting to be handled. Each one
 /// replaces the one before, so they are taken at once; when full, the newest are
 /// dropped.
 const MENU_QUEUE: usize = 8;
@@ -161,7 +161,7 @@ impl Inbox {
     /// thing is already waiting; a closed one means nobody acts on it. Neither is
     /// the orb's problem.
     ///
-    /// Taps, menu taps, turns of the calendar, board changes, the memory page's
+    /// Taps, menu taps, turns of the calendar, taps on a conversation, board changes, the memory page's
     /// taps, the microphone button, a new conversation and the three timer messages
     /// are told apart from the rest, so a new kind of message from the orb reaches the handle
     /// without this module changing.
@@ -180,6 +180,9 @@ impl Inbox {
             }
             FromOrb::OpenMonth { month } => {
                 let _ = self.menu.try_send(MenuTap::Month(month));
+            }
+            FromOrb::OpenConversation { id } => {
+                let _ = self.menu.try_send(MenuTap::Conversation(id));
             }
             FromOrb::MoveCard { card, to } => {
                 let _ = self.board.try_send(BoardChange::Move { card, to });
@@ -219,7 +222,8 @@ pub(crate) struct OrbDoor {
     pub(crate) server: OrbServer,
     pub(crate) handle: OrbHandle,
     pub(crate) timers: TimerTaps,
-    /// Taps on the menu, turns of the calendar, and the Panel being left.
+    /// Taps on the menu and on a conversation, turns of the calendar, and the Panel
+    /// being left.
     pub(crate) menu: mpsc::Receiver<MenuTap>,
     /// Moves and ticks of the work board.
     pub(crate) board: mpsc::Receiver<BoardChange>,

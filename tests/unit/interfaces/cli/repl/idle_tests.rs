@@ -550,7 +550,6 @@ async fn facts_are_noted_before_the_conversation_is_titled_and_no_title_is_print
         answer("Miso the cat"),
     ]);
     let titling = titling(&harness, model.clone()).await;
-    let changes = harness.archive.titles_repository().changes();
     let memory = harness.memory(model.clone()).await;
     let (mut typing, mut input) = typed_input();
     let (sender, mut notices) = mpsc::unbounded_channel();
@@ -568,7 +567,7 @@ async fn facts_are_noted_before_the_conversation_is_titled_and_no_title_is_print
         &mut last_noted,
     );
     let driver = async {
-        while !changes.has_changed().expect("the sender lives") {
+        while untitled(&harness, &titling).await {
             tokio::task::yield_now().await;
         }
         typing.write_all(b"hello\n").await.expect("typing works");
@@ -593,7 +592,6 @@ async fn a_line_typed_during_the_title_run_drops_it_and_stores_nothing() {
     let model = SignallingModel::default();
     let started = Arc::clone(&model.started);
     let titling = titling(&harness, model).await;
-    let changes = harness.archive.titles_repository().changes();
     // Its noting finds no statement in a question, so no run comes before the title.
     let memory = harness.memory(MockCompletionModel::default()).await;
     let (mut typing, mut input) = typed_input();
@@ -623,7 +621,6 @@ async fn a_line_typed_during_the_title_run_drops_it_and_stores_nothing() {
     assert_eq!(warning, None, "a dropped run is not a failure");
     assert_eq!(title_and_failures(&harness), (None, 0));
     assert!(untitled(&harness, &titling).await);
-    assert!(!changes.has_changed().expect("the sender lives"));
 }
 
 #[tokio::test]
@@ -635,7 +632,6 @@ async fn dropping_the_whole_idle_read_during_the_title_run_stores_nothing() {
     let titling = titling(&harness, model).await;
     let current = titling.current;
     let titler = Arc::clone(&titling.titler);
-    let changes = harness.archive.titles_repository().changes();
     let memory = harness.memory(MockCompletionModel::default()).await;
     let (_typing, mut input) = typed_input();
     let (sender, _notices) = mpsc::unbounded_channel();
@@ -655,7 +651,6 @@ async fn dropping_the_whole_idle_read_during_the_title_run_stores_nothing() {
 
     assert_eq!(title_and_failures(&harness), (None, 0));
     assert!(untitled(&harness, &Titling { titler, current }).await);
-    assert!(!changes.has_changed().expect("the sender lives"));
 }
 
 #[tokio::test]

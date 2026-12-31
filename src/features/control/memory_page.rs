@@ -280,14 +280,19 @@ fn said_of(facts: usize) -> String {
 
 /// "One thing", "Two things" and so on, for one or more.
 pub(super) fn things(count: usize) -> String {
+    counted(count, "thing")
+}
+
+/// As [`things`], of whatever `one` of them is called.
+pub(super) fn counted(count: usize, one: &str) -> String {
     if count == 1 {
-        return "One thing".to_owned();
+        return format!("One {one}");
     }
     let word = count
         .checked_sub(2)
         .and_then(|index| COUNT_WORDS.get(index));
     let count = word.map_or_else(|| count.to_string(), |word| (*word).to_owned());
-    format!("{count} things")
+    format!("{count} {one}s")
 }
 
 #[cfg(test)]

@@ -180,7 +180,7 @@ fn answer(past: &PastAnswer, now: &Zoned) -> ActivityAnswer {
     }
 }
 
-/// The day and the time of an answer or an alert, in Jarvis's words.
+/// The day and the time of an answer, an alert or a conversation, in Jarvis's words.
 pub(super) fn when(at_unix_ms: i64, now: &Zoned) -> (String, String) {
     let Ok(at) = Timestamp::from_millisecond(at_unix_ms) else {
         return ("Unknown day".to_owned(), "Unknown time".to_owned());
@@ -268,14 +268,14 @@ fn code(run: &CodeRunReport) -> ActivityCode {
 
 /// What becomes of a line break.
 #[derive(Clone, Copy, PartialEq)]
-enum LineBreaks {
+pub(super) enum LineBreaks {
     Kept,
     Spaces,
 }
 
 /// `text` as the screen gets it: control characters as spaces, and at most
 /// `max_chars` characters, a longer one ending in an ellipsis within the limit.
-fn shown(text: &str, max_chars: usize, line_breaks: LineBreaks) -> String {
+pub(super) fn shown(text: &str, max_chars: usize, line_breaks: LineBreaks) -> String {
     let mut kept: String = text
         .chars()
         .take(max_chars)
