@@ -11,6 +11,10 @@ use crate::storage::StorageError;
 /// read of a whole request takes about this long.
 pub(super) const WARMUP_WAIT: Duration = Duration::from_secs(40);
 
+/// How long it is quiet before conversations are read ahead, so that he is not in the
+/// middle of a talk: a question then waits for what the server is reading.
+const READ_AHEAD_QUIET: Duration = Duration::from_secs(10);
+
 const READ_AHEAD_POLL: Duration = Duration::from_millis(500);
 
 /// Why no more conversations are read ahead. The messages hold nothing of one.
@@ -94,6 +98,7 @@ impl FactsWarmup<'_> {
         if !self.assistant.can_read_ahead() {
             return Ok(());
         }
+        tokio::time::sleep(READ_AHEAD_QUIET).await;
         if self.session.has_saved_prompts() && !self.assistant.has_saved_prompts().await {
             self.session.forget_saved_prompts();
         }

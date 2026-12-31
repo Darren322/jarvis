@@ -3125,7 +3125,7 @@ async fn a_conversation_is_read_ahead_beside_the_one_going_on_and_loaded_on_goin
     let store = crate::clients::prompt_store::PromptStore::new(&server.uri());
     let assistant = assistant.with_saved_prompts(store.expect("a local URL"));
     let (mut session, path, _earlier) =
-        with_an_earlier_conversation(&assistant, &["old question"]).await;
+        with_an_earlier_conversation(&assistant, &["older question", "old question"]).await;
     for _ in 0..2 {
         let next = session.next_to_read_ahead().await.expect("readable");
         let next = next.expect("the start, then the earlier one");
@@ -3142,12 +3142,13 @@ async fn a_conversation_is_read_ahead_beside_the_one_going_on_and_loaded_on_goin
 
     let asked = asked_of(&server).await;
     assert_eq!(
-        asked[1..],
+        asked[2..],
         [
             "/slots/1 action=restore start.bin",
             "1 \"Hello.\"",
             "/slots/1 action=save start.bin",
             "/slots/1 action=restore start.bin",
+            "1 \"older question\"",
             "1 \"old question\"",
             "/slots/1 action=save conversation-0.bin",
             "/slots/0 action=restore conversation-0.bin",

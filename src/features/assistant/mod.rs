@@ -197,6 +197,19 @@ impl CacheWarmup {
         self.facts = facts;
         self
     }
+
+    /// The same text as requests that each add one exchange, the last one being this.
+    fn into_steps(self) -> Vec<Self> {
+        let mut steps: Vec<Self> = (0..self.history.len())
+            .filter(|&at| matches!(self.history[at], Message::User { .. }))
+            .map(|at| {
+                Self::new(self.history[..at].to_vec(), self.history[at].clone())
+                    .with_facts(self.facts.clone())
+            })
+            .collect();
+        steps.push(self);
+        steps
+    }
 }
 
 /// One bounded piece of visible assistant text from the native Rig stream.
@@ -477,7 +490,9 @@ impl Assistant {
     }
 
     /// Has the model server read what `warmup` holds and save it as `save_as`. As
-    /// [`Self::warm_cache`], but beside the conversation.
+    /// [`Self::warm_cache`], but beside the conversation, and one exchange at a time:
+    /// the server ends what it has begun before it takes a question, and a whole
+    /// conversation held one up for 12 s (on the Pi, 2027-01-01).
     pub(crate) fn read_ahead(
         &self,
         warmup: CacheWarmup,
@@ -485,11 +500,16 @@ impl Assistant {
     ) -> impl Future<Output = Result<(), ReadAheadError>> + Send + 'static {
         // All of them begin alike, and a chore has pushed that out of this slot.
         let loading = self.loading(Some(SavedPrompt::Start), ServerSlot::Side);
-        let reading = self.reading(warmup, ServerSlot::Side);
+        let steps = warmup.into_steps().into_iter();
+        let readings: Vec<_> = steps
+            .map(|step| self.reading(step, ServerSlot::Side))
+            .collect();
         let saving = self.saving(save_as, ServerSlot::Side);
         async move {
             let _ = loading.await;
-            reading.await?;
+            for reading in readings {
+                reading.await?;
+            }
             Ok(saving.await?)
         }
     }
