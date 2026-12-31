@@ -20,10 +20,11 @@ use crate::features::{
     state::AssistantState,
     wake_word::{CallRecording, Came, NextStep},
 };
-use crate::interfaces::cli::input::{
-    InputLine, InputReader, InputRejection, Taps, read_input_line,
-};
+use crate::interfaces::cli::input::{InputLine, InputReader, InputRejection, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
+
+use super::new_conversation_line;
+use super::taps::{Pressed, ScreenTaps};
 
 /// Shown when `/listen` is used without the three speech-to-text settings.
 pub(super) const NOT_CONFIGURED: &str = "Voice input is not configured. Set JARVIS_STT_BASE_URL, JARVIS_STT_MODEL and JARVIS_CAPTURE_DEVICE to enable /listen.";
@@ -51,7 +52,8 @@ pub(super) enum ListenEnd {
     /// The transcript, to be handled exactly like a typed line. The state is still
     /// `Transcribing`; whatever handles the line moves it on.
     Heard(InputLine),
-    /// The user typed something else; handle it as the next input.
+    /// The user typed something else, or tapped "New conversation"; handle it as the
+    /// next input.
     Interrupted(InputLine),
     /// A call's recording in which no speech started in time: dropped, nothing
     /// transcribed, the state still `Listening`.
@@ -66,7 +68,7 @@ pub(super) enum ListenEnd {
 pub(super) async fn listen<R, P>(
     listener: &Listener,
     input: &mut InputReader<R>,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
     presenter: &mut P,
     stop: ListenStop,
 ) -> io::Result<ListenEnd>
@@ -158,7 +160,12 @@ where
                     return Ok(ListenEnd::Interrupted(other));
                 }
             },
-            _tap = taps.next() => {
+            pressed = taps.next() => {
+                if pressed == Pressed::NewConversation {
+                    drop(listening);
+                    presenter.state(AssistantState::Idle)?;
+                    return Ok(ListenEnd::Interrupted(new_conversation_line()));
+                }
                 let state = if is_transcribing {
                     AssistantState::Transcribing
                 } else {
@@ -247,7 +254,7 @@ pub(super) enum CallEnd {
 pub(super) async fn hear_call<R, P>(
     listener: &Listener,
     input: &mut InputReader<R>,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
     presenter: &mut P,
     recording: CallRecording,
 ) -> io::Result<CallEnd>

@@ -1,6 +1,5 @@
 use std::{future::Future, io, mem, pin::Pin, time::Duration};
 
-use futures_util::FutureExt;
 use orb_protocol::BuiltPanel;
 use tokio::io::AsyncBufRead;
 
@@ -28,7 +27,7 @@ use crate::features::{
 };
 use crate::interfaces::cli::diagnostics::{format_first_audio, print_notices};
 use crate::interfaces::cli::input::{
-    Announced, Announcements, InputLine, InputReader, Taps, read_input_line,
+    Announced, Announcements, InputLine, InputReader, read_input_line,
 };
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{Speaker, StorageError, TurnId};
@@ -38,6 +37,7 @@ mod code_question;
 mod idle;
 mod listen;
 mod speech;
+mod taps;
 mod turn;
 mod warmup;
 
@@ -45,6 +45,8 @@ use code_question::run_code_question;
 use idle::read_line_during_idle_work;
 use listen::{CallEnd, ListenEnd, ListenStop, NOT_CONFIGURED, hear_call, listen};
 use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, speak_lines};
+use taps::Pressed;
+pub(crate) use taps::ScreenTaps;
 use turn::{FILLER_LINES, NextSearch, PromptEnd, PromptRequest, pending, run_prompt};
 use warmup::WarmupTask;
 
@@ -61,7 +63,7 @@ type InputFuture<'a> = Pin<Box<dyn Future<Output = io::Result<InputLine>> + 'a>>
 
 /// Runs the REPL until the input ends or the user exits.
 ///
-/// `taps` is a second input source beside the typed line (see [`Taps`]); pass
+/// `taps` is a second input source beside the typed line (see [`ScreenTaps`]); pass
 /// `Taps::none()` for a keyboard-only session. `announcements` are lines from
 /// background features, shown and said while idle (see [`Announcements`]).
 /// `timers`, when given, answers "yes" and "no" for a proposed timer and says its
@@ -86,7 +88,7 @@ pub(crate) async fn run_input_loop<R, S, P>(
     memory: Option<&MemoryService>,
     speech: &mut Option<S>,
     input: &mut R,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     presenter: &mut P,
@@ -111,7 +113,7 @@ where
         memory,
         speech,
         input,
-        taps,
+        taps.into(),
         announcements,
         startup_warmup,
         presenter,
@@ -147,7 +149,7 @@ async fn run_input_loop_inner<R, S, P>(
     memory: Option<&MemoryService>,
     speech: &mut Option<S>,
     input: &mut R,
-    mut taps: Taps,
+    mut taps: ScreenTaps,
     mut announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     presenter: &mut P,
@@ -178,8 +180,9 @@ where
     // A line was handed over (a transcript, or a line typed over speech) and the state is
     // not yet `Idle`; whatever handles the line moves it on.
     let mut state_awaiting_idle = false;
-    // A tap ended an answer or its speech; the loop listens instead of reading a line.
-    let mut listen_due = false;
+    // What ended an answer or its speech on the screen; the loop acts on it instead of
+    // reading a line.
+    let mut pressed: Option<Pressed> = None;
     // The sentence Darren was asked about searching for (web-search 03).
     let mut waiting_search: Option<WaitingSearch> = None;
     // A search the model promised and did not make, made before anything is read.
@@ -193,21 +196,31 @@ where
     }
 
     loop {
-        if !prompt_is_visible && next_input.is_none() && !listen_due && promised_search.is_none() {
+        if !prompt_is_visible
+            && next_input.is_none()
+            && pressed.is_none()
+            && promised_search.is_none()
+        {
             if mem::take(&mut state_awaiting_idle) {
                 // The handed-over line was a command that reports no state of its own.
                 presenter.state(AssistantState::Idle)?;
             }
             presenter.prompt()?;
         }
-        let wake = if let Some(line) = next_input.take() {
+        let wake = if let Some(pressed) = pressed.take() {
+            let prompt_on_screen = prompt_is_visible;
+            match pressed {
+                Pressed::Orb => Wake::Tap { prompt_on_screen },
+                Pressed::NewConversation => {
+                    // The state is still that of what it ended.
+                    state_awaiting_idle = true;
+                    Wake::NewConversation { prompt_on_screen }
+                }
+            }
+        } else if let Some(line) = next_input.take() {
             Wake::Line(line, None)
         } else if let Some(sentence) = promised_search.take() {
             Wake::PromisedSearch(sentence)
-        } else if mem::take(&mut listen_due) {
-            Wake::Tap {
-                prompt_on_screen: prompt_is_visible,
-            }
         } else {
             let with_idle_work = mem::take(&mut idle_work_due);
             let read = async {
@@ -230,13 +243,16 @@ where
                     let (line, memory_warning) = read?;
                     Wake::Line(line, memory_warning)
                 }
-                _tap = taps.next() => match tap_action(AssistantState::Idle) {
-                    TapAction::Listen => Wake::Tap { prompt_on_screen: true },
-                    // Only `Listen` belongs to the idle state.
-                    TapAction::SendNow
-                    | TapAction::Ignore
-                    | TapAction::DropAnswerThenListen
-                    | TapAction::StopSpeakingThenListen => continue,
+                pressed = taps.next() => match pressed {
+                    Pressed::NewConversation => Wake::NewConversation { prompt_on_screen: true },
+                    Pressed::Orb => match tap_action(AssistantState::Idle) {
+                        TapAction::Listen => Wake::Tap { prompt_on_screen: true },
+                        // Only `Listen` belongs to the idle state.
+                        TapAction::SendNow
+                        | TapAction::Ignore
+                        | TapAction::DropAnswerThenListen
+                        | TapAction::StopSpeakingThenListen => continue,
+                    },
                 },
                 announced = announcements.next() => match announced {
                     Announced::ByHimself(notice) => {
@@ -271,6 +287,12 @@ where
         let mut own = None;
         let (line, memory_warning) = match wake {
             Wake::Line(line, memory_warning) => (line, memory_warning),
+            Wake::NewConversation { prompt_on_screen } => {
+                if prompt_on_screen {
+                    println!();
+                }
+                (new_conversation_line(), None)
+            }
             Wake::Reminder(prompt) => {
                 // Only the idle read takes one, so the prompt line is open: end it.
                 println!();
@@ -490,7 +512,7 @@ where
                     memory_control.focus_on_turn(end.current_source_id);
                 }
                 prompt_is_visible = false;
-                listen_due = end.listen_next;
+                pressed = end.pressed;
                 if let Some(outcome) = end.speech {
                     settle_spoken(
                         outcome,
@@ -767,6 +789,16 @@ where
                         }
                         reset_conversation(session, &mut warmup, &mut memory_control).await;
                         println!("Conversation context reset.");
+                        tell(
+                            None,
+                            FRESH_START,
+                            panels,
+                            presenter,
+                            speech,
+                            &mut speech_available,
+                        )
+                        .await?;
+                        idle_work_due = true;
                     }
                     Command::Memory(MemoryCommand::Facts) => {
                         let facts = session.facts_repository();
@@ -852,7 +884,7 @@ where
                             speech_available = false;
                         }
                         prompt_is_visible = end.prompt_shown;
-                        listen_due = end.listen_next;
+                        pressed = end.pressed;
                         state_awaiting_idle = end.next_input.is_some();
                         next_input = end.next_input;
                         idle_work_due = true;
@@ -929,7 +961,7 @@ where
                             memory_control.focus_on_turn(end.current_source_id);
                         }
                         prompt_is_visible = false;
-                        listen_due = end.listen_next;
+                        pressed = end.pressed;
                         if let Some(outcome) = end.speech {
                             settle_spoken(
                                 outcome,
@@ -955,7 +987,7 @@ where
 
 /// Whether the answer ran to its end with nothing from Darren in the way.
 fn was_heard_out(end: &PromptEnd) -> bool {
-    !end.listen_next
+    end.pressed.is_none()
         && end
             .speech
             .as_ref()
@@ -1080,9 +1112,10 @@ where
     Ok(())
 }
 
-/// Ends the conversation: the single path for `/reset` and the quiet reset, so
-/// they cannot drift apart. The archive and the memories stay; a failure to open
-/// the next archive session is a warning and the conversation goes on without one.
+/// Ends the conversation: the single path for `/reset`, however it was asked for,
+/// and the quiet reset, so they cannot drift apart. The archive and the memories
+/// stay; a failure to open the next archive session is a warning and the
+/// conversation goes on without one.
 async fn reset_conversation(
     session: &mut ConversationSession,
     warmup: &mut WarmupTask,
@@ -1240,6 +1273,11 @@ enum Wake {
         /// Whether an open prompt line is on screen and must be ended first.
         prompt_on_screen: bool,
     },
+    /// The menu's "New conversation".
+    NewConversation {
+        /// As for a tap.
+        prompt_on_screen: bool,
+    },
     /// A background feature's line, shown and said while idle.
     Announcement(Notice),
     /// A timer ended: its reminder prompt, run with no tools (timers D6).
@@ -1252,6 +1290,12 @@ enum Wake {
     Unasked(Telling),
     /// The name was said (wake-word).
     Call(NameHeard),
+}
+
+/// The line that starts a new conversation, for a tap that asks for one: it goes the
+/// way of the typed and the spoken request.
+fn new_conversation_line() -> InputLine {
+    InputLine::Prompt("/reset".to_owned())
 }
 
 /// The speech output, unless speech has been given up for this session.
@@ -1272,7 +1316,7 @@ async fn morning_summary_first<S, P>(
     presenter: &mut P,
     speech: &mut Option<S>,
     speech_available: &mut bool,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
 ) -> io::Result<()>
 where
     S: SpeechControl,
@@ -1305,9 +1349,12 @@ where
     .await?;
     // A tap meanwhile would end the recording as soon as it began. Typed input
     // waits in the reader, and listening reads it.
-    while taps.next().now_or_never().is_some() {}
+    taps.forget_orb_taps();
     Ok(())
 }
+
+/// Said when a new conversation was asked for.
+const FRESH_START: &str = "A fresh start, sir.";
 
 /// Said to a request for the summary when there is nothing to make it from.
 const NO_SUMMARY: &str = "I have no summary to give right now, sir.";
@@ -1339,7 +1386,7 @@ async fn listen_once<R, S, P>(
     listener: &Listener,
     speech: Option<&mut S>,
     input: &mut InputReader<R>,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
     presenter: &mut P,
     stop: ListenStop,
     state_awaiting_idle: &mut bool,

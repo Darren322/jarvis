@@ -38,7 +38,7 @@ pub(crate) use command::{Command, MemoryCommand, after_the_name, from_the_name, 
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;
 pub(crate) use memory_page::{MemoryTouch, serve_memory, show_memory};
-pub(crate) use menu::{MenuTap, serve_menu};
+pub(crate) use menu::{MenuTap, NewConversation, serve_menu};
 pub(crate) use name::listen_for_name;
 pub(crate) use online::{CloudFeatures, online};
 pub(crate) use panel::{close_panel, show_panel, what_is_shown};

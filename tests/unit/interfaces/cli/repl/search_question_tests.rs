@@ -176,10 +176,11 @@ async fn a_name_alone_asks_nothing_while_no_search_is_wanted() {
 #[tokio::test]
 async fn anything_but_a_yes_drops_the_search() {
     // (lines after the question, model runs they make)
-    let cases: [(&[&str], usize); 4] = [
+    let cases: [(&[&str], usize); 5] = [
         (&["no", "yes"], 1),
         (&["Tell me a joke", "yes"], 2),
         (&["/reset", "yes"], 1),
+        (&["Start over.", "yes"], 1),
         (&["/help", "yes"], 1),
     ];
     for (lines, runs) in cases {

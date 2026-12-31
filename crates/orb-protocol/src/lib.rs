@@ -2701,6 +2701,9 @@ pub enum FromOrb {
     /// Darren tapped a Panel on the menu (panel-touch 01). Jarvis reads its
     /// content and opens it, so the UI shows nothing until it is told to.
     OpenPanel { panel: MenuPanel },
+    /// Darren tapped "New conversation" on the menu. Jarvis ends the one there is
+    /// and says so; nothing comes back.
+    NewConversation {},
     /// Darren turned to another month. Answered with [`ToOrb::ShowMonth`] or
     /// [`ToOrb::MonthRefused`] while the calendar shows, and not at all for a
     /// month that cannot be opened.

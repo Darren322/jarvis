@@ -255,7 +255,7 @@ async fn run_request(
     reader: DuplexStream,
     mut writer: Option<DuplexStream>,
     typed: &[u8],
-    mut taps: Taps,
+    taps: Taps,
     (recall, filler): (RecallMode, Option<&'static str>),
 ) -> (Run, i64, Vec<rig_core::completion::CompletionRequest>) {
     let model = MockCompletionModel::from_stream_turns([model_turn]);
@@ -288,7 +288,7 @@ async fn run_request(
         None,
         &mut presenter,
         &mut input,
-        &mut taps,
+        &mut taps.into(),
         speech.as_mut(),
         &mut WarmupTask::default(),
         PromptRequest {
@@ -656,7 +656,7 @@ async fn a_terminal_failure_mid_stream_cancels_speech_and_stops_the_run() {
         None,
         &mut presenter,
         &mut input,
-        &mut Taps::none(),
+        &mut Taps::none().into(),
         Some(&mut speech),
         &mut WarmupTask::default(),
         PromptRequest {
@@ -687,7 +687,7 @@ async fn a_tap_while_thinking_drops_the_answer_and_nothing_is_archived() {
     assert!(!events.iter().any(|event| event.starts_with("delta:")));
     // No `Idle`: listening reports the next state.
     assert_eq!(states(&events), ["Thinking"]);
-    assert!(run.end.listen_next);
+    assert_eq!(run.end.pressed, Some(Pressed::Orb));
     assert!(!run.end.succeeded);
     assert_eq!(run.end.current_source_id, None);
     assert!(!run.end.prompt_shown);
@@ -709,7 +709,7 @@ async fn a_tap_before_the_voice_starts_drops_the_answer_and_cancels_speech() {
         SpeechWait::Tapped { cleanup_ok: true }
     ));
     assert_eq!(run.speech.expect("speech").cancel_calls, 1);
-    assert!(run.end.listen_next);
+    assert_eq!(run.end.pressed, Some(Pressed::Orb));
     assert!(!run.end.succeeded);
     assert_eq!(archived_turns, 0);
 }
@@ -731,7 +731,7 @@ async fn a_tap_while_speaking_a_finished_answer_stops_the_voice_and_keeps_the_an
         SpeechWait::Tapped { cleanup_ok: true }
     ));
     assert_eq!(run.speech.expect("speech").cancel_calls, 1);
-    assert!(run.end.listen_next);
+    assert_eq!(run.end.pressed, Some(Pressed::Orb));
     assert!(run.end.succeeded);
     assert!(run.end.prompt_shown);
     assert_eq!(archived_turns, 1);
@@ -753,7 +753,7 @@ async fn an_answer_dropped_by_a_tap_mid_speech_is_archived_only_if_it_had_finish
     assert_ne!(completed, dropped, "{events:?}");
     assert_eq!(run.end.succeeded, completed);
     assert_eq!(archived_turns, i64::from(completed));
-    assert!(run.end.listen_next);
+    assert_eq!(run.end.pressed, Some(Pressed::Orb));
     assert!(matches!(
         wait(&run),
         SpeechWait::Tapped { cleanup_ok: true }
@@ -764,7 +764,7 @@ async fn an_answer_dropped_by_a_tap_mid_speech_is_archived_only_if_it_had_finish
 #[tokio::test]
 async fn without_a_touch_front_end_a_prompt_never_asks_to_listen() {
     let run = run_with_input(answer_turn(), |_| None, "").await;
-    assert!(!run.end.listen_next);
+    assert_eq!(run.end.pressed, None);
     assert!(run.end.succeeded);
 }
 
@@ -961,7 +961,7 @@ async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_s
         fail_on_delta: false,
     };
     let mut warmup = WarmupTask::default();
-    let mut taps = Taps::none();
+    let mut taps = Taps::none().into();
     let mut ask = async |warmup: &mut WarmupTask| {
         let end = run_prompt(
             &assistant,
@@ -1182,7 +1182,7 @@ async fn search_run(
         None,
         &mut presenter,
         &mut input,
-        &mut Taps::none(),
+        &mut Taps::none().into(),
         None::<&mut ScriptedSpeech>,
         &mut WarmupTask::default(),
         PromptRequest {

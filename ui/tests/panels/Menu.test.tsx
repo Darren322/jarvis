@@ -184,6 +184,32 @@ describe('the menu', () => {
   });
 });
 
+describe('a new conversation', () => {
+  const NEW_CONVERSATION = '{"type":"new_conversation"}';
+  const newConversation = () => get('.menu-new') as HTMLButtonElement;
+
+  test('is asked for once by a double tap, leaves the Panel, and the menu goes', async () => {
+    await connect();
+    await receive(SHOW.Stats);
+    await openMenu();
+    expect(newConversation().textContent).toBe('New conversation');
+    await tap(newConversation());
+    await pass(QUICK);
+    await tap(newConversation());
+    expect([sent(), isOpen()]).toEqual([[NEW_CONVERSATION], true]);
+    await pass(SETTLED);
+    expect([sent(), link.shownPanel, isOpen()]).toEqual([[NEW_CONVERSATION], 'stats', false]);
+  });
+
+  test('cannot be asked for while Jarvis is away', async () => {
+    await connect();
+    await drop();
+    await openMenu();
+    expect(newConversation().disabled).toBe(true);
+    expect(link.newConversation()).toBe(false);
+  });
+});
+
 describe('how many alerts are not seen', () => {
   const UNSEEN = (count: number) => `{"type":"alerts_unseen","count":${count}}`;
   /** The entry of the alerts, always the last: what it shows, and its name for a screen reader. */

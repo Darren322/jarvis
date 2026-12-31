@@ -41,6 +41,7 @@
  * The UI to Jarvis (FromOrb):
  *   {"type":"tap"}
  *   {"type":"open_panel","panel":"board"}   (also "stats", "camera", "activity", "memory", "alerts", "calendar" and "calendar_week")
+ *   {"type":"new_conversation"}
  *   {"type":"open_month","month":"2027-01"}
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
@@ -527,6 +528,7 @@ export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | 
 export type FromOrb =
   | { readonly type: 'tap' }
   | { readonly type: 'open_panel'; readonly panel: MenuPanel }
+  | { readonly type: 'new_conversation' }
   | { readonly type: 'open_month'; readonly month: string }
   | { readonly type: 'panel_closed' }
   | { readonly type: 'panel_touched' }

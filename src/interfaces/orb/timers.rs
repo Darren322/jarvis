@@ -91,6 +91,7 @@ fn timer_tap(message: FromOrb) -> Option<TimerTap> {
         | FromOrb::PanelTouched {}
         | FromOrb::OpenPanel { .. }
         | FromOrb::OpenMonth { .. }
+        | FromOrb::NewConversation {}
         | FromOrb::MoveCard { .. }
         | FromOrb::TickCheck { .. }
         | FromOrb::ForgetFact { .. }

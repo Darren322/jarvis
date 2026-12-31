@@ -86,6 +86,7 @@ async fn serving_both<T>(
         board: _board_changes,
         memory: _memory_touches,
         wake_word: _wake_word_taps,
+        new_conversation: _new_conversations,
     } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
         states: &states,
@@ -608,6 +609,7 @@ struct Queues {
     board: mpsc::Receiver<BoardChange>,
     memory: mpsc::Receiver<MemoryTouch>,
     wake_word: mpsc::Receiver<WakeWordSwitch>,
+    new_conversation: mpsc::Receiver<NewConversation>,
     events: mpsc::Receiver<FromOrb>,
 }
 
@@ -618,6 +620,7 @@ fn inbox() -> (Inbox, Queues) {
     let (board, board_queue) = mpsc::channel(BOARD_QUEUE);
     let (memory, memory_queue) = mpsc::channel(MEMORY_QUEUE);
     let (wake_word, wake_word_queue) = mpsc::channel(WAKE_WORD_QUEUE);
+    let (new_conversation, new_conversation_queue) = mpsc::channel(NEW_CONVERSATION_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
         Inbox {
@@ -627,6 +630,7 @@ fn inbox() -> (Inbox, Queues) {
             board,
             memory,
             wake_word,
+            new_conversation,
             events,
         },
         Queues {
@@ -636,6 +640,7 @@ fn inbox() -> (Inbox, Queues) {
             board: board_queue,
             memory: memory_queue,
             wake_word: wake_word_queue,
+            new_conversation: new_conversation_queue,
             events: event_queue,
         },
     )
@@ -828,6 +833,19 @@ fn the_microphone_button_goes_to_its_own_queue_which_drops_the_newest_when_full(
     assert!(queues.taps.try_recv().is_err() && queues.timers.try_recv().is_err());
     assert!(queues.menu.try_recv().is_err() && queues.events.try_recv().is_err());
     assert!(queues.board.try_recv().is_err());
+}
+
+#[test]
+fn a_new_conversation_goes_to_its_own_queue_where_one_may_wait() {
+    let (inbox, mut queues) = inbox();
+
+    inbox.deliver(FromOrb::NewConversation {});
+    inbox.deliver(FromOrb::NewConversation {});
+
+    assert_eq!(queues.new_conversation.try_recv(), Ok(NewConversation));
+    assert!(queues.new_conversation.try_recv().is_err());
+    assert!(queues.taps.try_recv().is_err() && queues.menu.try_recv().is_err());
+    assert!(queues.events.try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]

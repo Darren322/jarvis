@@ -53,7 +53,7 @@ use crate::features::{
 use crate::interfaces::cli::{
     input::{Announcements, Taps},
     presentation::{StatePublishing, TerminalPresenter},
-    repl::run_input_loop,
+    repl::{ScreenTaps, run_input_loop},
 };
 use crate::interfaces::orb::{
     OrbDoor, OrbFeeds, OrbServer, TAP_QUEUE, publish_timers, serve_wake_word,
@@ -276,25 +276,39 @@ impl App {
         let states = StateFeed::new();
         let (mic_levels, mic_level) = watch::channel(0.0);
         let (tap_sender, tap_receiver) = mpsc::channel(TAP_QUEUE);
-        let (orb, orb_handle, timer_taps, menu_taps, board_changes, memory_touches, wake_word_taps) =
-            match self.open_orb() {
-                Some(door) => (
-                    Some(door.server),
-                    Some(door.handle),
-                    Some(door.timers),
-                    Some(door.menu),
-                    Some(door.board),
-                    Some(door.memory),
-                    Some(door.wake_word),
-                ),
-                None => (None, None, None, None, None, None, None),
-            };
+        let (
+            orb,
+            orb_handle,
+            timer_taps,
+            menu_taps,
+            board_changes,
+            memory_touches,
+            wake_word_taps,
+            taps,
+        ) = match self.open_orb() {
+            Some(door) => (
+                Some(door.server),
+                Some(door.handle),
+                Some(door.timers),
+                Some(door.menu),
+                Some(door.board),
+                Some(door.memory),
+                Some(door.wake_word),
+                ScreenTaps::new(Taps::new(tap_receiver), door.new_conversation),
+            ),
+            None => (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Taps::none().into(),
+            ),
+        };
         // The terminal, the menu and the screen's changes work on one board.
         let board = Board::new(self.board_config.dir.clone(), session.board_repository());
-        let taps = match orb {
-            Some(_) => Taps::new(tap_receiver),
-            None => Taps::none(),
-        };
         let (camera, camera_feed) = Camera::new(CAMERA_PROGRAM, self.panels.clone());
         let (pictures, picture_feed) =
             SearchPictures::new(self.picture_client.clone(), &self.panels);

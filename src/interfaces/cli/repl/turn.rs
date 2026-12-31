@@ -17,7 +17,7 @@ use crate::features::{
 use crate::interfaces::cli::diagnostics::{
     print_run_diagnostics, report_turn_warnings, safe_error_message,
 };
-use crate::interfaces::cli::input::{InputLine, InputReader, Taps, read_input_line};
+use crate::interfaces::cli::input::{InputLine, InputReader, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{SourceId, TimerId, TimerState, TurnId};
 use crate::tools::web_search::HeldSearch;
@@ -27,6 +27,7 @@ use super::speech::{
     ChunkFeed, SpeechControl, SpeechExit, SpeechWait, SpokenAnswer, SpokenOutcome, playback_signal,
     settle_speech,
 };
+use super::taps::{Pressed, ScreenTaps};
 use super::warmup::WarmupTask;
 
 /// Text deltas the model run may have buffered ahead of the terminal.
@@ -200,20 +201,23 @@ pub(super) struct PromptEnd {
     pub(super) turn_id: Option<TurnId>,
     /// How speech ended; `None` when this answer was not spoken.
     pub(super) speech: Option<SpokenOutcome>,
-    /// A tap ended this prompt, so the loop listens next. The state is left where it
-    /// was; listening reports the next one.
-    pub(super) listen_next: bool,
+    /// What ended this prompt on the screen; the loop acts on it next. The state is
+    /// left where it was.
+    pub(super) pressed: Option<Pressed>,
     /// Whether the prompt is already on screen below the answer.
     pub(super) prompt_shown: bool,
     pub(super) search: NextSearch,
 }
 
-/// Whether a tap in `state` ends the prompt that is running. Only `Thinking` and
+/// Whether `pressed` in `state` ends the prompt that is running. Only `Thinking` and
 /// `Speaking` occur while one runs.
-fn tap_ends_prompt(state: AssistantState) -> bool {
-    match tap_action(state) {
-        TapAction::DropAnswerThenListen | TapAction::StopSpeakingThenListen => true,
-        TapAction::Listen | TapAction::SendNow | TapAction::Ignore => false,
+fn ends_prompt(pressed: Pressed, state: AssistantState) -> bool {
+    match pressed {
+        Pressed::NewConversation => true,
+        Pressed::Orb => match tap_action(state) {
+            TapAction::DropAnswerThenListen | TapAction::StopSpeakingThenListen => true,
+            TapAction::Listen | TapAction::SendNow | TapAction::Ignore => false,
+        },
     }
 }
 
@@ -292,7 +296,8 @@ impl TextStream<'_> {
 /// A tap can (spec D7). While the answer is still being written, a tap drops the
 /// model run: nothing of it is archived or added to the history, and the voice
 /// stops with it. Once the text is complete, a tap only stops the voice. Either
-/// way the loop listens next (`PromptEnd::listen_next`). A tap that lands after the
+/// way the loop listens next (`PromptEnd::pressed`). The menu's "New conversation"
+/// ends the prompt just so, and the loop resets instead. A tap that lands after the
 /// model has ended but before its turn is stored comes too late to drop anything:
 /// that answer is kept whole (see `TextStream::is_storing`), so an answer is never
 /// stored without also being shown and added to the history.
@@ -310,7 +315,7 @@ pub(super) async fn run_prompt<R, S, P>(
     memory: Option<&MemoryService>,
     presenter: &mut P,
     input: &mut InputReader<R>,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
     speech: Option<&mut S>,
     warmup: &mut WarmupTask,
     request: PromptRequest<'_>,
@@ -384,6 +389,7 @@ where
     let mut finished: Option<FinishedTurn> = None;
     let mut spoken = None;
     let mut prompt_shown = false;
+    let mut ended_by = None;
 
     if let Some(speech) = speech {
         let mut answer = SpokenAnswer::start(&mut *speech);
@@ -395,7 +401,7 @@ where
 
         enum Event<E> {
             Input(io::Result<InputLine>),
-            Tap,
+            Pressed(Pressed),
             PlaybackStarted(bool),
             Speech(Result<(), E>),
             Text(StreamItem),
@@ -405,7 +411,7 @@ where
             let event = tokio::select! {
                 biased;
                 line = input_future.as_mut() => Event::Input(line),
-                _tap = taps.next() => Event::Tap,
+                pressed = taps.next() => Event::Pressed(pressed),
                 signalled = playback_signal(&mut answer.started), if answer.started.is_some() => {
                     Event::PlaybackStarted(signalled)
                 }
@@ -423,14 +429,15 @@ where
                     }
                 }
                 Event::Speech(result) => break SpeechExit::Finished(result),
-                Event::Tap => {
+                Event::Pressed(pressed) => {
                     // `Speaking` is shown from the first audio; until then it is `Thinking`.
                     let state = if answer.first_audio.is_some() {
                         AssistantState::Speaking
                     } else {
                         AssistantState::Thinking
                     };
-                    if tap_ends_prompt(state) {
+                    if ends_prompt(pressed, state) {
+                        ended_by = Some(pressed);
                         break SpeechExit::Tapped;
                     }
                 }
@@ -532,7 +539,7 @@ where
                         current_source_id: end.current_source_id,
                         turn_id: end.turn_id,
                         speech: spoken,
-                        listen_next: true,
+                        pressed: ended_by,
                         prompt_shown,
                         search: proposal.next_search(),
                     });
@@ -564,38 +571,39 @@ where
         None => loop {
             let item = tokio::select! {
                 biased;
-                _tap = taps.next() => None,
-                item = text.next() => Some(item),
+                pressed = taps.next() => Err(pressed),
+                item = text.next() => Ok(item),
             };
-            let Some(item) = item else {
-                if !tap_ends_prompt(AssistantState::Thinking) {
-                    continue;
+            let item = match item {
+                Ok(item) => item,
+                Err(pressed) if !ends_prompt(pressed, AssistantState::Thinking) => continue,
+                Err(pressed) => {
+                    let end = if text.is_storing() {
+                        text.land(
+                            presenter,
+                            &mut proposal,
+                            Warming {
+                                assistant,
+                                task: &mut *warmup,
+                            },
+                        )
+                        .await?
+                    } else {
+                        // Dropped mid-run: never archived, and the history is untouched.
+                        drop(text);
+                        presenter.failed(ANSWER_DROPPED)?;
+                        FinishedTurn::DROPPED
+                    };
+                    return Ok(PromptEnd {
+                        succeeded: end.succeeded,
+                        current_source_id: end.current_source_id,
+                        turn_id: end.turn_id,
+                        speech: spoken,
+                        pressed: Some(pressed),
+                        prompt_shown: false,
+                        search: proposal.next_search(),
+                    });
                 }
-                let end = if text.is_storing() {
-                    text.land(
-                        presenter,
-                        &mut proposal,
-                        Warming {
-                            assistant,
-                            task: &mut *warmup,
-                        },
-                    )
-                    .await?
-                } else {
-                    // Dropped mid-run: never archived, and the history is untouched.
-                    drop(text);
-                    presenter.failed(ANSWER_DROPPED)?;
-                    FinishedTurn::DROPPED
-                };
-                return Ok(PromptEnd {
-                    succeeded: end.succeeded,
-                    current_source_id: end.current_source_id,
-                    turn_id: end.turn_id,
-                    speech: spoken,
-                    listen_next: true,
-                    prompt_shown: false,
-                    search: proposal.next_search(),
-                });
             };
             match item {
                 StreamItem::Delta(delta) => {
@@ -647,7 +655,7 @@ where
         current_source_id: end.current_source_id,
         turn_id: end.turn_id,
         speech: spoken,
-        listen_next: false,
+        pressed: None,
         prompt_shown,
         search: proposal.next_search(),
     })

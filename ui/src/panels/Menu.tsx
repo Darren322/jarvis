@@ -3,13 +3,15 @@ import type { PanelSource } from '../link/link';
 import type { MenuPanel, PanelName } from '../link/protocol';
 import { prefersReducedMotion } from '../motion';
 import { animationFrames, type FrameScheduler } from '../orb/Orb';
-import { SIDEBAR_EDGE, SIDEBAR_HANDLE, SIDEBAR_TOP, SIDEBAR_WIDTH } from './layout';
+import { SIDEBAR_EDGE, SIDEBAR_HANDLE, SIDEBAR_TOP, SIDEBAR_WIDTH, WAKE_WORD_BOX } from './layout';
 import { PANEL_COLOR_STYLE } from './palette';
 import { ScrollArea } from './ScrollArea';
 import { Sidebar } from './sidebar';
 import './menu.css';
 
 type Entry = MenuPanel | 'home';
+/** What a tap in the sidebar can ask for. */
+type Choice = Entry | 'new_conversation';
 
 const ENTRIES: readonly { readonly entry: Entry; readonly name: string }[] = [
   { entry: 'home', name: 'Home' },
@@ -38,7 +40,7 @@ type SidebarState =
   /** Under a finger, wherever it came from. */
   | { readonly kind: 'dragged' }
   /** In, or on its way in, since the last tap on it. It goes by itself once what was `chosen` is answered. */
-  | { readonly kind: 'open'; readonly sinceMs: number; readonly chosen: Entry | null }
+  | { readonly kind: 'open'; readonly sinceMs: number; readonly chosen: Choice | null }
   /** On its way out. It still takes every tap. */
   | { readonly kind: 'closing' };
 
@@ -46,9 +48,9 @@ const CLOSED: SidebarState = { kind: 'closed' };
 const DRAGGED: SidebarState = { kind: 'dragged' };
 const CLOSING: SidebarState = { kind: 'closing' };
 const isQuickAfter = (sinceMs: number) => performance.now() - sinceMs < QUICK_TAP;
-const opened = (chosen: Entry | null = null): SidebarState => ({ kind: 'open', sinceMs: performance.now(), chosen });
+const opened = (chosen: Choice | null = null): SidebarState => ({ kind: 'open', sinceMs: performance.now(), chosen });
 
-const MENU_STYLE = { ...PANEL_COLOR_STYLE, '--menu-width': `${SIDEBAR_WIDTH}px`, '--menu-top': `${SIDEBAR_TOP}px` } as CSSProperties;
+const MENU_STYLE = { ...PANEL_COLOR_STYLE, '--menu-width': `${SIDEBAR_WIDTH}px`, '--menu-top': `${SIDEBAR_TOP}px`, '--menu-new-left': `${WAKE_WORD_BOX.width}px` } as CSSProperties;
 const EDGE_STYLE: CSSProperties = { width: SIDEBAR_EDGE };
 
 export interface MenuProps {
@@ -60,7 +62,7 @@ export interface MenuProps {
 
 /**
  * The Panels to choose from, in a sidebar that slides in over what is there
- * (panel-touch 02). At rest there is only its handle, and the window's edge that
+ * (panel-touch 02), and a new conversation above them. At rest there is only its handle, and the window's edge that
  * a finger draws it in from. An entry waits (`aria-busy`) from the tap until
  * Jarvis answers. They are off while Jarvis is away.
  *
@@ -151,13 +153,15 @@ export function Menu({ source, shown, frames = animationFrames }: MenuProps) {
     }
   }, [state, opening]);
 
-  const choose = (entry: Entry) => {
+  const choose = (entry: Choice) => {
     // The second tap of a double tap: on this entry, or on the handle, which this entry has come under.
     if (state.kind === 'open' && (state.chosen ?? entry) === entry && isQuickAfter(state.sinceMs)) {
       return;
     }
     if (entry === 'home') {
       source.closePanel();
+    } else if (entry === 'new_conversation') {
+      source.newConversation();
     } else {
       source.openPanel(entry);
     }
@@ -237,6 +241,9 @@ export function Menu({ source, shown, frames = animationFrames }: MenuProps) {
         />
         {kind === 'closed' ? null : (
           <div className="menu-body">
+            <button type="button" className="menu-button menu-new" disabled={!isConnected} onClick={() => choose('new_conversation')}>
+              New conversation
+            </button>
             <ScrollArea areaRef={areaRef} frames={frames}>
               {ENTRIES.map(({ entry, name }) => {
                 const count = entry === 'alerts' ? unseen : 0;

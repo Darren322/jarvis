@@ -56,7 +56,7 @@ use crate::{
     features::{
         board::BoardChange,
         camera::CameraFeed,
-        control::{MemoryTouch, MenuTap, Tap},
+        control::{MemoryTouch, MenuTap, NewConversation, Tap},
         listening::LEVEL_INTERVAL,
         search_pictures::PictureFeed,
         speech::LevelReceiver,
@@ -102,6 +102,9 @@ const MEMORY_QUEUE: usize = 8;
 /// Taps on the microphone button waiting to be passed on. The button waits for
 /// an answer after each, so a few are plenty; when full, the newest are dropped.
 const WAKE_WORD_QUEUE: usize = 4;
+/// Taps on the menu's "New conversation" waiting for the loop. Two of them ask for
+/// the same, so one may wait and the rest are dropped.
+const NEW_CONVERSATION_QUEUE: usize = 1;
 
 #[derive(Debug, Error)]
 pub(crate) enum OrbError {
@@ -149,6 +152,7 @@ struct Inbox {
     board: mpsc::Sender<BoardChange>,
     memory: mpsc::Sender<MemoryTouch>,
     wake_word: mpsc::Sender<WakeWordSwitch>,
+    new_conversation: mpsc::Sender<NewConversation>,
     events: mpsc::Sender<FromOrb>,
 }
 
@@ -158,8 +162,8 @@ impl Inbox {
     /// the orb's problem.
     ///
     /// Taps, menu taps, turns of the calendar, board changes, the memory page's
-    /// taps, the microphone button and the three timer messages are told apart
-    /// from the rest, so a new kind of message from the orb reaches the handle
+    /// taps, the microphone button, a new conversation and the three timer messages
+    /// are told apart from the rest, so a new kind of message from the orb reaches the handle
     /// without this module changing.
     fn deliver(&self, message: FromOrb) {
         match message {
@@ -197,6 +201,9 @@ impl Inbox {
                 };
                 let _ = self.wake_word.try_send(wanted);
             }
+            FromOrb::NewConversation {} => {
+                let _ = self.new_conversation.try_send(NewConversation);
+            }
             message => {
                 if matches!(message, FromOrb::PanelClosed {}) {
                     let _ = self.menu.try_send(MenuTap::Left);
@@ -220,6 +227,8 @@ pub(crate) struct OrbDoor {
     pub(crate) memory: mpsc::Receiver<MemoryTouch>,
     /// What the microphone button asks for.
     pub(crate) wake_word: mpsc::Receiver<WakeWordSwitch>,
+    /// Taps on the menu's "New conversation".
+    pub(crate) new_conversation: mpsc::Receiver<NewConversation>,
 }
 
 /// The WebSocket door, bound. Dropping it (or the `serve` future) closes every
@@ -245,6 +254,8 @@ pub(crate) struct OrbServer {
     memory: mpsc::Sender<MemoryTouch>,
     /// The other end of [`OrbDoor::wake_word`].
     wake_word: mpsc::Sender<WakeWordSwitch>,
+    /// The other end of [`OrbDoor::new_conversation`].
+    new_conversation: mpsc::Sender<NewConversation>,
 }
 
 impl OrbServer {
@@ -263,6 +274,7 @@ impl OrbServer {
         let (board, board_changes) = mpsc::channel(BOARD_QUEUE);
         let (memory, memory_touches) = mpsc::channel(MEMORY_QUEUE);
         let (wake_word, wake_word_taps) = mpsc::channel(WAKE_WORD_QUEUE);
+        let (new_conversation, new_conversations) = mpsc::channel(NEW_CONVERSATION_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
         let server = Self {
@@ -276,6 +288,7 @@ impl OrbServer {
             board,
             memory,
             wake_word,
+            new_conversation,
         };
         OrbDoor {
             server,
@@ -289,6 +302,7 @@ impl OrbServer {
             board: board_changes,
             memory: memory_touches,
             wake_word: wake_word_taps,
+            new_conversation: new_conversations,
         }
     }
 
@@ -309,6 +323,7 @@ impl OrbServer {
             board,
             memory,
             wake_word,
+            new_conversation,
         } = self;
         let states = feeds.states.observe();
         hub.publish(ToOrb::State {
@@ -321,6 +336,7 @@ impl OrbServer {
             board,
             memory,
             wake_word,
+            new_conversation,
             events,
         };
         // Both never complete. `biased` makes the hub hear of a state change

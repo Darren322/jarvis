@@ -22,7 +22,7 @@ use crate::features::{
     state::AssistantState,
 };
 use crate::interfaces::cli::diagnostics::report_turn_warnings;
-use crate::interfaces::cli::input::{InputLine, InputReader, Taps, read_input_line};
+use crate::interfaces::cli::input::{InputLine, InputReader, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::ArchiveOutcome;
 
@@ -30,6 +30,7 @@ use super::speech::{
     SpeechControl, SpeechExit, SpeechWait, SpokenAnswer, playback_signal, settle_speech,
     speak_lines,
 };
+use super::taps::{Pressed, ScreenTaps};
 
 /// Said before the wait, which is the longest Jarvis has.
 pub(super) const CODE_FILLER: &str = "Let me read my code.";
@@ -41,8 +42,8 @@ pub(super) const STOPPED_ASKING: &str = "Stopped asking the cloud.";
 pub(super) struct CodeEnd {
     /// `/exit` was typed while waiting.
     pub(super) exit: bool,
-    /// A tap ended the question or its speech.
-    pub(super) listen_next: bool,
+    /// What ended the question or its speech on the screen.
+    pub(super) pressed: Option<Pressed>,
     /// A line typed meanwhile, to handle next.
     pub(super) next_input: Option<InputLine>,
     /// The prompt is already on screen below the answer.
@@ -66,7 +67,7 @@ pub(super) async fn run_code_question<R, S, P>(
     session: &mut ConversationSession,
     presenter: &mut P,
     input: &mut InputReader<R>,
-    taps: &mut Taps,
+    taps: &mut ScreenTaps,
     mut speech: Option<&mut S>,
 ) -> io::Result<CodeEnd>
 where
@@ -104,7 +105,7 @@ where
 
     enum Event<E> {
         Input(io::Result<InputLine>),
-        Tap,
+        Pressed(Pressed),
         PlaybackStarted(bool),
         Speech(Result<(), E>),
         Answer(Result<String, CodeQuestionError>),
@@ -122,7 +123,7 @@ where
         let event = tokio::select! {
             biased;
             line = read_input_line(input), if reading => Event::Input(line),
-            _tap = taps.next() => Event::Tap,
+            pressed = taps.next() => Event::Pressed(pressed),
             signalled = async {
                 match playback {
                     Some(started) => playback_signal(started).await,
@@ -169,8 +170,8 @@ where
                 reading = false;
             }
             Event::Input(Err(error)) => break SpeechExit::Io(error),
-            Event::Tap => {
-                end.listen_next = true;
+            Event::Pressed(pressed) => {
+                end.pressed = Some(pressed);
                 break SpeechExit::Tapped;
             }
             Event::PlaybackStarted(signalled) => {
@@ -227,10 +228,11 @@ where
         show_what_was_sent(&record, presenter)?;
     }
     // A tap ends the question, not what was typed meanwhile. The typed line goes
-    // first, as it does when idle, so there is no listening after it.
+    // first, as it does when idle, so there is no listening after it. A new
+    // conversation is still wanted: the loop starts it before the line.
     if let Some(line) = held.take() {
         end.next_input = Some(line);
-        end.listen_next = false;
+        end.pressed = end.pressed.filter(|pressed| *pressed != Pressed::Orb);
     }
     drop(voice);
 
@@ -258,7 +260,7 @@ where
         },
     }
     // A line typed meanwhile reports the next state itself, and listening does too.
-    if end.next_input.is_none() && !end.listen_next && !end.exit {
+    if end.next_input.is_none() && end.pressed.is_none() && !end.exit {
         presenter.state(AssistantState::Idle)?;
     }
     Ok(end)

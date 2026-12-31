@@ -189,6 +189,8 @@ export interface PanelSource {
   readonly openingPanel: MenuPanel | null;
   /** Darren tapped a Panel in the menu: ask Jarvis for it. What shows now stays until Jarvis answers. */
   readonly openPanel: (panel: MenuPanel) => void;
+  /** Darren tapped "New conversation" in the menu. Nothing on the screen changes; Jarvis says that he starts afresh. */
+  readonly newConversation: () => void;
   /** Darren tapped outside the Panel, or Home: tell Jarvis once and hide it here. */
   readonly closePanel: () => void;
   /** Darren touched the Panel or used a key in it: tell Jarvis, who starts its time on the screen again. */
@@ -422,6 +424,9 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
    * as an event handler.
    */
   readonly tap = (): boolean => this.#send({ type: 'tap' });
+
+  /** Sends one NewConversation if connected. Returns false and sends nothing otherwise. */
+  readonly newConversation = (): boolean => this.#send({ type: 'new_conversation' });
 
   /**
    * Sends one OpenPanel if connected, and holds `panel` as `openingPanel` until

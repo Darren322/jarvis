@@ -139,8 +139,24 @@
   text-align: left;
 }
 
-.menu-entry::before {
+.menu-entry::before,
+.menu-new::before {
   content: none;
+}
+
+/* Not one of the Panels, so it stands above them, beside the button of the wake word. */
+.menu-new {
+  position: absolute;
+  inset: 0 0 auto var(--menu-new-left);
+  height: var(--menu-top);
+  padding: 0 12px;
+  border-width: 0 0 1px;
+  border-color: var(--panel-track);
+  background: none;
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: left;
 }
 
 /* How many are not seen: filled, as what is new on that page. */
@@ -205,12 +221,14 @@
 }
 
 /* The sidebar's edge is close. */
-.menu-entry:focus-visible {
+.menu-entry:focus-visible,
+.menu-new:focus-visible {
   outline-offset: -3px;
 }
 
 /* A finger still draws the sidebar back from one that is off. */
-.menu-entry:disabled {
+.menu-entry:disabled,
+.menu-new:disabled {
   pointer-events: none;
 }
 

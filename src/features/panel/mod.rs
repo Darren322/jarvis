@@ -526,6 +526,7 @@ impl PanelInbox {
             FromOrb::Tap {}
             | FromOrb::OpenPanel { .. }
             | FromOrb::OpenMonth { .. }
+            | FromOrb::NewConversation {}
             | FromOrb::CancelTimer { .. }
             | FromOrb::ConfirmTimer { .. }
             | FromOrb::RejectTimer { .. }

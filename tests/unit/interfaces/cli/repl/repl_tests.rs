@@ -57,8 +57,8 @@ use crate::{
 use super::super::input::{Announcements, Taps};
 use super::super::presentation::{AssistantPresenter, TerminalPresenter};
 use super::{
-    QUIET_BEFORE_NEW_CONVERSATION, listen::NOT_CONFIGURED, recall_mode, reset_conversation,
-    run_input_loop, speech::SpeechControl, tool_use, warmup::WarmupTask,
+    QUIET_BEFORE_NEW_CONVERSATION, ScreenTaps, listen::NOT_CONFIGURED, recall_mode,
+    reset_conversation, run_input_loop, speech::SpeechControl, tool_use, warmup::WarmupTask,
 };
 use crate::features::control::{Notice, Tap};
 
@@ -836,7 +836,7 @@ async fn run_with(
 async fn run_with_taps(
     harness: &mut Harness,
     speech: &mut Option<FailingSpeech>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
     run_with_sources(harness, speech, taps, no_announcements(), None, script).await
@@ -847,7 +847,7 @@ async fn run_with_taps(
 async fn run_with_sources(
     harness: &mut Harness,
     speech: &mut Option<FailingSpeech>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     script: impl AsyncFnOnce(&mut Driver),
@@ -868,7 +868,7 @@ async fn run_with_sources(
 async fn run_with_timers<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     timers: Option<crate::features::timers::TimerLink>,
@@ -893,7 +893,7 @@ async fn run_with_timers<S: SpeechControl>(
 async fn run_with_unasked<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     timers: Option<crate::features::timers::TimerLink>,
@@ -922,7 +922,7 @@ async fn run_with_unasked<S: SpeechControl>(
 async fn run_with_unprompted<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     announcements: Announcements,
     startup_warmup: Option<CacheWarmup>,
     timers: Option<crate::features::timers::TimerLink>,
@@ -2148,7 +2148,7 @@ impl SpeechControl for CueSpeech {
 async fn run_with_cue_speech(
     harness: &mut Harness,
     speech: &mut Option<CueSpeech>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
     let (writer, reader) = tokio::io::duplex(8192);
@@ -3375,7 +3375,7 @@ fn two_sentence_answer() -> Vec<MockStreamEvent> {
 async fn run_speaking<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
     run_with_timers(
@@ -3894,6 +3894,11 @@ mod code_question;
 
 #[path = "search_question_tests.rs"]
 mod search_question;
+
+// ---- a new conversation (sessions 01) ---------------------------------------------------
+
+#[path = "new_conversation_tests.rs"]
+mod new_conversation;
 
 // ---- calls by name (wake-word 04) -------------------------------------------------------
 

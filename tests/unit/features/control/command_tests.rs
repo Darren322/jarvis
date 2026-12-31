@@ -656,6 +656,57 @@ fn a_fact_about_a_backup_is_still_saved_or_forgotten() {
     );
 }
 
+/// Sessions 01.
+#[test]
+fn only_a_whole_sentence_starts_a_new_conversation() {
+    for line in [
+        "new conversation",
+        "New conversation.",
+        "  New conversation!  ",
+        "Jarvis, new conversation.",
+        "Hey Jarvis, new conversation.",
+        "Hey Javis. New conversation.",
+        "New conversation, Jarvis.",
+        "New conversation, please.",
+        "A new conversation.",
+        "Start a new conversation.",
+        "Start new conversation",
+        "Okay, Jarvis, start a new conversation, please.",
+        "Can you start a new conversation?",
+        "Let's start a new conversation.",
+        "Start over.",
+        "start over again",
+        "Jarvis, start over.",
+        "Let's start over.",
+        "Lets start over.",
+        "Lets start a new conversation.",
+        "Let\u{2019}s start over.",
+        "Hey Jarvis, let's start over, please.",
+    ] {
+        assert_eq!(parse(line.to_owned()), Command::Reset, "{line}");
+    }
+    for line in [
+        "I want to start over with my diet",
+        "Start over with my diet.",
+        "Don't start over.",
+        "Should I start over?",
+        "When did we start over?",
+        "How do I start a new conversation with my boss?",
+        "Start a new conversation with Mara",
+        "That was a new conversation.",
+        "What is a new conversation?",
+        "conversation",
+        "start",
+        "Hey Jarvis",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}
+
 /// Speaks-first 08.
 #[test]
 fn only_the_summary_of_the_day_is_asked_for() {

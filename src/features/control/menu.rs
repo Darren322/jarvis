@@ -28,6 +28,11 @@ pub(crate) enum MenuTap {
     Left,
 }
 
+/// A tap on the menu's "New conversation". The loop that holds the conversation
+/// takes it, not [`serve_menu`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct NewConversation;
+
 /// Opens what is tapped until the screen's server is gone. A later tap drops an
 /// opening that is still reading, so the last one wins. Why a Panel did not open
 /// goes to `said`, for the loop to say once it is idle; a full queue drops it.

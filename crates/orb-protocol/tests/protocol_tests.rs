@@ -87,6 +87,10 @@ fn every_panel_message_has_its_documented_line_and_round_trips() {
         (FromOrb::PanelClosed {}, r#"{"type":"panel_closed"}"#),
         (FromOrb::PanelTouched {}, r#"{"type":"panel_touched"}"#),
         (
+            FromOrb::NewConversation {},
+            r#"{"type":"new_conversation"}"#,
+        ),
+        (
             FromOrb::OpenPanel {
                 panel: MenuPanel::Stats,
             },

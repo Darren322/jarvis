@@ -12,6 +12,8 @@ pub(crate) enum Command {
     /// Record from the microphone and send what was said. Whichever interface
     /// owns the microphone runs it.
     Listen,
+    /// `/reset`, "new conversation", "start over" and their fixed variants: end the
+    /// conversation; facts, memories and timers stay. No model call.
     Reset,
     Help,
     /// `/report`: how the last answer went and the recent averages. Printed only.
@@ -118,7 +120,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/memory status",   "show memory counts and embedder state"),
     ("/memory rebuild",  "re-embed every memory while idle"),
     ("/report",          "show how long the last answer took, and the recent averages"),
-    ("/reset",           "clear the conversation context and start a new session"),
+    ("/reset",           "start a new conversation (\"new conversation\" and \"start over\" work too)"),
     ("/listen",          "speak instead of typing; Enter sends what you said"),
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
@@ -214,6 +216,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_summary_request(trimmed) {
         return Command::Summary;
+    }
+    if is_new_conversation_request(trimmed) {
+        return Command::Reset;
     }
     if let Some(switch) = switched_by_phrase(trimmed) {
         return Command::ListenForName(switch);
@@ -783,6 +788,29 @@ fn is_summary_request(trimmed: &str) -> bool {
         .find_map(|lead| request.strip_prefix(lead))
         .unwrap_or(request);
     SUMMARY_NAMES.contains(&named) || SUMMARY_PHRASES.contains(&request)
+}
+
+/// The whole requests for a new conversation. "Let's" reads as "let" here.
+const NEW_CONVERSATION_PHRASES: &[&str] = &[
+    "new conversation",
+    "a new conversation",
+    "start a new conversation",
+    "start new conversation",
+    "let start a new conversation",
+    "lets start a new conversation",
+    "start over",
+    "let start over",
+    "lets start over",
+];
+
+/// Whether the whole line asks for a new conversation. "I want to start over with
+/// my diet" is left to the model.
+fn is_new_conversation_request(trimmed: &str) -> bool {
+    let Some(said) = after_the_name(trimmed) else {
+        return false;
+    };
+    let core = question_core(said);
+    NEW_CONVERSATION_PHRASES.contains(&strip_request_prefixes(&core))
 }
 
 /// The whole questions that ask whether the backup happened.

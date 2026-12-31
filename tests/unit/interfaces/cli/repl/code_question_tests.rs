@@ -19,7 +19,7 @@ const TEST_LIMIT: Duration = Duration::from_secs(10);
 async fn run_code<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     code: &CodeQuestions,
     script: impl AsyncFnOnce(&mut Driver),
 ) -> Vec<Shown> {
@@ -30,7 +30,7 @@ async fn run_code<S: SpeechControl>(
 async fn run_checking<S: SpeechControl>(
     harness: &mut Harness,
     speech: &mut Option<S>,
-    taps: Taps,
+    taps: impl Into<ScreenTaps>,
     code: &CodeQuestions,
     internet: Option<&InternetHandle>,
     script: impl AsyncFnOnce(&mut Driver),
@@ -907,5 +907,41 @@ async fn a_tap_ends_the_wait_and_keeps_the_line_typed_meanwhile() {
 
     assert_eq!(answers(&shown), ["Answer dropped.", REPLY]);
     assert!(!notices(&shown).contains(&NOT_CONFIGURED), "{shown:?}");
+    assert_eq!(archived(&harness), [turn("hello", "completed")]);
+}
+
+#[tokio::test]
+async fn a_new_conversation_ends_the_wait_and_goes_before_the_line_typed_meanwhile() {
+    let cloud = CodeQuestions::fake_cloud().await;
+    let checkout = CodeQuestions::test_checkout();
+    cloud.says_after(NEVER, CLOUD_ANSWER).await;
+    let code = cloud.code_questions(&checkout);
+    let mut harness = harness().await;
+    let (button, pressed) = mpsc::channel(1);
+
+    let shown = run_code(
+        &mut harness,
+        &mut None::<FailingSpeech>,
+        ScreenTaps::new(Taps::none(), pressed),
+        &code,
+        async |user| {
+            user.type_(format!("{QUESTION}\n").as_bytes()).await;
+            cloud.wait_for_requests(1).await;
+            user.type_(b"hello\n").await;
+            // The loop reads the line before the button: typed input comes first.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            button
+                .send(crate::features::control::NewConversation)
+                .await
+                .expect("the loop reads the button");
+            wait_for_the_answer(user, REPLY).await;
+        },
+    )
+    .await;
+
+    assert_eq!(answers(&shown), ["Answer dropped.", REPLY]);
+    let place = |wanted: &Shown| shown.iter().position(|shown| shown == wanted);
+    let fresh = place(&Shown::Notice("A fresh start, sir.".to_owned()));
+    assert!(fresh.is_some() && fresh < place(&Shown::Answer(REPLY.to_owned())));
     assert_eq!(archived(&harness), [turn("hello", "completed")]);
 }

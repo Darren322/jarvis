@@ -155,6 +155,7 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
     openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),
+    newConversation: () => console.info('{"type":"new_conversation"}'),
     closePanel: () => console.info('{"type":"panel_closed"}'),
     touchPanel: () => console.info('{"type":"panel_touched"}'),
     moveCard: () => undefined,
