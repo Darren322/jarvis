@@ -1,18 +1,32 @@
 # 13: Look back without the word "remember"
 
-Status: needs-triage
-Blocked by: a short grilling with Darren
+Status: in-progress
+Assignee: Claude (Sonnet agent for the code and the scorer; the coordinator measures on the Pi)
+Blocked by: None (settled with Darren on 2026-12-31)
 Traces to: D20; R5
 
 **Problem:** `RecallMode::for_prompt` searches old conversations only for certain words. "Which ramen place was it?" searches nothing.
 
-## What is known
-- Searching for every prompt is what fast-memory took out: weak matches made answers worse, and changed text early in the request costs seconds of reading (about 58 tokens a second).
-- The search itself is quick next to that. So: search always, and use what it finds only when the match is strong.
-- W4 of web-search: a run that searches memory never searches the web. That has to be decided per match, not per prompt.
+**What to build:** every prompt to the model searches, and what is found is used only when the match is strong.
 
-## To settle with him
-- What is worse: a missed memory, or a wrong one brought up?
-- Does he say that he looked back ("You told me on Monday ...")?
+## Settled with Darren, 2026-12-31
+- A wrong memory brought up is worse than a missed one: start strict.
+- He says where it comes from: "You told me on Monday it was Ichiran, sir."
+
+## Rules
+- With no strong match the request is byte for byte what it is today, and the first word comes no later than today plus the search.
+- What is found goes where it goes today, near the prompt, never early in the request: changed text there costs seconds of reading (36 to 58 tokens a second). The limits stay: two pieces, 1,024 bytes.
+- When he asks him to remember, all is as today, with today's bar.
+- W4 of web-search (a run that searches memory never searches the web) goes by a strong match, not by the prompt. "What's the weather tomorrow?" goes to the web whatever was said of weather before.
+- Fixed commands and tool questions (time, timers, calendar, Pi status) do not wait for a search or lose their tool to one.
+- What is already in this conversation's history is not brought up again. Forgotten, deleted and hidden ones never are.
+- When the embedder does not answer in time, he answers without it. A search he did not ask for never says that it failed.
+- The day he names comes from the stored date, given to the model as text. The model does not work it out.
+
+## Acceptance criteria
+- [ ] A scorer with made-up conversations and questions: some that should find one, and at least as many that should find nothing, near misses included.
+- [ ] The bar is chosen from the scores on the real embedder, checked on questions that were not used to choose it, and written down here.
+- [ ] On the Pi: fewer misses than today and no wrong memory brought up; the model check passes; the wait for the first word with and without a match.
+- [ ] He names the day, and does not name one that is not there.
 
 ## Comments
