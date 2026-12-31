@@ -52,3 +52,4 @@ Status: in-progress (live since 2026-12-31 22:46, `b3da1d9`; left: the Memory pa
 - "Pad thai" no longer names "Thai curry" (`cca7a0d`).
 - **Open.** A fact he only mentions is saved some 9 s later, while idle; a question before that knows nothing of it. Once the note was not there 25 s after the fact, and the cause was not found: four others took 3.1 to 5.7 s. What is not on the list is still for Gemma to judge.
 - Going back: `~/jarvis-72a47d3.bak`, same database.
+- **A failed note is tried again** after 5 s, then ever later up to 5 minutes (`c0fa4d0`), live since 2027-01-01 00:00.

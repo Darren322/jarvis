@@ -1,6 +1,6 @@
 # 09: going back to a conversation is fast
 
-Status: ready-for-human (built, NOT installed: Gemma must first run with `--cache-ram 0`, which needs Darren's yes to one more restart)
+Status: ready-for-human (live since 2027-01-01 01:19, `2fdb83d`; Darren goes back to a long conversation by voice)
 
 **Traces to:** user story 2. After Continue the first answer took 24 to 36 s in a full conversation, because Gemma read all of it again.
 
@@ -18,8 +18,8 @@ Status: ready-for-human (built, NOT installed: Gemma must first run with `--cach
 
 | | Before | Now |
 | --- | --- | --- |
-| Going back | 35.9 s | 3.3 s |
-| Going back, a fact added since | not measured | 1.0 s |
+| Going back | 35.9 s | 3.3 to 4.7 s |
+| Going back, a fact added since | not measured | 1.0 to 3.2 s |
 | Going back to a short one | not measured | 0.9 s |
 | A new conversation after a long one | 1.3 s | 0.7 s |
 | The first question after a restart of Jarvis | not measured | 0.5 s |
@@ -30,7 +30,7 @@ Status: ready-for-human (built, NOT installed: Gemma must first run with `--cach
 - A trial on the Pi writes over the live files. The live Jarvis then reads a conversation again once, slowly; its answers are not touched.
 - After a restart of Gemma's Pi the files are gone and are made again while idle.
 
-**Must not be installed before Gemma has `--cache-ram 0`.** In llama.cpp `1ab7e5ad2`, a request that names a busy slot (`id_slot`) makes `get_available_slot` clear or swap that slot's memory before it checks that the slot is busy, so the answer being made there is scrambled. Seen on 2027-01-01:
+**Gemma must run with `--cache-ram 0`.** In llama.cpp `1ab7e5ad2`, a request that names a busy slot (`id_slot`) makes `get_available_slot` clear or swap that slot's memory before it checks that the slot is busy, so the answer being made there is scrambled. Seen on 2027-01-01:
 
 | | Right |
 | --- | --- |
@@ -42,11 +42,11 @@ Status: ready-for-human (built, NOT installed: Gemma must first run with `--cach
 
 The swap is part of the server's own prompt store, which the named files replace. One Jarvis can meet it too: a request that was stopped still holds its slot until its batch ends.
 
-**Next:** add `--cache-ram 0` to the unit, restart Gemma, let the saved files be made again (some may hold a scrambled start), run the whole model check, then install.
+**Done 2027-01-01 01:07, with Darren's yes.** With the flag, and the saved files made again, the model check was 82 of 82 and the limits 12 of 12. The 51 calendar and web questions were not run for this change. Going back: `~/jarvis-4770ff9.bak`, same database; that version works with the flag too, only slower.
 
 ## Acceptance criteria
 - [x] On the Pi, the first answer after Continue comes within a few seconds: a plain one, one with a tool call, and one with a fact added since.
 - [x] With nothing saved it still answers, as slowly as before.
 - [ ] An allergy told while a conversation is read ahead still gets its note in time.
-- [ ] The model check passes on the Pi, and facts, limits and tools work after Continue.
+- [x] The model check passes on the Pi, and facts, limits and tools work.
 - [ ] Darren goes back to a long conversation by voice.

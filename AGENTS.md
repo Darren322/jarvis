@@ -26,7 +26,8 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 - Live since 2026-12-31 22:46 (`b3da1d9`, schema 16): a new fact goes after the conversation, so nothing is read again (fast-memory 11), and a food, health or physical limit of his gets a note from a cloud model, once per fact (memory-quality 18; Darren agreed to what it sends). Going back needs `~/jarvis-64eaed3.bak` and `data/jarvis.sqlite3.bak-2026-12-31-64eaed3` together.
 - Live since 2026-12-31 23:04 (`72a47d3`, no schema change): what he must avoid is named beside the question instead of left in a list (memory-quality 18). Going back needs `~/jarvis-b3da1d9.bak`.
 - Live since 2026-12-31 23:40 (`cca7a0d`, no schema change): he says himself what is on the list to avoid, before Gemma's answer, and a question right after a new limit waits for its note (memory-quality 18). Going back needs `~/jarvis-72a47d3.bak`.
-- Next: going back to a conversation is fast (`sessions` 09: Gemma's own memory does it, 15 s to 0.4 s tried; no SSD files and no restart needed), and the limit notes on the Memory page. Then the event times Gemma leaves out (C3, C5, C7), `sessions` 07 part 2 (the summary), `offline` 04. **With Darren:** memory-quality 15 (Claude recommends no cloud model), web-search 05 needs its idea chosen, `planners` 01 needs its grilling and opt-in P1.
+- Live since 2027-01-01 01:19 (`2fdb83d`, no schema change): going back to a conversation takes 1 to 5 s instead of 36 (`sessions` 09), and a failed limit note is tried again within seconds (memory-quality 18). Gemma saves what she read in a folder in memory and runs with `--cache-ram 0`; without that flag the named slots scramble answers (`docs/agents/pi.md`). Going back needs only `~/jarvis-4770ff9.bak`.
+- Next: the limit notes on the Memory page, and `preamble.txt`'s untrue sentence that only the calendar uses the internet. Then the event times Gemma leaves out (C3, C5, C7), `sessions` 07 part 2 (the summary), `offline` 04. **With Darren:** memory-quality 15 (Claude recommends no cloud model), web-search 05 needs its idea chosen, `planners` 01 needs its grilling and opt-in P1.
 - After that: speaks-first 04 to 06, `offline` 02 and on, the rest of `observability`.
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
@@ -104,6 +105,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
 | `src/features/morning_summary/` | What the first tap or call of the day says of it, before Jarvis listens. |
 | `src/features/panel/` | Which panel the screen shows, and when it goes away. |
+| `src/clients/prompt_store.rs` | What the model server has read, saved there under a name and loaded again. |
 | `src/features/search_pictures.rs` | The pictures of the search results: loaded from Google's small copies while that Panel shows, kept in memory only. |
 | `src/features/speech/` | Synthesis worker, playback, cleanup. |
 | `src/features/stats/` | The stats Dashboard's data: this Pi's readings and the 16 GB Pi's health checks. |

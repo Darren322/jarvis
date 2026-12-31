@@ -1,7 +1,7 @@
 # Conversations he can start, find and continue
 
 Status: active
-Resume here: 01 to 05 and 08 are live (`31243e7`, schema 15, 2026-12-31); Darren tries them. Going back needs `~/jarvis-01f6793.bak` and `~/jarvis-ui-dist-01f6793.bak` together, not the database. 07: 20 exchanges are live (`a61ccc2`); next is its part 2, the summary. For Darren: should the present one get a Continue after 30 quiet minutes?
+Resume here: 01 to 05 and 08 are live (`31243e7`, schema 15, 2026-12-31); Darren tries them. Going back needs `~/jarvis-01f6793.bak` and `~/jarvis-ui-dist-01f6793.bak` together, not the database. 09 (going back is fast) is live since 2027-01-01 (`2fdb83d`; its ticket says how to go back). 07: 20 exchanges are live (`a61ccc2`); next is its part 2, the summary. For Darren: should the present one get a Continue after 30 quiet minutes?
 
 ## Problem Statement
 
