@@ -62,19 +62,19 @@ impl WarmupTask {
     }
 }
 
-/// Sends the conversation ahead again once a fact is noted while idle. The facts
-/// stand before the conversation, so without this the next answer waits for the
-/// model to read all of it again (fast-memory 11).
+/// Sends the conversation ahead again when noting while idle changed how it begins:
+/// an older fact made room for a new one (fast-memory 11).
 pub(super) struct FactsWarmup<'a> {
     pub(super) task: &'a mut WarmupTask,
     pub(super) assistant: &'a Assistant,
-    pub(super) session: &'a ConversationSession,
+    pub(super) session: &'a mut ConversationSession,
 }
 
 impl FactsWarmup<'_> {
     pub(super) async fn start(&mut self) {
-        let warmup = self.session.present_warmup().await;
-        self.task.start(self.assistant, warmup);
+        if let Some(warmup) = self.session.warmup_after_facts().await {
+            self.task.start(self.assistant, warmup);
+        }
     }
 }
 

@@ -240,7 +240,7 @@ where
                         Some(FactsWarmup {
                             task: &mut warmup,
                             assistant,
-                            session: &*session,
+                            session: &mut *session,
                         }),
                     )
                     .await
@@ -980,10 +980,9 @@ where
                     }
                     Command::Memory(command) => {
                         let spoken = command.is_spoken();
-                        let facts = session.present_facts().await;
                         let notices = memory_control.run(command, memory, session).await;
                         // Read again while he hears the reply.
-                        if let Some(cache_warmup) = session.warmup_after_facts(facts).await {
+                        if let Some(cache_warmup) = session.warmup_after_facts().await {
                             warmup.start(assistant, cache_warmup);
                         }
                         print_notices(&notices);
@@ -1000,9 +999,8 @@ where
                     Command::Remember(fact) => {
                         // A save is a command: no model run, no search, so no state
                         // change either. The reply is shown and, with speech on, said.
-                        let facts = session.present_facts().await;
                         let notices = memory_control.remember(&fact, session).await;
-                        if let Some(cache_warmup) = session.warmup_after_facts(facts).await {
+                        if let Some(cache_warmup) = session.warmup_after_facts().await {
                             warmup.start(assistant, cache_warmup);
                         }
                         let lines: Vec<&str> = notices.iter().map(Notice::text).collect();

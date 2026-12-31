@@ -3009,43 +3009,39 @@ fn first_request_mentions(harness: &Harness, text: &str) -> bool {
     format!("{:?}", harness.model.requests()[0].chat_history).contains(text)
 }
 
-/// One is due after the save and one after the removal, and none for a list or for
-/// a removal that finds nothing.
+/// Nothing is due after the save, which goes after the conversation, nor for a list
+/// or a removal that finds nothing: only a fact that is gone changes how it begins.
 #[tokio::test]
-async fn a_fact_he_states_or_forgets_sends_the_conversation_ahead_with_the_new_facts() {
+async fn only_a_forgotten_fact_sends_the_conversation_ahead_again() {
     let mut harness = harness_answering(vec![answer(), answer(), answer()]).await;
     let model = harness.model.clone();
-    let requests = async |count: usize| {
-        for _ in 0..500 {
-            if model.requests().len() >= count {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
 
     run_script(&mut harness, async |user| {
         user.type_(b"hello there\n").await;
         user.wait_for(AssistantState::Idle).await;
         user.type_(b"remember that my cat is Miso\n").await;
-        requests(2).await;
+        user.wait_for_notice_containing("Got it.").await;
         user.type_(b"/memories\n/memory forget 99\n").await;
+        user.type_(b"what is my cat called?\n").await;
+        user.wait_for(AssistantState::Idle).await;
         user.type_(b"/memory forget 1\n").await;
-        requests(3).await;
+        for _ in 0..500 {
+            if model.requests().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     })
     .await;
 
     let sent = harness.model.requests();
-    assert_eq!(sent.len(), 3, "the answer and two warm-ups");
-    for (warmup, has_fact) in [(&sent[1], true), (&sent[2], false)] {
-        assert_eq!(warmup.max_tokens, Some(1), "a warm-up only reads");
-        assert_eq!(
-            warmup.chat_history.last(),
-            Some(&user_message("hello there"))
-        );
-        let text = format!("{:?}", warmup.chat_history);
-        assert_eq!(text.contains("my cat is Miso"), has_fact);
-    }
+    assert_eq!(sent.len(), 3, "two answers and one warm-up");
+    let asked = &sent[1].chat_history;
+    assert_eq!(asked.first(), Some(&user_message("hello there")));
+    assert!(format!("{asked:?}").contains("my cat is Miso"));
+    let warmup = &sent[2];
+    assert_eq!(warmup.max_tokens, Some(1), "a warm-up only reads");
+    assert!(!format!("{:?}", warmup.chat_history).contains("my cat is Miso"));
 }
 
 #[tokio::test]
@@ -3154,7 +3150,7 @@ async fn a_startup_warmup_goes_first_and_the_first_prompt_still_runs() {
     // The warm-up takes the first scripted turn; the prompt is answered by the second.
     let mut harness = harness_answering(vec![answer(), answer()]).await;
     let model = harness.model.clone();
-    let startup_warmup = harness.session.startup_warmup().await;
+    let startup_warmup = harness.session.present_warmup().await;
 
     let shown = run_with_sources(
         &mut harness,

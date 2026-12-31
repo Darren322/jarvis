@@ -6,7 +6,7 @@ use super::{
 };
 use crate::features::memory::MAX_CONTEXT_DOCUMENTS;
 use crate::storage::MAX_RECALLED_SOURCES;
-use crate::storage::{EarlierExchange, SourceId};
+use crate::storage::{EarlierExchange, Fact, FactId, FactOrigin, SourceId};
 
 impl History {
     /// Every stored message, oldest first.
@@ -450,4 +450,76 @@ fn a_history_built_on_too_many_memories_is_not_looked_back_from() {
             "{sources} sources"
         );
     }
+}
+
+fn fact(id: i64) -> Fact {
+    Fact {
+        id: FactId(id),
+        text: format!("fact {id}"),
+        origin: FactOrigin::Stated,
+        created_at_unix_ms: id,
+    }
+}
+
+fn facts(ids: &[i64]) -> Vec<Fact> {
+    ids.iter().copied().map(fact).collect()
+}
+
+/// How a request with this history begins: the first facts, then every message.
+fn told(history: &History) -> Vec<Message> {
+    let mut messages: Vec<Message> = history.first_facts().into_iter().collect();
+    messages.extend(history.stored_messages());
+    messages
+}
+
+#[test]
+fn a_new_fact_leaves_everything_before_it_as_it_was() {
+    let mut history = History::default();
+    assert!(history.tell_facts(facts(&[1])), "the first facts");
+    history.record_success(Some(&exchange(1)), &[], None, false);
+    let before = told(&history);
+
+    assert!(!history.tell_facts(facts(&[1, 2])));
+    assert!(!history.tell_facts(facts(&[1, 2, 3])));
+    let with_new = told(&history);
+    assert_eq!(with_new[..before.len()], before[..]);
+    assert_eq!(with_new.len(), before.len() + 1, "one message for both");
+
+    history.record_success(Some(&exchange(2)), &[], None, false);
+    assert!(!history.tell_facts(facts(&[1, 2, 3])), "told already");
+    assert_eq!(told(&history)[..with_new.len()], with_new[..]);
+}
+
+#[test]
+fn a_fact_that_is_gone_is_told_nowhere() {
+    for (left, gone) in [(facts(&[2]), "fact 1"), (facts(&[1]), "fact 2")] {
+        let mut history = History::default();
+        history.tell_facts(facts(&[1]));
+        history.record_success(Some(&exchange(1)), &[], None, false);
+        history.tell_facts(facts(&[1, 2]));
+
+        assert!(history.tell_facts(left.clone()));
+        assert_eq!(history.first_facts(), super::facts_message(&left));
+        assert!(!format!("{:?}", told(&history)).contains(gone));
+    }
+}
+
+#[test]
+fn a_trim_moves_every_fact_to_the_start_and_a_conversation_gone_back_to_has_them_there() {
+    let mut history = History::default();
+    history.tell_facts(facts(&[1]));
+    for number in 1..=MAX_EXCHANGES + 1 {
+        history.record_success(Some(&exchange(number)), &[], None, false);
+        if number == 2 {
+            history.tell_facts(facts(&[1, 2]));
+        }
+    }
+    let both = super::facts_message(&facts(&[1, 2]));
+    assert_eq!(history.first_facts(), both);
+    assert_eq!(format!("{:?}", told(&history)).matches("fact 2").count(), 1);
+    assert!(!history.tell_facts(facts(&[1, 2])));
+
+    let mut resumed = History::resumed(&[past("one", "first")]);
+    assert!(resumed.tell_facts(facts(&[1, 2])));
+    assert_eq!(resumed.first_facts(), both);
 }

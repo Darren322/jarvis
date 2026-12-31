@@ -6,7 +6,6 @@ use rig_agent::{
 };
 use rig_core::{
     completion::{CompletionRequest, CompletionResponse, Usage},
-    message::Message,
     streaming::StreamingCompletionResponse,
     test_utils::{MockCompletionModel, MockStreamEvent},
 };
@@ -318,7 +317,7 @@ async fn conversation_after_idle(extracted: &str) -> Vec<CompletionRequest> {
         Some(FactsWarmup {
             task: &mut task,
             assistant: &assistant,
-            session: &session,
+            session: &mut session,
         }),
     );
     let driver = async {
@@ -334,22 +333,10 @@ async fn conversation_after_idle(extracted: &str) -> Vec<CompletionRequest> {
 }
 
 #[tokio::test]
-async fn a_noted_fact_sends_the_conversation_ahead_with_it_and_nothing_noted_sends_nothing() {
-    let sent = conversation_after_idle("FACT: The user's cat is called Miso.").await;
-
-    assert_eq!(sent.len(), 2, "the answer, then one warm-up");
-    let warmup = &sent[1];
-    assert_eq!(warmup.max_tokens, Some(1), "a warm-up only reads");
-    assert!(
-        format!("{:?}", warmup.chat_history.first()).contains("The user's cat is called Miso."),
-        "it starts with the facts as they are now"
-    );
-    assert_eq!(
-        warmup.chat_history.last(),
-        Some(&Message::user("My cat is called Miso."))
-    );
-
-    assert_eq!(conversation_after_idle("NONE").await.len(), 1);
+async fn a_noted_fact_changes_nothing_before_it_so_nothing_is_sent_ahead() {
+    for extracted in ["FACT: The user's cat is called Miso.", "NONE"] {
+        assert_eq!(conversation_after_idle(extracted).await.len(), 1);
+    }
 }
 
 #[tokio::test]

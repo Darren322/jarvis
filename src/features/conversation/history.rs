@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 
 use rig_core::message::Message;
 
-use crate::features::memory::MAX_CONTEXT_DOCUMENTS;
-use crate::storage::{EarlierExchange, MAX_RECALLED_SOURCES, SourceId};
+use crate::features::memory::{MAX_CONTEXT_DOCUMENTS, facts_message, new_facts_message};
+use crate::storage::{EarlierExchange, Fact, MAX_RECALLED_SOURCES, SourceId};
 
 /// The most exchanges the history holds. One more starts a trim.
 const MAX_EXCHANGES: usize = 20;
@@ -33,6 +33,9 @@ const HISTORY_SERIALIZATION_WARNING: &str =
 // Rust's queue owns Message values, not Java-style shared object references.
 #[derive(Default)]
 pub(super) struct History {
+    /// The facts every request begins with. `None` until they are first told: the
+    /// next [`History::tell_facts`] puts all there are here.
+    first_facts: Option<Vec<Fact>>,
     batches: VecDeque<HistoryBatch>,
 }
 
@@ -44,6 +47,8 @@ struct HistoryBatch {
     /// The answer must not become a memory, so neither may a later one that
     /// repeats it: its turn read the calendar, or a cloud model gave it.
     not_to_recall: bool,
+    /// The facts learned after this exchange and before the next one.
+    facts_since: Vec<Fact>,
 }
 
 /// What recording a successful run did to the stored history.
@@ -56,6 +61,15 @@ pub(super) enum Recorded {
     Trimmed,
     /// Nothing is stored any more; the text says why.
     Cleared(&'static str),
+}
+
+impl HistoryBatch {
+    /// The exchange as a request holds it, with the facts learned after it.
+    fn told(&self) -> Vec<Message> {
+        let mut messages = self.messages.clone();
+        messages.extend(new_facts_message(&self.facts_since));
+        messages
+    }
 }
 
 impl History {
@@ -76,10 +90,14 @@ impl History {
                     messages,
                     source_ids: exchange.source.into_iter().collect(),
                     not_to_recall: !exchange.answer_is_a_memory,
+                    facts_since: Vec::new(),
                 })
             })
             .collect();
-        let mut history = Self { batches };
+        let mut history = Self {
+            first_facts: None,
+            batches,
+        };
         if history.trim_if_full().is_err() {
             history.clear();
         }
@@ -87,7 +105,52 @@ impl History {
     }
 
     pub(super) fn clear(&mut self) {
+        self.first_facts = None;
         self.batches.clear();
+    }
+
+    /// Brings what the conversation tells the model up to `facts`, all there are now.
+    /// Whether that changed how the next request begins, so that the model server
+    /// has to read the conversation again.
+    ///
+    /// A new fact goes after the last exchange, where it changes nothing before it.
+    /// One that is gone must not stay anywhere, so then all of them are told anew at
+    /// the start.
+    pub(super) fn tell_facts(&mut self, facts: Vec<Fact>) -> bool {
+        if let Some(first) = &self.first_facts {
+            let told: Vec<&Fact> = first
+                .iter()
+                .chain(self.batches.iter().flat_map(|batch| &batch.facts_since))
+                .collect();
+            if told.iter().all(|fact| facts.contains(fact)) {
+                let new: Vec<Fact> = facts
+                    .iter()
+                    .filter(|fact| !told.contains(fact))
+                    .cloned()
+                    .collect();
+                if new.is_empty() {
+                    return false;
+                }
+                if let Some(last) = self.batches.back_mut() {
+                    last.facts_since.extend(new);
+                    return false;
+                }
+            }
+        }
+        self.begin_with(facts);
+        true
+    }
+
+    fn begin_with(&mut self, facts: Vec<Fact>) {
+        self.first_facts = Some(facts);
+        for batch in &mut self.batches {
+            batch.facts_since.clear();
+        }
+    }
+
+    /// The message every request begins with, or `None` without facts.
+    pub(super) fn first_facts(&self) -> Option<Message> {
+        facts_message(self.first_facts.as_deref().unwrap_or_default())
     }
 
     /// Drops the last whole batch, if `prompt` is what it asked, and says whether it did.
@@ -104,7 +167,7 @@ impl History {
 
     /// Splits the stored messages before the last whole batch: `(earlier, latest)`.
     ///
-    /// The boundary is a batch boundary, never a message count, because one
+    /// Facts learned after an exchange go with it. The boundary is a batch boundary, never a message count, because one
     /// exchange can hold a tool call and its result as well as the prompt and
     /// answer. With no stored batch both halves are empty; with one, `earlier`
     /// is empty.
@@ -117,12 +180,12 @@ impl History {
             .batches
             .iter()
             .take(earlier_count)
-            .flat_map(|batch| batch.messages.iter().cloned())
+            .flat_map(HistoryBatch::told)
             .collect();
         let latest = self
             .batches
             .back()
-            .map(|batch| batch.messages.clone())
+            .map(HistoryBatch::told)
             .unwrap_or_default();
         (earlier, latest)
     }
@@ -159,7 +222,7 @@ impl History {
         // `let Some(..) else` handles absence early. The batch is copied only when the session will
         // own it.
         let Some(messages) = messages else {
-            self.batches.clear();
+            self.clear();
             return Recorded::Cleared(MISSING_MESSAGES_WARNING);
         };
 
@@ -168,11 +231,11 @@ impl History {
         match serialized_batch_bytes(messages) {
             Ok(bytes) if bytes <= MAX_HISTORY_BYTES => {}
             Ok(_) => {
-                self.batches.clear();
+                self.clear();
                 return Recorded::Cleared(OVERSIZED_BATCH_WARNING);
             }
             Err(_) => {
-                self.batches.clear();
+                self.clear();
                 return Recorded::Cleared(HISTORY_SERIALIZATION_WARNING);
             }
         }
@@ -187,12 +250,13 @@ impl History {
             messages: messages.to_vec(),
             source_ids,
             not_to_recall,
+            facts_since: Vec::new(),
         });
 
         match self.trim_if_full() {
             Ok(recorded) => recorded,
             Err(_) => {
-                self.batches.clear();
+                self.clear();
                 Recorded::Cleared(HISTORY_SERIALIZATION_WARNING)
             }
         }
@@ -208,6 +272,15 @@ impl History {
             && serialized_history_bytes(&self.batches)? <= MAX_HISTORY_BYTES
         {
             return Ok(Recorded::Kept);
+        }
+        // All of it is read again, so what was learned since moves to the start.
+        if let Some(mut facts) = self.first_facts.take() {
+            facts.extend(
+                self.batches
+                    .iter()
+                    .flat_map(|batch| batch.facts_since.iter().cloned()),
+            );
+            self.begin_with(facts);
         }
         while self.batches.len() > TRIMMED_EXCHANGES {
             self.batches.pop_front();

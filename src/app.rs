@@ -674,7 +674,7 @@ impl App {
 
         // Read before the loop borrows the session: the start of the first request,
         // sent ahead so the first question does not wait for a cold read.
-        let startup_warmup = session.startup_warmup().await;
+        let startup_warmup = session.present_warmup().await;
         let stdin = tokio::io::stdin();
         let mut input = BufReader::new(stdin);
         let mut presenter =

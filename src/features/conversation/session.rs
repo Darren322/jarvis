@@ -11,16 +11,14 @@ use crate::features::assistant::{
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
 use crate::features::control;
-use crate::features::memory::{
-    MemoryService, RecallMode, RecallSnapshot, START_FIELD, facts_message,
-};
+use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, START_FIELD};
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
-    ConversationsRepository, EarlierExchange, FactsRepository, MemoryEligibility, MemoryRepository,
-    MemorySaveState, ModelStageReport, SessionId, SourceId, Speaker, StorageError,
-    TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport,
-    TurnReportsRepository, UnaskedRepository, WakeWordRepository,
+    ConversationsRepository, EarlierExchange, Fact, FactsRepository, MemoryEligibility,
+    MemoryRepository, MemorySaveState, ModelStageReport, SessionId, SourceId, Speaker,
+    StorageError, TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind,
+    TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::{
     calendar::{About, CalendarFirst, CalendarTool, Told},
@@ -326,8 +324,8 @@ impl ConversationSession {
     /// had not, and nothing warns. Either way the canonical final is archived only
     /// after the native stream completes.
     ///
-    /// Every request starts with the facts list, read from storage now, so a fact
-    /// added or removed since the last turn shows in this request.
+    /// The facts are read from storage now, so one added or removed since the last
+    /// turn shows in this request (see [`History::tell_facts`]).
     #[expect(
         clippy::too_many_arguments,
         reason = "one turn's services, its rules, its prompt and where the text goes"
@@ -389,7 +387,8 @@ impl ConversationSession {
             ),
         };
         let assistant = own.as_ref().unwrap_or(assistant);
-        let (facts, facts_warning) = self.facts_for_request().await;
+        let (_, facts_warning) = self.tell_facts().await;
+        let facts = self.history.first_facts();
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
         // Read last, after the slow reads, so that it is true when it is sent.
@@ -508,8 +507,8 @@ impl ConversationSession {
             // Read again: a fact may have been deleted from the screen while the
             // model was answering, and the warm-up must not send it.
             Recorded::Trimmed => {
-                let (facts, _warning) = self.facts_for_request().await;
-                (None, self.cache_warmup(facts))
+                let _ = self.tell_facts().await;
+                (None, self.cache_warmup())
             }
             Recorded::Cleared(warning) => (Some(warning), None),
         };
@@ -530,69 +529,57 @@ impl ConversationSession {
         }
     }
 
-    /// The facts message for one request, read from storage, and a warning when
-    /// that failed. With no archive there is no list and no warning: startup
-    /// already said so, and a turn must not repeat it. A failed read sends the
-    /// request without facts; it never fails the turn.
-    async fn facts_for_request(&self) -> (Option<Message>, Option<String>) {
-        let Some(archive) = self.archive.as_ref() else {
-            return (None, None);
+    /// Tells the conversation the facts as they are in storage now. Whether the start
+    /// of the next request changed, and a warning when the read failed. With no
+    /// archive there is no list and no warning: startup already said so, and a turn
+    /// must not repeat it. A failed read sends the request without facts; it never
+    /// fails the turn.
+    async fn tell_facts(&mut self) -> (bool, Option<String>) {
+        let (facts, warning): (Vec<Fact>, _) = match self.archive.as_ref() {
+            None => (Vec::new(), None),
+            Some(archive) => match archive.facts_repository().list().await {
+                Ok(facts) => (facts, None),
+                Err(error) => (
+                    Vec::new(),
+                    Some(format!(
+                        "the facts list is unavailable: {error}; normal chat is continuing"
+                    )),
+                ),
+            },
         };
-        match archive.facts_repository().list().await {
-            Ok(facts) => (facts_message(&facts), None),
-            Err(error) => (
-                None,
-                Some(format!(
-                    "the facts list is unavailable: {error}; normal chat is continuing"
-                )),
-            ),
-        }
+        (self.history.tell_facts(facts), warning)
     }
 
-    /// The start of a fresh conversation's first request, to send ahead when Jarvis
-    /// starts (fast-memory 13): the facts message and [`STARTUP_WARMUP_PROMPT`] in
+    /// The start of the next request, to send ahead: at start-up (fast-memory 13), and
+    /// when the whole conversation changed between two turns. A failed facts read
+    /// warms without them; the next turn reports it.
+    ///
+    /// Without a conversation it is the facts message and [`STARTUP_WARMUP_PROMPT`] in
     /// place of the prompt nobody has said yet. The server caches the system prompt,
-    /// tools and facts before it, which a cold read takes about 30 s to reach. A
-    /// failed facts read warms without them; the first turn reports it.
-    pub(crate) async fn startup_warmup(&self) -> CacheWarmup {
-        let (facts, _warning) = self.facts_for_request().await;
-        CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT)).with_facts(facts)
+    /// tools and facts before it, which a cold read takes about 30 s to reach.
+    pub(crate) async fn present_warmup(&mut self) -> CacheWarmup {
+        let _ = self.tell_facts().await;
+        self.cache_warmup().unwrap_or_else(|| {
+            CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT))
+                .with_facts(self.history.first_facts())
+        })
     }
 
-    /// How the next request begins with the facts as they are now: for when they, or
-    /// the whole conversation, changed between two turns.
-    pub(crate) async fn present_warmup(&self) -> CacheWarmup {
-        let (facts, _warning) = self.facts_for_request().await;
-        match self.cache_warmup(facts) {
-            Some(warmup) => warmup,
-            None => self.startup_warmup().await,
-        }
-    }
-
-    /// The facts message as it is now, for [`Self::warmup_after_facts`].
-    pub(crate) async fn present_facts(&self) -> Option<Message> {
-        self.facts_for_request().await.0
-    }
-
-    /// What to send ahead when a command changed the facts since `before`: they
-    /// stand before the conversation, so all of it is read again. `None` when they
-    /// are the same or there is no conversation to read.
-    pub(crate) async fn warmup_after_facts(&self, before: Option<Message>) -> Option<CacheWarmup> {
-        let facts = self.present_facts().await;
-        if facts == before {
-            return None;
-        }
-        self.cache_warmup(facts)
+    /// What to send ahead after the facts may have changed, or `None` when the
+    /// conversation begins as before or there is none: a new fact goes after the last
+    /// exchange, and only one that is gone has all of it read again.
+    pub(crate) async fn warmup_after_facts(&mut self) -> Option<CacheWarmup> {
+        let (changed, _warning) = self.tell_facts().await;
+        changed.then(|| self.cache_warmup()).flatten()
     }
 
     /// How the next request begins: the facts message, then every stored message up
     /// to and including the last exchange's prompt. The answer after it cannot be
-    /// sent ahead, because a request has to end with a prompt. `facts` is what the
-    /// turn that just ended sent; the list is read again when the next turn starts.
-    fn cache_warmup(&self, facts: Option<Message>) -> Option<CacheWarmup> {
+    /// sent ahead, because a request has to end with a prompt.
+    fn cache_warmup(&self) -> Option<CacheWarmup> {
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
         let prompt = latest_exchange.into_iter().next()?;
-        Some(CacheWarmup::new(earlier_history, prompt).with_facts(facts))
+        Some(CacheWarmup::new(earlier_history, prompt).with_facts(self.history.first_facts()))
     }
 
     /// Adds the time to first audio to an archived turn's report, once its speech has
@@ -650,8 +637,8 @@ impl ConversationSession {
         {
             Recorded::Kept => {}
             Recorded::Trimmed => {
-                let (facts, _warning) = self.facts_for_request().await;
-                turn.cache_warmup = self.cache_warmup(facts);
+                let _ = self.tell_facts().await;
+                turn.cache_warmup = self.cache_warmup();
             }
             Recorded::Cleared(warning) => turn.context_warning = Some(warning),
         }

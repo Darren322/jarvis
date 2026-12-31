@@ -20,7 +20,7 @@ use crate::storage::{
 };
 
 pub(crate) use embedder::{EmbedError, EmbedderState};
-pub(crate) use facts::facts_message;
+pub(crate) use facts::{facts_message, new_facts_message};
 pub(crate) use noting::FactNoter;
 pub(crate) use recall::{MAX_CONTEXT_DOCUMENTS, RecallMode};
 pub(crate) use types::{IdlePass, MemoryError, MemoryStatus, RecallSnapshot};

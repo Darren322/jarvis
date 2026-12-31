@@ -30,7 +30,7 @@ use crate::{
     config::EmbeddingConfig,
     features::{
         assistant::{Assistant, GaveUp, LookBackReport, TitleWriter, ToolStageOutcome},
-        memory::{MemoryService, RecallMode, facts_message},
+        memory::{MemoryService, RecallMode, facts_message, new_facts_message},
     },
     storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
 };
@@ -818,24 +818,23 @@ async fn every_request_reads_the_facts_list_so_changes_show_in_the_next_one() {
     let first_message = |index: usize| requests[index].chat_history.first().cloned();
     // No facts: no message, and the conversation starts with the first prompt.
     assert_eq!(first_message(0), Some(user_message("question 1")));
-    // Facts added after the first turn are in the second request, in id order.
+    // Facts added after the first turn come after it in the second request, in id
+    // order, so that nothing before them changes.
     let second = requests[1].chat_history.to_vec();
     assert_eq!(listed.len(), 2);
-    assert_eq!(facts_messages_in(&second), 1);
-    assert_eq!(Some(second[0].clone()), facts_message(&listed));
-    assert!(
-        format!("{:?}", second[0]).find("Mia") < format!("{:?}", second[0]).find("wake"),
-        "oldest first"
-    );
-    // A removed fact is absent from the very next request.
+    assert_eq!(second.first(), Some(&user_message("question 1")));
+    assert_eq!(second.get(2).cloned(), new_facts_message(&listed));
+    assert_eq!(second.last(), Some(&user_message("question 2")));
+    assert_eq!(second.len(), 4);
+    // A removed fact is absent from the very next request, which tells the others
+    // at the start.
     let third = requests[2].chat_history.to_vec();
-    assert_eq!(facts_messages_in(&third), 1);
-    assert!(!format!("{:?}", third[0]).contains("Mia"));
-    assert!(format!("{:?}", third[0]).contains("I wake at six."));
+    assert_eq!(third.first().cloned(), facts_message(&remaining));
+    assert!(!format!("{third:?}").contains("Mia"));
+    assert_eq!(format!("{third:?}").matches("I wake at six.").count(), 1);
     // Once the list is empty again no message is sent, and none was ever stored
     // in the conversation: the history in the last request holds only exchanges.
     let fourth = requests[3].chat_history.to_vec();
-    assert_eq!(facts_messages_in(&fourth), 0);
     assert_eq!(fourth.first(), Some(&user_message("question 1")));
     assert_eq!(fourth.len(), 7);
 
@@ -1946,10 +1945,12 @@ async fn a_deleted_fact_is_out_of_the_next_request_and_a_restored_one_is_back() 
     session.respond(&assistant, "question 3").await;
 
     let requests = model.requests();
-    let sent = |index: usize| requests[index].chat_history.first().cloned();
-    assert!(format!("{:?}", sent(0)).contains("weak"));
-    assert!(!format!("{:?}", sent(1)).contains("weak"));
-    assert_eq!(sent(2), sent(0), "the same list, in the same order");
+    let times_told = |index: usize| {
+        format!("{:?}", requests[index].chat_history)
+            .matches("The user is weak.")
+            .count()
+    };
+    assert_eq!([times_told(0), times_told(1), times_told(2)], [1, 0, 1]);
 
     drop(session);
     remove_archive(&path);
