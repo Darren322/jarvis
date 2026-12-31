@@ -351,15 +351,26 @@ impl CalendarTool {
             Ok(client) => within_call_deadline(self.search_year(client, first, now)).await,
             Err(error) => Err(error),
         };
-        answer.map_err(|error| {
-            if let Some(warning) = warning(&error) {
-                eprintln!("{warning}");
-            }
-            let failure = CalendarFailure::from(&error);
-            CalendarToolError::ToldInstead {
-                failure,
-                feedback: first.instead(Missing::Failed(failure)),
-            }
+        let error = match answer {
+            Ok(text) => return Ok(text),
+            Err(error) => error,
+        };
+        if let Some(warning) = warning(&error) {
+            eprintln!("{warning}");
+        }
+        let failure = CalendarFailure::from(&error);
+        // The calendar wins with its last list too.
+        let held = match failure {
+            CalendarFailure::Unreachable => self
+                .last_read
+                .borrow()
+                .as_ref()
+                .and_then(|read| last_read::next_named(read, first.event(), now)),
+            CalendarFailure::SignIn => None,
+        };
+        held.ok_or_else(|| CalendarToolError::ToldInstead {
+            failure,
+            feedback: first.instead(Missing::Failed(failure)),
         })
     }
 

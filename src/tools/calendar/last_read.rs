@@ -4,7 +4,7 @@
 use jiff::{Timestamp, Zoned, tz::TimeZone};
 
 use super::answer::{self, About, Found, Scope};
-use super::dates::{Asked, Range};
+use super::dates::{self, Asked, Range};
 use crate::clients::google_calendar::{CalendarEvent, CalendarEvents};
 use crate::features::event_warnings::{LastRead, spoken};
 
@@ -44,11 +44,40 @@ pub(super) fn answer(
         events,
         has_more: false,
     };
-    Some(format!(
-        "This list is as of {read_time}; the calendar cannot be reached now. Start your answer \
-         with \"As of {read_time}\" and say that you can't reach the calendar now.\n{}",
-        answer::answer(asked, &found, others, zone)
+    Some(as_of(
+        &read_time,
+        &answer::answer(asked, &found, others, zone),
     ))
+}
+
+/// What the model reads about the next event that `about` names, of those in
+/// `read` that are not over at `now`. `None` when it holds none, which says
+/// nothing of the days it does not hold, or is older than yesterday.
+pub(super) fn next_named(read: &LastRead, about: &About, now: &Zoned) -> Option<String> {
+    let zone = now.time_zone();
+    let read_time = read_time(read.at, now)?;
+    let asked = dates::year_ahead(now);
+    let held = within(&read.calendar.events, asked.range, zone);
+    let next = answer::named_in_part(&held.events, about)
+        .into_iter()
+        .next()?;
+    let found = Found {
+        scope: Scope::NextEvent,
+        about: Some(about),
+        events: vec![next],
+        has_more: false,
+    };
+    Some(as_of(
+        &read_time,
+        &answer::answer(&asked, &found, None, zone),
+    ))
+}
+
+fn as_of(read_time: &str, answer: &str) -> String {
+    format!(
+        "This list is as of {read_time}; the calendar cannot be reached now. Start your answer \
+         with \"As of {read_time}\" and say that you can't reach the calendar now.\n{answer}"
+    )
 }
 
 /// The events of `events` that are in `range`, as Google would list them.

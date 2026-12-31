@@ -1865,6 +1865,52 @@ async fn a_calendar_that_cannot_be_read_is_said_before_what_he_told() {
     }
 }
 
+/// The last list holds only today and tomorrow: an event in it wins, and one that
+/// is not in it says nothing of the later days.
+#[tokio::test]
+async fn an_event_in_the_last_list_wins_over_what_he_told_when_google_cannot_be_reached() {
+    for (event, read, is_held) in [
+        ("dentist", Some(read_this_morning()), true),
+        ("osaka", Some(read_this_morning()), false),
+        ("dentist", None, false),
+    ] {
+        let server = google_that_refuses(503).await;
+        let first = calendar_first(&[event], flying());
+        let (panels, _to_orb, task) = panel_service();
+        let tool = CalendarTool::new(ready(&server), panels, watch::channel(read).1);
+
+        let answer = tool.answer_first_at(&now(), &first).await;
+
+        task.abort();
+        assert_eq!(answer.is_ok(), is_held, "{event}: {answer:?}");
+        assert_eq!(first.was_told(), !is_held, "{event}");
+        if let Ok(answer) = answer {
+            assert!(
+                answer.starts_with("This list is as of eight this morning"),
+                "{answer}"
+            );
+            assert!(answer.contains("2:00 pm to 3:00 pm: Dentist"), "{answer}");
+            assert!(!answer.contains("Osaka"), "{answer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_needs_signing_in_is_not_hidden_behind_the_last_list() {
+    let first = calendar_first(&["dentist"], flying());
+    let (panels, _to_orb, task) = panel_service();
+    let access = CalendarAccess::Unusable(CalendarFailure::SignIn);
+    let tool = CalendarTool::new(access, panels, watch::channel(Some(read_this_morning())).1);
+
+    let error = tool
+        .answer_first_at(&now(), &first)
+        .await
+        .expect_err("no read");
+
+    task.abort();
+    assert_eq!(CalendarFailure::from(&error), CalendarFailure::SignIn);
+}
+
 #[test]
 fn a_statement_with_no_day_is_still_told() {
     let first = calendar_first(
