@@ -1,10 +1,12 @@
 mod error;
 mod name_label;
 mod note_facts;
+mod plain_run;
 mod policy;
 mod policy_hook;
 mod run_observer;
 mod run_report;
+mod title_conversation;
 
 use std::{
     future::Future,
@@ -37,6 +39,7 @@ pub(crate) use note_facts::FactExtractor;
 pub(crate) use run_report::{
     AssistantRun, AssistantRunError, CallUsage, ModelStage, RunReport, ToolStageOutcome,
 };
+pub(crate) use title_conversation::TitleWriter;
 
 use policy_hook::JarvisPolicyHook;
 use run_observer::RunObserver;

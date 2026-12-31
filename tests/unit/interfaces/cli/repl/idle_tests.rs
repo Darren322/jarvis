@@ -20,7 +20,8 @@ use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
-        assistant::FactExtractor,
+        assistant::{FactExtractor, TitleWriter},
+        conversation::{ConversationTitler, Titling},
         memory::{FactNoter, MemoryService},
         state::AssistantState,
     },
@@ -214,8 +215,13 @@ async fn a_fact_noted_while_idle_is_shown_at_once_stored_and_the_turn_examined()
     let mut presenter = Notices(sender);
     let mut last_noted = None;
 
-    let read =
-        read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted);
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        None,
+        &mut presenter,
+        &mut last_noted,
+    );
     let driver = async {
         // The notice arrives before anything is typed: it is shown while idle.
         assert_eq!(
@@ -264,8 +270,13 @@ async fn a_turn_with_nothing_to_note_shows_nothing() {
     let mut presenter = Notices(sender);
     let mut last_noted = None;
 
-    let read =
-        read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted);
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        None,
+        &mut presenter,
+        &mut last_noted,
+    );
     let driver = async {
         while harness.turn_is_waiting().await {
             tokio::task::yield_now().await;
@@ -294,8 +305,13 @@ async fn a_line_typed_during_the_model_run_is_handled_at_once_and_the_turn_is_ex
     let mut last_noted = None;
 
     {
-        let read =
-            read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted);
+        let read = read_line_during_idle_work(
+            &mut input,
+            Some(&memory),
+            None,
+            &mut presenter,
+            &mut last_noted,
+        );
         tokio::pin!(read);
         // The model has the request and is still working when the line is typed.
         tokio::select! {
@@ -317,8 +333,13 @@ async fn a_line_typed_during_the_model_run_is_handled_at_once_and_the_turn_is_ex
             "FACT: The user's cat is called Miso.",
         )]))
         .await;
-    let read =
-        read_line_during_idle_work(&mut input, Some(&later), &mut presenter, &mut last_noted);
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&later),
+        None,
+        &mut presenter,
+        &mut last_noted,
+    );
     let driver = async {
         assert_eq!(
             notices.recv().await.as_deref(),
@@ -346,7 +367,7 @@ async fn dropping_the_whole_idle_read_during_the_model_run_leaves_the_turn_unexa
     let mut last_noted = None;
 
     tokio::select! {
-        _ = read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted) => {
+        _ = read_line_during_idle_work(&mut input, Some(&memory), None, &mut presenter, &mut last_noted) => {
             panic!("the model never answers, so the read is still idle")
         }
         () = started.notified() => {}
@@ -370,8 +391,13 @@ async fn a_failing_model_costs_one_warning_and_one_request_not_a_loop() {
     let mut presenter = Notices(sender);
     let mut last_noted = None;
 
-    let read =
-        read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted);
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        None,
+        &mut presenter,
+        &mut last_noted,
+    );
     let driver = async {
         while handle.request_count() == 0 {
             tokio::task::yield_now().await;
@@ -408,10 +434,15 @@ async fn without_a_noting_pass_the_idle_time_is_just_waiting_for_input() {
     let mut last_noted = None;
     typing.write_all(b"hello\n").await.expect("typing works");
 
-    let (line, warning) =
-        read_line_during_idle_work(&mut input, Some(&memory), &mut presenter, &mut last_noted)
-            .await
-            .expect("the read succeeds");
+    let (line, warning) = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        None,
+        &mut presenter,
+        &mut last_noted,
+    )
+    .await
+    .expect("the read succeeds");
 
     assert_line(&line, "hello");
     assert_eq!(warning, None);
@@ -467,4 +498,237 @@ fn noted_facts_are_shown_one_to_a_line_and_dropped_ones_in_a_single_line() {
         }
         assert_eq!(shown, expected, "{name}");
     }
+}
+
+/// Ends the harness's conversation, so that it can be titled, and returns what an
+/// idle wait titles it with, through `model`.
+async fn titling(harness: &Harness, model: impl CompletionModel + 'static) -> Titling {
+    let current = harness
+        .archive
+        .next_session()
+        .await
+        .expect("a new session")
+        .session_id();
+    Titling {
+        titler: Arc::new(ConversationTitler::new(
+            TitleWriter::new(model),
+            harness.archive.titles_repository(),
+        )),
+        current,
+    }
+}
+
+/// The first conversation's title and failed runs, as the database has them.
+fn title_and_failures(harness: &Harness) -> (Option<String>, i64) {
+    rusqlite::Connection::open(harness._directory.path().join("jarvis.sqlite3"))
+        .expect("a second connection")
+        .query_row(
+            "SELECT title, title_failures FROM sessions ORDER BY id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the session is there")
+}
+
+/// The ended conversation still waiting for its title, if any.
+async fn untitled(harness: &Harness, titling: &Titling) -> bool {
+    harness
+        .archive
+        .titles_repository()
+        .next_untitled(titling.current)
+        .await
+        .expect("read")
+        .is_some()
+}
+
+#[tokio::test]
+async fn facts_are_noted_before_the_conversation_is_titled_and_no_title_is_printed() {
+    let harness = Harness::open("My cat is called Miso.").await;
+    // The turns are answered in order: the facts first, then the title.
+    let model = MockCompletionModel::from_stream_turns([
+        answer("FACT: The user's cat is called Miso."),
+        answer("Miso the cat"),
+    ]);
+    let titling = titling(&harness, model.clone()).await;
+    let changes = harness.archive.titles_repository().changes();
+    let memory = harness.memory(model.clone()).await;
+    let (mut typing, mut input) = typed_input();
+    let (sender, mut notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        Some(Titling {
+            titler: Arc::clone(&titling.titler),
+            current: titling.current,
+        }),
+        &mut presenter,
+        &mut last_noted,
+    );
+    let driver = async {
+        while !changes.has_changed().expect("the sender lives") {
+            tokio::task::yield_now().await;
+        }
+        typing.write_all(b"hello\n").await.expect("typing works");
+    };
+    let (result, ()) = tokio::join!(read, driver);
+
+    let (line, warning) = result.expect("the read succeeds");
+    assert_line(&line, "hello");
+    assert_eq!(warning, None);
+    assert!(!untitled(&harness, &titling).await);
+    assert_eq!(model.request_count(), 2);
+    assert_eq!(
+        notices.recv().await.as_deref(),
+        Some("Noted: The user's cat is called Miso.")
+    );
+    assert!(notices.try_recv().is_err(), "a title is not printed");
+}
+
+#[tokio::test]
+async fn a_line_typed_during_the_title_run_drops_it_and_stores_nothing() {
+    let harness = Harness::open("What goes in a carbonara?").await;
+    let model = SignallingModel::default();
+    let started = Arc::clone(&model.started);
+    let titling = titling(&harness, model).await;
+    let changes = harness.archive.titles_repository().changes();
+    // Its noting finds no statement in a question, so no run comes before the title.
+    let memory = harness.memory(MockCompletionModel::default()).await;
+    let (mut typing, mut input) = typed_input();
+    let (sender, _notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        Some(Titling {
+            titler: Arc::clone(&titling.titler),
+            current: titling.current,
+        }),
+        &mut presenter,
+        &mut last_noted,
+    );
+    tokio::pin!(read);
+    tokio::select! {
+        _ = &mut read => panic!("the model never answers, so the read is still idle"),
+        () = started.notified() => {}
+    }
+    typing.write_all(b"hello\n").await.expect("typing works");
+    let (line, warning) = read.await.expect("the read succeeds");
+
+    assert_line(&line, "hello");
+    assert_eq!(warning, None, "a dropped run is not a failure");
+    assert_eq!(title_and_failures(&harness), (None, 0));
+    assert!(untitled(&harness, &titling).await);
+    assert!(!changes.has_changed().expect("the sender lives"));
+}
+
+#[tokio::test]
+async fn dropping_the_whole_idle_read_during_the_title_run_stores_nothing() {
+    // A tap drops the idle read as a whole.
+    let harness = Harness::open("What goes in a carbonara?").await;
+    let model = SignallingModel::default();
+    let started = Arc::clone(&model.started);
+    let titling = titling(&harness, model).await;
+    let current = titling.current;
+    let titler = Arc::clone(&titling.titler);
+    let changes = harness.archive.titles_repository().changes();
+    let memory = harness.memory(MockCompletionModel::default()).await;
+    let (_typing, mut input) = typed_input();
+    let (sender, _notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+
+    tokio::select! {
+        _ = read_line_during_idle_work(
+            &mut input,
+            Some(&memory),
+            Some(titling),
+            &mut presenter,
+            &mut last_noted,
+        ) => panic!("the model never answers, so the read is still idle"),
+        () = started.notified() => {}
+    }
+
+    assert_eq!(title_and_failures(&harness), (None, 0));
+    assert!(untitled(&harness, &Titling { titler, current }).await);
+    assert!(!changes.has_changed().expect("the sender lives"));
+}
+
+#[tokio::test]
+async fn a_failing_title_run_costs_one_warning_and_one_request() {
+    let harness = Harness::open("What goes in a carbonara?").await;
+    let model = MockCompletionModel::from_stream_turns([vec![MockStreamEvent::error(
+        "unreachable SECRET-MODEL-TEXT",
+    )]]);
+    let titling = titling(&harness, model.clone()).await;
+    let current = titling.current;
+    let titler = Arc::clone(&titling.titler);
+    let memory = harness.memory(MockCompletionModel::default()).await;
+    let (mut typing, mut input) = typed_input();
+    let (sender, _notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        Some(titling),
+        &mut presenter,
+        &mut last_noted,
+    );
+    let driver = async {
+        while model.request_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let_others_run().await;
+        typing.write_all(b"hello\n").await.expect("typing works");
+    };
+    let (result, ()) = tokio::join!(read, driver);
+
+    let (_, warning) = result.expect("the read succeeds");
+    assert_eq!(
+        warning.as_deref(),
+        Some("conversation titling paused: the model run failed")
+    );
+    assert_eq!(model.request_count(), 1);
+    assert!(untitled(&harness, &Titling { titler, current }).await);
+}
+
+#[tokio::test]
+async fn a_failed_noting_run_leaves_the_titles_for_later() {
+    let harness = Harness::open("My cat is called Miso.").await;
+    let model = MockCompletionModel::from_stream_turns([vec![MockStreamEvent::error("down")]]);
+    let titling = titling(&harness, model.clone()).await;
+    let memory = harness.memory(model.clone()).await;
+    let (mut typing, mut input) = typed_input();
+    let (sender, _notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        Some(titling),
+        &mut presenter,
+        &mut last_noted,
+    );
+    let driver = async {
+        while model.request_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let_others_run().await;
+        typing.write_all(b"hello\n").await.expect("typing works");
+    };
+    let (result, ()) = tokio::join!(read, driver);
+
+    let (_, warning) = result.expect("the read succeeds");
+    assert_eq!(
+        warning.as_deref(),
+        Some("fact noting paused: the model run failed")
+    );
+    assert_eq!(model.request_count(), 1);
 }

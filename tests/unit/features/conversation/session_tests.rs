@@ -29,7 +29,7 @@ use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
-        assistant::Assistant,
+        assistant::{Assistant, TitleWriter},
         memory::{MemoryService, RecallMode, facts_message},
     },
     storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
@@ -37,6 +37,7 @@ use crate::{
 
 use super::{ConversationSession, ConversationTurn, merge_source_dependencies};
 use crate::features::assistant::ToolUse;
+use crate::features::conversation::ConversationTitler;
 
 impl ConversationSession {
     /// Drives the production `respond_stream` path with no memory and no search,
@@ -312,6 +313,26 @@ async fn history_reaches_next_request_once_and_failed_prompt_is_not_retained() {
 
     drop(statement);
     drop(connection);
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn the_titler_outlives_a_reset_and_leaves_the_conversation_going_on() {
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    session.reset().await.expect("the archive opens");
+    assert!(session.titling().is_none(), "no titler was given");
+    let titles = session.titles_repository().expect("there is an archive");
+    session.set_titler(ConversationTitler::new(
+        TitleWriter::new(MockCompletionModel::default()),
+        titles,
+    ));
+    let first = session.titling().expect("a titler").current;
+
+    session.reset().await.expect("a new session");
+
+    let second = session.titling().expect("still a titler").current;
+    assert_ne!(first, second);
     remove_archive(&path);
 }
 

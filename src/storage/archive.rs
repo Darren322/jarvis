@@ -8,9 +8,9 @@ use super::error::StorageError;
 use super::time::unix_time_ms;
 use super::{
     ActivityRepository, BoardRepository, CodeRunReport, FactsRepository, MemoryRepository,
-    MemorySaveState, SourceId, TimersRepository, TurnId, TurnReport, TurnReportsRepository,
-    UnaskedRepository, WakeWordRepository, code_runs, memory_repository, schema, sqlite_vec,
-    turn_reports,
+    MemorySaveState, SessionId, SourceId, TimersRepository, TitlesRepository, TurnId, TurnReport,
+    TurnReportsRepository, UnaskedRepository, WakeWordRepository, code_runs, memory_repository,
+    schema, sqlite_vec, turn_reports,
 };
 
 // LEARNING: Raw SQL stays in this storage seam. Services receive typed values
@@ -21,6 +21,8 @@ pub(crate) struct ConversationArchive {
     session_id: i64,
     /// Shared by every facts repository, across sessions.
     facts_changed: watch::Sender<()>,
+    /// Shared by every titles repository, across sessions.
+    titles_changed: watch::Sender<()>,
 }
 
 impl ConversationArchive {
@@ -50,6 +52,7 @@ impl ConversationArchive {
             connection,
             session_id,
             facts_changed: watch::Sender::new(()),
+            titles_changed: watch::Sender::new(()),
         })
     }
 
@@ -64,6 +67,19 @@ impl ConversationArchive {
             connection: self.connection.clone(),
             changed: self.facts_changed.clone(),
         }
+    }
+
+    /// The conversations' titles (sessions 04), on the same SQLite worker.
+    pub(crate) fn titles_repository(&self) -> TitlesRepository {
+        TitlesRepository {
+            connection: self.connection.clone(),
+            changed: self.titles_changed.clone(),
+        }
+    }
+
+    /// The conversation turns are being archived in now.
+    pub(crate) fn session_id(&self) -> SessionId {
+        SessionId(self.session_id)
     }
 
     /// The timers (timers spec), on the same SQLite worker.
@@ -126,6 +142,7 @@ impl ConversationArchive {
             connection: self.connection.clone(),
             session_id,
             facts_changed: self.facts_changed.clone(),
+            titles_changed: self.titles_changed.clone(),
         })
     }
 

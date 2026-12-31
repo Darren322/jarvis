@@ -26,12 +26,12 @@ use crate::config::{
 };
 use crate::error_chain::error_chain;
 use crate::features::{
-    assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE},
+    assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE, TitleWriter},
     board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
     control::{answer_tap, serve_alerts, serve_board, serve_memory, serve_menu},
-    conversation::ConversationSession,
+    conversation::{ConversationSession, ConversationTitler},
     event_warnings::{LastRead, warn_of_events},
     internet::{self, InternetHandle, InternetMonitor},
     listening::{Listener, Recorder, run_level_meter},
@@ -243,6 +243,11 @@ impl App {
             eprintln!(
                 "Warning: local archiving is unavailable; this session will use process-only context: {error}"
             );
+        }
+        // Ended conversations are titled while idle, with their own tool-free run.
+        if let Some(titles) = session.titles_repository() {
+            let writer = TitleWriter::new(self.local_llm.model());
+            session.set_titler(ConversationTitler::new(writer, titles));
         }
         if let Some(reports) = session.turn_reports_repository() {
             // `run` is called once, so the cell is still empty.

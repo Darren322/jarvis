@@ -223,9 +223,17 @@ where
             Wake::PromisedSearch(sentence)
         } else {
             let with_idle_work = mem::take(&mut idle_work_due);
+            let titling = session.titling();
             let read = async {
                 if with_idle_work {
-                    read_line_during_idle_work(&mut input, memory, presenter, &mut last_noted).await
+                    read_line_during_idle_work(
+                        &mut input,
+                        memory,
+                        titling,
+                        presenter,
+                        &mut last_noted,
+                    )
+                    .await
                 } else {
                     read_input_line(&mut input).await.map(|line| (line, None))
                 }

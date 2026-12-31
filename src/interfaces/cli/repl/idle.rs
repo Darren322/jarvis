@@ -2,6 +2,7 @@ use std::io;
 
 use tokio::io::AsyncBufRead;
 
+use crate::features::conversation::Titling;
 use crate::features::memory::{EmbedError, IdlePass, MemoryError, MemoryService};
 use crate::interfaces::cli::input::{InputLine, InputReader, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
@@ -9,9 +10,10 @@ use crate::storage::{Examination, FactId};
 
 use super::InputFuture;
 
-/// Waits for the next input line, using the wait to embed pending memories and then
-/// to note facts from turns not yet examined. A typed line always wins: it is
-/// returned at once, and whatever was left undone is done in a later idle.
+/// Waits for the next input line, using the wait to embed pending memories, then
+/// to note facts from turns not yet examined, then to title ended conversations. A
+/// typed line always wins: it is returned at once, and whatever was left undone is
+/// done in a later idle.
 /// Returns the line and an optional warning to print.
 ///
 /// Each fact noted is shown with `presenter` as soon as it is stored; they are
@@ -21,6 +23,7 @@ use super::InputFuture;
 pub(super) async fn read_line_during_idle_work<R, P>(
     input: &mut InputReader<R>,
     memory: Option<&MemoryService>,
+    titling: Option<Titling>,
     presenter: &mut P,
     last_noted: &mut Option<FactId>,
 ) -> io::Result<(InputLine, Option<String>)>
@@ -89,9 +92,10 @@ where
                 Err(error) => {
                     // The message is fixed and carries no text from the turn or the
                     // model. The loop ends here, so a failing turn is not retried
-                    // before the next idle period.
+                    // before the next idle period. Titles are left too: they ask
+                    // the same server.
                     warnings.push(format!("fact noting paused: {error}"));
-                    break;
+                    return with_warnings(input_future.await, warnings);
                 }
             };
             // Storing is not raced with input: it is one short transaction that
@@ -106,8 +110,29 @@ where
                 }
                 Err(error) => {
                     warnings.push(format!("fact noting paused: {error}"));
-                    break;
+                    return with_warnings(input_future.await, warnings);
                 }
+            }
+        }
+    }
+
+    // Then titles, one conversation at a time, newest first. Nothing is printed.
+    if let Some(Titling { titler, current }) = titling {
+        loop {
+            // As above: only the run that stores nothing is raced with input.
+            let written = tokio::select! {
+                biased;
+                line = &mut input_future => return with_warnings(line, warnings),
+                written = titler.write_next_title(current) => written,
+            };
+            let committed = match written {
+                Ok(Some(written)) => titler.commit(written).await,
+                Ok(None) => break,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = committed {
+                warnings.push(format!("conversation titling paused: {error}"));
+                break;
             }
         }
     }

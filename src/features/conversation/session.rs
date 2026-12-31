@@ -1,10 +1,11 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rig_agent::tool::Tool;
 use rig_core::message::Message;
 use tokio::{sync::mpsc, time::Instant};
 
 use super::history::{History, Recorded, merge_source_dependencies};
+use super::titles::{ConversationTitler, Titling};
 use crate::features::assistant::{
     Assistant, AssistantError, AssistantRun, AssistantRunError, AssistantTextDelta, CacheWarmup,
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
@@ -14,8 +15,8 @@ use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
     FactsRepository, MemoryEligibility, MemoryRepository, MemorySaveState, ModelStageReport,
-    SourceId, StorageError, TimersRepository, ToolOutcome, ToolReport, TurnId, TurnKind,
-    TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
+    SourceId, StorageError, TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId,
+    TurnKind, TurnReport, TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 
@@ -34,6 +35,8 @@ pub(crate) struct ConversationSession {
     /// When the last successful answer was recorded, on Tokio's monotonic clock so a
     /// wall-clock change cannot move it. `None` until the first one and after a reset.
     last_answer_at: Option<Instant>,
+    /// Titles ended conversations while idle (sessions 04); it outlives a reset.
+    titler: Option<Arc<ConversationTitler>>,
 }
 
 // LEARNING: `Result` carries the model outcome; `Option` marks metadata that may be absent,
@@ -72,6 +75,7 @@ impl ConversationSession {
             history: History::default(),
             archive: None,
             last_answer_at: None,
+            titler: None,
         }
     }
 
@@ -111,6 +115,25 @@ impl ConversationSession {
         self.archive
             .as_ref()
             .map(ConversationArchive::facts_repository)
+    }
+
+    pub(crate) fn titles_repository(&self) -> Option<TitlesRepository> {
+        self.archive
+            .as_ref()
+            .map(ConversationArchive::titles_repository)
+    }
+
+    pub(crate) fn set_titler(&mut self, titler: ConversationTitler) {
+        self.titler = Some(Arc::new(titler));
+    }
+
+    /// What the next idle wait titles with, and the conversation it must leave
+    /// alone. `None` without a titler or an archive.
+    pub(crate) fn titling(&self) -> Option<Titling> {
+        Some(Titling {
+            titler: Arc::clone(self.titler.as_ref()?),
+            current: self.archive.as_ref()?.session_id(),
+        })
     }
 
     /// Where timers are kept (timers 04); the timer service runs on it.

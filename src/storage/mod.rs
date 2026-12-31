@@ -12,6 +12,7 @@ mod schema;
 mod sqlite_vec;
 mod time;
 mod timers;
+mod titles;
 mod turn_reports;
 mod unasked;
 mod wake_word;
@@ -33,6 +34,7 @@ pub(crate) use facts::{
 pub(crate) use memory_repository::*;
 pub(crate) use noting::{Examination, TurnId};
 pub(crate) use timers::{Timer, TimerError, TimerId, TimerState, TimersRepository};
+pub(crate) use titles::{SessionId, TitlesRepository};
 pub(crate) use turn_reports::{
     AVERAGED_ANSWERS, AnswerAverages, AnswerPeriod, Average, FirstSounds, ModelStageReport,
     SavedReport, ToolOutcome, ToolReport, TurnKind, TurnReport, TurnReportsRepository,
