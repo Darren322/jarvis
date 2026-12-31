@@ -1,9 +1,10 @@
 use super::error::AssistantError;
+use crate::storage::SourceId;
 use rig_agent::agent::PromptResponse;
 use rig_core::completion::Usage;
 use std::time::Duration;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct RunReport {
     pub(crate) outcome: RunOutcome,
     pub(crate) elapsed: Duration,
@@ -12,6 +13,46 @@ pub(crate) struct RunReport {
     pub(crate) observations_available: bool,
     pub(crate) model_stages: Vec<ModelStage>,
     pub(crate) tool_stages: Vec<ToolStage>,
+    /// The memory search nobody asked for; `None` when the run made none. The
+    /// session adds it: the run itself does not search.
+    pub(crate) look_back: Option<LookBackReport>,
+}
+
+/// What a look back nobody asked for came to (memory-quality 13). It holds ids
+/// and numbers, never a memory's text.
+#[derive(Debug, PartialEq)]
+pub(crate) enum LookBackReport {
+    /// The prompt is not one to look back on: the weather, or no word to look for.
+    NotSearched,
+    /// The run went without.
+    GaveUp { why: GaveUp, elapsed: Duration },
+    Searched {
+        elapsed: Duration,
+        /// How many memories the run was sent.
+        brought_up: usize,
+        /// The bar the candidates were held to.
+        cosine_with_words: f32,
+        cosine_alone: Option<f32>,
+        /// The nearest that could have been sent, nearest first.
+        candidates: Vec<LookBackCandidate>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GaveUp {
+    /// The embedder, or the search after it, did not answer in time.
+    NoAnswer,
+    Embedder,
+    Storage,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct LookBackCandidate {
+    pub(crate) source: SourceId,
+    pub(crate) cosine: f32,
+    /// Whether it holds every subject word of the prompt.
+    pub(crate) has_all_words: bool,
+    pub(crate) is_strong: bool,
 }
 
 #[derive(Debug)]
@@ -90,6 +131,7 @@ impl RunReport {
             observations_available: true,
             model_stages,
             tool_stages,
+            look_back: None,
         }
     }
 
@@ -100,6 +142,7 @@ impl RunReport {
             observations_available: false,
             model_stages: Vec::new(),
             tool_stages: Vec::new(),
+            look_back: None,
         }
     }
 }

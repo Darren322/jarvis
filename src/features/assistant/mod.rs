@@ -37,7 +37,8 @@ pub(crate) use error::AssistantError;
 use name_label::TurnText;
 pub(crate) use note_facts::FactExtractor;
 pub(crate) use run_report::{
-    AssistantRun, AssistantRunError, CallUsage, ModelStage, RunReport, ToolStageOutcome,
+    AssistantRun, AssistantRunError, CallUsage, GaveUp, LookBackCandidate, LookBackReport,
+    ModelStage, RunReport, ToolStageOutcome,
 };
 pub(crate) use title_conversation::TitleWriter;
 
@@ -73,6 +74,15 @@ const RECALL_NOTE: &str = "\n\n(The files above are what you remember, oldest fi
 
 /// The same for a single memory: told that two may disagree, Gemma denied the one.
 const RECALL_NOTE_FOR_ONE: &str = "\n\n(The file above is what you remember. Answer from it.)";
+
+/// As [`RECALL_NOTE`], for memories he did not ask for (memory-quality 13): what
+/// was found may not answer, and then it must stay unsaid.
+const UNASKED_NOTE: &str = "\n\n(The files above are things the user told you before, oldest first. Use them only if \
+     they answer this; if two disagree, give only the last one. Otherwise do not mention them.)";
+
+/// The same for a single memory.
+const UNASKED_NOTE_FOR_ONE: &str = "\n\n(The file above is something the user told you before. Use it only if it \
+     answers this; otherwise do not mention it.)";
 
 /// Follows a prompt while a Panel is on the screen, so that "close that" and
 /// "what am I looking at?" make sense. It goes on the first request of the run
@@ -175,6 +185,15 @@ enum RunSearch {
     Hold(HeldSearch),
 }
 
+/// Why a run's memories are with it, which decides the note after the prompt.
+#[derive(Clone, Copy)]
+enum Memories {
+    /// He asked for a search.
+    Asked,
+    /// A look back found them by itself.
+    Unasked,
+}
+
 // LEARNING: `Assistant` keeps a reusable Rig `Agent`; each `respond` call
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
@@ -184,6 +203,8 @@ pub(crate) struct Assistant {
     /// Set only on a copy made for one run (see [`Self::for_search`]), so two
     /// runs cannot mix theirs up.
     search: Option<RunSearch>,
+    /// Set as `search` is, on a copy made for one run (see [`Self::bringing_up`]).
+    memories: Memories,
 }
 
 impl Assistant {
@@ -193,6 +214,7 @@ impl Assistant {
             agent,
             optional: OptionalTools::default(),
             search: None,
+            memories: Memories::Asked,
         }
     }
 
@@ -236,7 +258,20 @@ impl Assistant {
             agent: self.agent.clone(),
             optional: self.optional,
             search: Some(search),
+            memories: self.memories,
         })
+    }
+
+    /// This assistant for one run that is sent memories nobody asked for. Its
+    /// `web_search` sends nothing, as in every run that reads his memory
+    /// (web-search W4), and the tool list stays as it is.
+    pub(crate) fn bringing_up(&self) -> Self {
+        Self {
+            agent: self.agent.clone(),
+            optional: self.optional,
+            search: None,
+            memories: Memories::Unasked,
+        }
     }
 
     /// Run Rig's native multi-turn stream and forward only visible text.
@@ -396,10 +431,12 @@ impl Assistant {
         }
         // The notes, in order: the remark's or the search's, the screen's, the recall's.
         let asked = tools.prompt_for_model(prompt);
-        let recall_note = match documents.len() {
-            0 => "",
-            1 => RECALL_NOTE_FOR_ONE,
-            _ => RECALL_NOTE,
+        let recall_note = match (self.memories, documents.len()) {
+            (_, 0) => "",
+            (Memories::Asked, 1) => RECALL_NOTE_FOR_ONE,
+            (Memories::Asked, _) => RECALL_NOTE,
+            (Memories::Unasked, 1) => UNASKED_NOTE_FOR_ONE,
+            (Memories::Unasked, _) => UNASKED_NOTE,
         };
         let (prompt, later_prompt) = match screen {
             Some(panel) => {

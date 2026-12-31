@@ -4,7 +4,7 @@ use jiff::Zoned;
 use tokio::{io::AsyncBufRead, sync::mpsc};
 
 use crate::features::{
-    assistant::{Assistant, AssistantRun, AssistantTextDelta, ToolUse},
+    assistant::{Assistant, AssistantRun, AssistantTextDelta, LookBackReport, ToolUse},
     control::{
         SEARCH_QUESTION, SearchConsent, TapAction, promises_a_search, proposal_line, tap_action,
     },
@@ -147,6 +147,8 @@ impl<'a> Aftermath<'a> {
         if !self.keeps_promises
             || !report.observations_available
             || !report.tool_stages.is_empty()
+            // A run that brought up what he once said never leads to the web (W4).
+            || matches!(report.look_back, Some(LookBackReport::Searched { brought_up: 1.., .. }))
             || !promises_a_search(run.response.output())
         {
             return None;

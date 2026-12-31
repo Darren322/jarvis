@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 
 use rig_core::message::Message;
 
-use crate::storage::{EarlierExchange, SourceId};
+use crate::features::memory::MAX_CONTEXT_DOCUMENTS;
+use crate::storage::{EarlierExchange, MAX_RECALLED_SOURCES, SourceId};
 
 /// The most exchanges the history holds. One more starts a trim.
 const MAX_EXCHANGES: usize = 12;
@@ -16,6 +17,11 @@ const MAX_HISTORY_BYTES: usize = 6 * 1024;
 /// A trim also drops the oldest exchanges until the history is no larger than
 /// this, so a run of long answers does not trim on every turn.
 const TRIMMED_HISTORY_BYTES: usize = MAX_HISTORY_BYTES / 2;
+/// The most sources the history may hold for a run to look back unasked. A turn
+/// may depend on [`MAX_RECALLED_SOURCES`], past which it is refused and the history
+/// cleared: what a look back adds, and a full history of turns after it, must fit.
+const MAX_SOURCES_TO_LOOK_BACK: usize =
+    MAX_RECALLED_SOURCES - MAX_EXCHANGES - MAX_CONTEXT_DOCUMENTS;
 
 const MISSING_MESSAGES_WARNING: &str =
     "Recent conversation context was cleared because Rig did not return message history.";
@@ -129,6 +135,10 @@ impl History {
             }
         }
         sources
+    }
+
+    pub(super) fn has_room_to_look_back(&self) -> bool {
+        self.source_ids().len() <= MAX_SOURCES_TO_LOOK_BACK
     }
 
     /// Whether a stored exchange has an answer that must not be recalled. A later

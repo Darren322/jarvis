@@ -94,6 +94,16 @@ To see the raw tool call outside the command (Jarvis never logs arguments), put 
 
 `python3 scripts/model-check/note_check.py <program>` on the 8 GB Pi, from a checkout with a `.env` or with its settings in the environment, says how many of the made-up facts in `notes.json` the program notes, and how many it should not have. Run it before and after a change to the noting, `note_facts.txt` or the model. `--save` keeps what was noted, to compare two runs. A trial with `try.sh` does not show noting: it leaves Jarvis no idle time.
 
+## Scoring what Jarvis brings up unasked
+
+On the 8 GB Pi, from a checkout with a `.env` (or the settings in the environment), after `cargo build --release --locked`:
+
+```sh
+python3 scripts/model-check/recall_check.py target/release/jarvis
+```
+
+Jarvis says the made-up conversations of `recall.json` to itself on a temporary database, embeds them on the real BGE server, and is asked each question in a fresh copy, four at a time. A stand-in on localhost answers for Gemma, so Gemma's slots are not used. Each line says what the request to the model held and the nearest memories with their scores. The last lines give the bars that do best on the `choose` questions and what that bar does on the `check` ones. The bar is `UNASKED_BAR` in `src/features/memory/look_back.rs`; change it, build and run again. Run it before and after a change to the bar, the look back or the embedder. It does not show what Gemma says about a memory: that needs the model check and a few questions with `try.sh`.
+
 ## Trying a change on the Pi before it is installed
 
 Darren asked for this on 2026-12-30: a search passed on the Mac and failed on the Pi three times. Before asking for his yes to install, send the commits as a bundle to `/tmp/jarvis-dev.bundle` and run `scripts/pi/try.sh <short hash> <questions.txt>` there. It builds them in `~/jarvis-try`, beside the live program, and asks the questions in one conversation with an empty test database and the real search. Ask as he would say it, several in a row, with follow-ups. Install the program that was tried (`~/jarvis-try/target/release/jarvis`), not a new build. It has no screen and no voice: say so in the report.

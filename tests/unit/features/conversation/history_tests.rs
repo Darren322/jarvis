@@ -4,6 +4,8 @@ use super::{
     History, MAX_EXCHANGES, MAX_HISTORY_BYTES, Recorded, TRIMMED_EXCHANGES, TRIMMED_HISTORY_BYTES,
     serialized_batch_bytes,
 };
+use crate::features::memory::MAX_CONTEXT_DOCUMENTS;
+use crate::storage::MAX_RECALLED_SOURCES;
 use crate::storage::{EarlierExchange, SourceId};
 
 impl History {
@@ -430,4 +432,22 @@ fn an_exchange_too_large_to_keep_is_left_out() {
 
     let around = History::resumed(&[past("before", "it"), too_large]);
     assert_eq!(prompts(&around), [Message::user("before")]);
+}
+
+#[test]
+fn a_history_built_on_too_many_memories_is_not_looked_back_from() {
+    // What a turn may depend on, less a full history's own turns and what one
+    // look back adds.
+    let most = MAX_RECALLED_SOURCES - MAX_EXCHANGES - MAX_CONTEXT_DOCUMENTS;
+    assert_eq!(most, 18);
+    for (sources, has_room) in [(most, true), (most + 1, false)] {
+        let recalled: Vec<SourceId> = (1..=sources).map(|id| SourceId(id as i64)).collect();
+        let mut history = History::default();
+        history.record_success(Some(&exchange(1)), &recalled, None, false);
+        assert_eq!(
+            history.has_room_to_look_back(),
+            has_room,
+            "{sources} sources"
+        );
+    }
 }

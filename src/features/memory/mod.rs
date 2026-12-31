@@ -1,6 +1,7 @@
 mod embedder;
 mod facts;
 mod import;
+mod look_back;
 mod noting;
 mod question;
 mod recall;
@@ -8,10 +9,12 @@ mod types;
 
 use std::{path::Path, time::Duration};
 
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
+use tokio::time::Instant;
 
 use crate::clients::remote_embeddings::RemoteEmbeddings;
 use crate::error_chain::error_chain;
+use crate::features::assistant::{GaveUp, LookBackReport};
 use crate::storage::{
     ForgetReceipt, ImportReceipt, MemoryId, MemoryRepository, MemorySummary, SourceId, Speaker,
 };
@@ -19,10 +22,11 @@ use crate::storage::{
 pub(crate) use embedder::{EmbedError, EmbedderState};
 pub(crate) use facts::facts_message;
 pub(crate) use noting::FactNoter;
-pub(crate) use recall::RecallMode;
+pub(crate) use recall::{MAX_CONTEXT_DOCUMENTS, RecallMode};
 pub(crate) use types::{IdlePass, MemoryError, MemoryStatus, RecallSnapshot};
 
 use embedder::{EmbedKind, Embedder};
+use look_back::{LOOK_BACK_DEADLINE, Looked, Query, UNASKED_BAR};
 
 /// How long a foreground recall waits for an in-flight idle embedding.
 const RECALL_QUEUE_WAIT: Duration = Duration::from_secs(2);
@@ -137,6 +141,98 @@ impl MemoryService {
             &TimeZone::system(),
             &ordered,
             &candidates.keyword,
+            hydrated,
+            excluded,
+        ))
+    }
+
+    /// Looks back without being asked (memory-quality 13): what Darren himself said,
+    /// and only a strong match for `prompt`. It warns of nothing: with no answer in
+    /// [`LOOK_BACK_DEADLINE`], or a failure, the run goes without. The report says
+    /// which, for the diagnostics.
+    pub(crate) async fn look_back(
+        &self,
+        prompt: &str,
+        excluded: &[SourceId],
+    ) -> (RecallSnapshot, LookBackReport) {
+        let Some(query) = look_back::query(prompt) else {
+            return (RecallSnapshot::default(), LookBackReport::NotSearched);
+        };
+        let started = Instant::now();
+        let looked = tokio::time::timeout(
+            LOOK_BACK_DEADLINE,
+            self.search_unasked(prompt, query, excluded),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        let gave_up = |why| {
+            (
+                RecallSnapshot::default(),
+                LookBackReport::GaveUp { why, elapsed },
+            )
+        };
+        match looked {
+            Ok(Ok(looked)) => {
+                let report = LookBackReport::Searched {
+                    elapsed,
+                    brought_up: looked.documents.len(),
+                    cosine_with_words: UNASKED_BAR.cosine_with_words,
+                    cosine_alone: UNASKED_BAR.cosine_alone,
+                    candidates: looked.candidates,
+                };
+                let found = RecallSnapshot {
+                    documents: looked.documents,
+                    source_ids: looked.source_ids,
+                    warning: None,
+                };
+                (found, report)
+            }
+            Ok(Err(MemoryError::Embedding(EmbedError::Busy | EmbedError::TimedOut))) | Err(_) => {
+                gave_up(GaveUp::NoAnswer)
+            }
+            Ok(Err(MemoryError::Embedding(_))) => gave_up(GaveUp::Embedder),
+            Ok(Err(
+                MemoryError::Storage(_)
+                | MemoryError::Io(_)
+                | MemoryError::InvalidImport
+                | MemoryError::SourceTooLarge,
+            )) => gave_up(GaveUp::Storage),
+        }
+    }
+
+    async fn search_unasked(
+        &self,
+        prompt: &str,
+        query: Query,
+        excluded: &[SourceId],
+    ) -> Result<Looked, MemoryError> {
+        let vector = self
+            .embedder
+            .embed(&query.topic, EmbedKind::Query, LOOK_BACK_DEADLINE)
+            .await?;
+        let candidates = recall::Candidates {
+            keyword: self
+                .repository
+                .search_keyword(query.keywords, Speaker::Darren, recall::SEARCH_LIMIT)
+                .await?,
+            semantic: self
+                .repository
+                .search_vector(
+                    vector,
+                    self.embedder.fingerprint(),
+                    Speaker::Darren,
+                    recall::SEARCH_LIMIT,
+                )
+                .await?,
+        };
+        let nearest = candidates.semantic.iter().map(|(id, _)| *id).collect();
+        let hydrated = self.repository.hydrate(nearest).await?;
+        Ok(look_back::judge(
+            UNASKED_BAR,
+            prompt,
+            Timestamp::now(),
+            &TimeZone::system(),
+            &candidates,
             hydrated,
             excluded,
         ))

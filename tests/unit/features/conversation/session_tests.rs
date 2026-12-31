@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use rig_agent::{
@@ -29,7 +29,7 @@ use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
-        assistant::{Assistant, TitleWriter},
+        assistant::{Assistant, GaveUp, LookBackReport, TitleWriter},
         memory::{MemoryService, RecallMode, facts_message},
     },
     storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
@@ -595,8 +595,8 @@ async fn recalled_memory_is_sent_with_the_run_but_never_stored_in_history() {
     assert!(!format!("{:?}", requests[1].chat_history).contains("Miso"));
     assert!(!format!("{:?}", session.history.stored_messages()).contains("Miso"));
 
-    // Only the searching run asked the embedding server for anything.
-    assert_eq!(embedding_requests(&server).await, 1);
+    // The second run looked back by itself, so both asked the embedding server.
+    assert_eq!(embedding_requests(&server).await, 2);
 
     drop(memory);
     drop(session);
@@ -628,14 +628,14 @@ async fn a_run_without_a_search_sends_no_memory_and_no_warning_but_is_still_stor
         .await;
 
     assert!(turn.run.is_ok());
-    // Matching memory exists, but it was not asked for: not in the request,
-    // no embedding request, no warning.
+    // Matching memory exists, but it was not asked for and the look back cannot
+    // reach the embedder: not in the request, and no warning.
     let requests = model_handle.requests();
     assert_eq!(
         requests[0].chat_history,
         vec![user_message("What is my cat called?")]
     );
-    assert_eq!(embedding_requests(&server).await, 0);
+    assert_eq!(embedding_requests(&server).await, 1);
     assert_eq!(turn.context_warning, None);
     // The turn is archived, indexed (it has a source) and recorded in the history.
     assert!(turn.archive_error.is_none());
@@ -2315,4 +2315,342 @@ async fn what_the_old_turns_recalled_is_not_carried_along() {
         .expect("counted");
     assert_eq!(exchanges, 0);
     remove_archive(&path);
+}
+
+// Looking back without being asked (memory-quality 13).
+
+const RAMEN: &str = "I liked that ramen place in Hapjeong.";
+const WHICH_RAMEN: &str = "Which ramen place was it?";
+
+/// How the embedding server answers a question: `cosine` away from every stored
+/// memory, after `delay`, with `status`.
+#[derive(Clone, Copy)]
+struct Looking {
+    cosine: f32,
+    status: u16,
+    delay: Duration,
+}
+
+impl Looking {
+    fn scoring(cosine: f32) -> Self {
+        Self {
+            cosine,
+            status: 200,
+            delay: Duration::ZERO,
+        }
+    }
+}
+
+/// A session whose archive holds `statement` as searchable, embedded memory,
+/// talked to an embedding server that answers questions as `looking` says.
+async fn session_remembering(
+    statement: &str,
+    looking: Looking,
+) -> (ConversationSession, PathBuf, MemoryService, MockServer) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = String::from_utf8_lossy(&request.body);
+            let is_question = body.contains("Represent this sentence");
+            let cosine = if is_question { looking.cosine } else { 1.0 };
+            let mut vector = vec![0.0_f32; 384];
+            vector[0] = cosine;
+            vector[1] = (1.0 - cosine * cosine).sqrt();
+            let status = if is_question { looking.status } else { 200 };
+            let delay = if is_question {
+                looking.delay
+            } else {
+                Duration::ZERO
+            };
+            ResponseTemplate::new(status)
+                .set_body_json(json!({"data": [{"embedding": vector}]}))
+                .set_delay(delay)
+        })
+        .mount(&server)
+        .await;
+    let embeddings = RemoteEmbeddings::new(&EmbeddingConfig {
+        base_url: format!("{}/v1", server.uri()),
+        model: "bge-test".to_owned(),
+    })
+    .expect("a localhost URL is allowed");
+    let (mut session, path) = open_session().await;
+    session
+        .archive
+        .as_ref()
+        .expect("archive is open")
+        .append_turn(
+            statement,
+            ArchiveOutcome::Completed("Very good, sir.".to_owned()),
+            MemoryEligibility::Eligible,
+            &[],
+            None,
+        )
+        .await
+        .expect("remembered turn archives");
+    session.clear_history();
+    let memory = MemoryService::open(
+        session.memory_repository().expect("archive is open"),
+        embeddings,
+    );
+    memory.wait_until_embedder_idle().await;
+    memory.run_idle_pass().await.expect("memories embed");
+    (session, path, memory, server)
+}
+
+async fn questions_embedded(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .expect("request recording is on")
+        .iter()
+        .filter(|request| {
+            String::from_utf8_lossy(&request.body).contains("Represent this sentence")
+        })
+        .count()
+}
+
+/// A model server that answers every request with the same streamed text, and the
+/// production assistant talking to it.
+async fn wire_assistant() -> (Assistant, MockServer) {
+    let server = MockServer::start().await;
+    let chunks = [
+        json!({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Ichiran, sir."},
+                "finish_reason": null}]}),
+        json!({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+    ];
+    let body: String = chunks
+        .iter()
+        .map(|chunk| format!("data: {chunk}\n\n"))
+        .chain(["data: [DONE]\n\n".to_owned()])
+        .collect();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .mount(&server)
+        .await;
+    let local_llm = crate::clients::local_llm::LocalLlm::new(&crate::config::LocalLlmConfig {
+        base_url: format!("{}/v1", server.uri()),
+        health_url: format!("{}/health", server.uri()),
+        model: "test-model".to_owned(),
+    })
+    .expect("a localhost URL is allowed");
+    let assistant = scripted_assistant(local_llm.model());
+    (assistant, server)
+}
+
+async fn request_bodies(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .expect("request recording is on")
+        .into_iter()
+        .map(|request| String::from_utf8(request.body).expect("a JSON body"))
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_strong_match_the_request_is_byte_for_byte_the_one_with_no_memory() {
+    let cases = [
+        ("a match just under the bar", Looking::scoring(0.7499)),
+        (
+            "an embedder that fails",
+            Looking {
+                status: 503,
+                ..Looking::scoring(0.9)
+            },
+        ),
+        (
+            "an embedder that is too slow",
+            Looking {
+                delay: Duration::from_secs(5),
+                ..Looking::scoring(0.9)
+            },
+        ),
+    ];
+    for (label, looking) in cases {
+        let (assistant, model_server) = wire_assistant().await;
+        let prompts = [WHICH_RAMEN, "Was that ramen place busy?"];
+
+        let (mut looked, looked_path, memory, _server) = session_remembering(RAMEN, looking).await;
+        for prompt in prompts {
+            let turn = looked
+                .respond_with_memory(&assistant, &memory, RecallMode::Skip, prompt)
+                .await;
+            assert!(turn.run.is_ok(), "{label}");
+            assert_eq!(turn.context_warning, None, "{label}: nothing is warned of");
+        }
+        let (mut plain, plain_path) = open_session().await;
+        for prompt in prompts {
+            plain.respond(&assistant, prompt).await;
+        }
+
+        let bodies = request_bodies(&model_server).await;
+        assert_eq!(bodies.len(), 4, "{label}");
+        assert_eq!(bodies[..2], bodies[2..], "{label}");
+        drop((memory, looked, plain));
+        remove_archive(&looked_path);
+        remove_archive(&plain_path);
+    }
+}
+
+#[tokio::test]
+async fn a_slow_embedder_is_given_up_on_and_the_report_says_so() {
+    let looking = Looking {
+        delay: Duration::from_secs(5),
+        ..Looking::scoring(0.9)
+    };
+    let (mut session, path, memory, _server) = session_remembering(RAMEN, looking).await;
+    let (assistant, _model) = mock_assistant(1);
+
+    let turn = session
+        .respond_with_memory(&assistant, &memory, RecallMode::Skip, WHICH_RAMEN)
+        .await;
+
+    let report = turn.run.expect("the run goes on").report;
+    let Some(LookBackReport::GaveUp { why, elapsed }) = report.look_back else {
+        panic!("expected a look back that gave up: {:?}", report.look_back);
+    };
+    assert_eq!(why, GaveUp::NoAnswer);
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    drop((memory, session));
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_strong_match_is_brought_up_with_its_day_and_only_then_stays_off_the_web() {
+    // (cosine, the sentence reaches the search server)
+    for (cosine, is_sent_to_the_web) in [(0.9, false), (0.5, true)] {
+        let web = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": []})))
+            .mount(&web)
+            .await;
+        let model = MockCompletionModel::from_stream_turns([
+            vec![
+                MockStreamEvent::tool_call("call-1", "web_search", json!({})),
+                MockStreamEvent::final_response(Usage::new()),
+            ],
+            answer("You told me today, sir."),
+            answer("It was, sir."),
+        ]);
+        let requests = model.clone();
+        let search = crate::clients::web_search::WebSearch::new(&crate::config::SearchConfig {
+            url: web.uri(),
+        })
+        .expect("a local address");
+        let builder = crate::tools::register_web_search(
+            crate::tools::register(
+                AgentBuilder::new(model),
+                crate::features::panel::channel().0,
+                crate::features::timers::channel().0,
+                Default::default(),
+            ),
+            search,
+            crate::features::panel::channel().0,
+            crate::features::internet::InternetHandle::without_a_monitor(
+                crate::clients::internet::Reach::Answered,
+            )
+            .await,
+        );
+        let assistant = Assistant::new(builder.build()).with_web_search();
+        // As the REPL gives it a prompt whose words may be sent.
+        let may_send = assistant.for_search(WHICH_RAMEN).expect("there are words");
+        let (mut session, path, memory, _server) =
+            session_remembering(RAMEN, Looking::scoring(cosine)).await;
+
+        let turn = session
+            .respond_with_memory(&may_send, &memory, RecallMode::Skip, WHICH_RAMEN)
+            .await;
+
+        assert!(turn.run.is_ok(), "cosine {cosine}");
+        let searches = web
+            .received_requests()
+            .await
+            .expect("recording is on")
+            .len();
+        assert_eq!(searches, usize::from(is_sent_to_the_web), "cosine {cosine}");
+        let sent = requests.requests();
+        assert!(sent[0].tools.iter().any(|tool| tool.name == "web_search"));
+        // With this tool there is a system message before the conversation.
+        let conversation = &sent[0].chat_history[1..];
+        if is_sent_to_the_web {
+            assert_eq!(conversation, [user_message(WHICH_RAMEN)]);
+        } else {
+            // The memory, then the question with the note about it.
+            assert_eq!(conversation.len(), 2);
+            let brought_up = format!("{:?}", conversation[0]);
+            assert!(brought_up.contains(RAMEN), "{brought_up}");
+            assert!(brought_up.contains("today"), "{brought_up}");
+            let asked = format!("{:?}", conversation[1]);
+            assert!(asked.contains("Use it only if it answers this"), "{asked}");
+        }
+        // Neither the memory nor the note stays in the conversation, and what it
+        // holds is not brought up again.
+        session
+            .respond_with_memory(&assistant, &memory, RecallMode::Skip, "Was the ramen good?")
+            .await;
+        let history = format!(
+            "{:?}",
+            requests.requests().last().expect("asked").chat_history
+        );
+        assert!(!history.contains(RAMEN), "{history}");
+        assert!(!history.contains("Use it only"), "{history}");
+        drop((memory, session));
+        assert_eq!(
+            saved_rows(
+                &path,
+                "SELECT searched_memory FROM turn_reports ORDER BY turn_id",
+            ),
+            [["0"], ["0"]],
+            "no search was asked for"
+        );
+        remove_archive(&path);
+    }
+}
+
+#[tokio::test]
+async fn a_run_only_a_tool_or_the_web_can_answer_does_not_look_back() {
+    let cases = [
+        (ToolUse::Required, "What time is it at the ramen place?"),
+        (ToolUse::Search, "Search for that ramen place"),
+        (ToolUse::Remark, "Time for ramen"),
+        (ToolUse::Forbidden, "Remind him of the ramen place"),
+        // The weather is the web's, whatever was said of it.
+        (ToolUse::Offered, "What's the weather at the ramen place?"),
+    ];
+    for (tools, prompt) in cases {
+        let (mut session, path, memory, server) =
+            session_remembering(RAMEN, Looking::scoring(0.99)).await;
+        let (assistant, model) = mock_assistant(1);
+        let (deltas, mut receiver) = mpsc::channel(16);
+        let drain = async { while receiver.recv().await.is_some() {} };
+        let panels = crate::features::panel::channel().0;
+
+        tokio::join!(
+            session.respond_stream(
+                &assistant,
+                Some(&memory),
+                RecallMode::Skip,
+                tools,
+                &panels,
+                prompt,
+                deltas,
+            ),
+            drain
+        );
+
+        assert_eq!(questions_embedded(&server).await, 0, "{tools:?}");
+        let sent = format!("{:?}", model.requests()[0].chat_history);
+        assert!(!sent.contains(RAMEN), "{tools:?}: {sent}");
+        drop((memory, session));
+        remove_archive(&path);
+    }
 }

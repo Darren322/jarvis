@@ -36,8 +36,8 @@ use crate::{
 };
 
 use super::{
-    MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, REMARK_NOTE, ToolUse, consume_stream,
-    send_text_deltas,
+    MAX_TEXT_DELTA_BYTES, RECALL_NOTE, RECALL_NOTE_FOR_ONE, REMARK_NOTE, ToolUse, UNASKED_NOTE,
+    UNASKED_NOTE_FOR_ONE, consume_stream, send_text_deltas,
 };
 
 impl Assistant {
@@ -909,6 +909,30 @@ async fn recalled_memories_sit_before_the_last_exchange_on_the_wire() {
 
         let requests = wire_messages(&server).await;
         assert_eq!(requests, vec![case.expected], "{}", case.name);
+    }
+}
+
+#[tokio::test]
+async fn a_memory_he_did_not_ask_for_has_a_note_that_lets_it_go_unsaid() {
+    let cat = recalled("m1", "My cat is Miso.");
+    let tea = recalled("m2", "I drink oolong.");
+    let cases = [
+        (vec![cat.clone()], UNASKED_NOTE_FOR_ONE),
+        (vec![cat, tea], UNASKED_NOTE),
+    ];
+    for (documents, note) in cases {
+        let server = answering_server("ok").await;
+        let assistant = wire_assistant(&server).bringing_up();
+        assistant
+            .respond_with_recall("new question", &[], &[], &documents)
+            .await
+            .expect("the run should succeed");
+
+        let requests = wire_messages(&server).await;
+        assert_eq!(
+            requests[0].last(),
+            Some(&wire("user", &format!("new question{note}")))
+        );
     }
 }
 

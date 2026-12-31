@@ -17,7 +17,7 @@ pub(super) const SEARCH_LIMIT: usize = 50;
 /// Pi and recalled text is never in its cache, so five memories (4,096 bytes) cost
 /// a first word 6 to 16 s late. Measured 2026-11-14: two memories and 1,024 bytes
 /// cost up to about 3 s. Raise these only if searches miss things.
-const MAX_CONTEXT_DOCUMENTS: usize = 2;
+pub(crate) const MAX_CONTEXT_DOCUMENTS: usize = 2;
 /// See [`MAX_CONTEXT_DOCUMENTS`].
 const MAX_CONTEXT_BYTES: usize = 1024;
 /// Ends an exchange that was cut to fit [`MAX_CONTEXT_BYTES`].
@@ -412,8 +412,13 @@ pub(super) fn keyword_query(query: &str) -> Option<String> {
 pub(super) fn search_query(topic: &str, speaker: Speaker) -> Option<String> {
     match speaker {
         Speaker::Darren => keyword_query(topic),
-        Speaker::Jarvis => requiring(subject_terms(topic)),
+        Speaker::Jarvis => subject_query(topic),
     }
+}
+
+/// The FTS5 query that requires every word of `topic` that names a subject.
+pub(super) fn subject_query(topic: &str) -> Option<String> {
+    requiring(subject_terms(topic))
 }
 
 fn requiring(terms: Vec<String>) -> Option<String> {
@@ -434,7 +439,7 @@ fn has_same_words(left: &str, right: &str) -> bool {
 /// Whether a search leaves `memory` out because it can tell the model nothing:
 /// Darren's own words that only ask, or that are `prompt` again, and an exchange
 /// in which `prompt` was asked. Imports and facts always stay.
-fn is_passed_over(memory: &RecalledMemory, prompt: &str) -> bool {
+pub(super) fn is_passed_over(memory: &RecalledMemory, prompt: &str) -> bool {
     // An exchange answers its question, so asking alone does not rule it out.
     if let Some(asked) = &memory.exchange_user_text {
         return has_same_words(asked, prompt);
@@ -488,6 +493,34 @@ pub(super) fn select_context(
     hydrated: Vec<RecalledMemory>,
     excluded_sources: &[SourceId],
 ) -> (Vec<Document>, Vec<SourceId>) {
+    select(
+        prompt,
+        ordered,
+        keyword,
+        hydrated,
+        excluded_sources,
+        |memory, room| {
+            // An exchange is cut to fit, because skipping it would lose the reply.
+            // Anything else that does not fit is skipped.
+            if memory.exchange_user_text.is_some() {
+                exchange_document(memory, time_zone, room)
+            } else {
+                Some(to_document(memory)).filter(|document| document.to_string().len() <= room)
+            }
+        },
+    )
+}
+
+/// [`select_context`] with the form of a document left to the caller: `to_document`
+/// makes one of at most `room` bytes, or none.
+pub(super) fn select(
+    prompt: &str,
+    ordered: &[MemoryId],
+    keyword: &[MemoryId],
+    hydrated: Vec<RecalledMemory>,
+    excluded_sources: &[SourceId],
+    to_document: impl Fn(RecalledMemory, usize) -> Option<Document>,
+) -> (Vec<Document>, Vec<SourceId>) {
     let excluded = excluded_sources.iter().copied().collect::<HashSet<_>>();
     let mut by_id = hydrated
         .into_iter()
@@ -517,14 +550,7 @@ pub(super) fn select_context(
         let source_id = memory.source_id;
         let said_at = memory.source_created_at_unix_ms;
         let room = MAX_CONTEXT_BYTES - bytes;
-        // An exchange is cut to fit, because skipping it would lose the reply.
-        // Anything else that does not fit is skipped.
-        let document = if memory.exchange_user_text.is_some() {
-            exchange_document(memory, time_zone, room)
-        } else {
-            Some(to_document(memory)).filter(|document| document.to_string().len() <= room)
-        };
-        let Some(document) = document else {
+        let Some(document) = to_document(memory, room) else {
             continue;
         };
         bytes += document.to_string().len();

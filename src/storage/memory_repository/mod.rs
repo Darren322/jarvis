@@ -4,7 +4,8 @@ mod memories;
 mod sources;
 mod types;
 
-pub(super) use sources::{MAX_RECALLED_SOURCES, insert_conversation_source};
+pub(crate) use sources::MAX_RECALLED_SOURCES;
+pub(super) use sources::insert_conversation_source;
 pub(crate) use types::*;
 
 /// SQL for long-term memory: sources (turns and imports), their chunked

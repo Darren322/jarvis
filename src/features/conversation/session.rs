@@ -15,9 +15,9 @@ use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
     ConversationsRepository, EarlierExchange, FactsRepository, MemoryEligibility, MemoryRepository,
-    MemorySaveState, ModelStageReport, SessionId, SourceId, StorageError, TimersRepository,
-    TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
-    UnaskedRepository, WakeWordRepository,
+    MemorySaveState, ModelStageReport, SessionId, SourceId, Speaker, StorageError,
+    TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport,
+    TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 
@@ -25,6 +25,33 @@ use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 /// request up to where this differs from what Darren will say.
 const STARTUP_WARMUP_PROMPT: &str = "Hello.";
 const SUPPRESSED_LINEAGE_WARNING: &str = "Recent conversation context was cleared because a recalled memory changed while the answer was being saved.";
+
+/// The memory search one run makes. One Darren asked for and one he did not are
+/// different things: only the first has a filler line, warns when it fails, and
+/// keeps the web out whether or not it finds anything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MemorySearch {
+    Asked(Speaker),
+    /// Looking back by itself (memory-quality 13).
+    Unasked,
+    None,
+}
+
+impl MemorySearch {
+    /// A prompt that asks for no search is looked back on, unless only a tool can
+    /// answer it, it is for the web, or Jarvis gave it to himself: none of those
+    /// waits for a search or loses its tool to one.
+    fn for_run(recall: RecallMode, tools: ToolUse) -> Self {
+        match (recall, tools) {
+            (RecallMode::Search(speaker), _) => Self::Asked(speaker),
+            (RecallMode::Skip, ToolUse::Offered) => Self::Unasked,
+            (
+                RecallMode::Skip,
+                ToolUse::Remark | ToolUse::Required | ToolUse::Search | ToolUse::Forbidden,
+            ) => Self::None,
+        }
+    }
+}
 
 // LEARNING: A Rust struct holds data; its `impl` groups its methods. Java usually keeps data and
 // methods together inside a class.
@@ -290,9 +317,10 @@ impl ConversationSession {
     }
 
     /// When `recall_mode` is `Search`, retrieves bounded memory once and sends it as
-    /// one run-local message before the last whole exchange. `Skip` makes no search
-    /// and no warning. Either way the canonical final is archived only after the
-    /// native stream completes.
+    /// one run-local message before the last whole exchange. `Skip` may still look
+    /// back (see [`MemorySearch`]): without a strong match the request is as if it
+    /// had not, and nothing warns. Either way the canonical final is archived only
+    /// after the native stream completes.
     ///
     /// Every request starts with the facts list, read from storage now, so a fact
     /// added or removed since the last turn shows in this request.
@@ -311,16 +339,28 @@ impl ConversationSession {
         deltas: mpsc::Sender<AssistantTextDelta>,
     ) -> ConversationTurn {
         let excluded = self.history.source_ids();
-        let searched_memory = matches!((recall_mode, memory), (RecallMode::Search(_), Some(_)));
-        let recall = match (recall_mode, memory) {
-            (RecallMode::Skip, _) => RecallSnapshot::default(),
-            (RecallMode::Search(speaker), Some(memory)) => {
+        let search = MemorySearch::for_run(recall_mode, tools);
+        // A turn report's "searched memory" is a search he asked for: it says the
+        // first sound was the filler line's.
+        let searched_memory = matches!((search, memory), (MemorySearch::Asked(_), Some(_)));
+        let mut look_back = None;
+        let recall = match (search, memory) {
+            (MemorySearch::Asked(speaker), Some(memory)) => {
                 memory.recall(prompt, speaker, &excluded).await
             }
-            (RecallMode::Search(_), None) => RecallSnapshot::unavailable(
+            (MemorySearch::Asked(_), None) => RecallSnapshot::unavailable(
                 "local memory storage is unavailable; normal chat is continuing",
             ),
+            (MemorySearch::Unasked, Some(memory)) if self.history.has_room_to_look_back() => {
+                let (found, report) = memory.look_back(prompt, &excluded).await;
+                look_back = Some(report);
+                found
+            }
+            (MemorySearch::Unasked | MemorySearch::None, _) => RecallSnapshot::default(),
         };
+        let bringing_up = (search == MemorySearch::Unasked && !recall.documents.is_empty())
+            .then(|| assistant.bringing_up());
+        let assistant = bringing_up.as_ref().unwrap_or(assistant);
         let (facts, facts_warning) = self.facts_for_request().await;
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
@@ -333,7 +373,7 @@ impl ConversationSession {
         // exchange stays next to the question. Rig's returned batch starts at the
         // prompt, so the recall snapshot never enters the replayed conversation
         // while native IDs/correlation are retained.
-        let run = assistant
+        let mut run = assistant
             .respond_stream(
                 prompt,
                 tools,
@@ -346,6 +386,10 @@ impl ConversationSession {
             )
             .await;
 
+        match &mut run {
+            Ok(run) => run.report.look_back = look_back,
+            Err(error) => error.report.look_back = look_back,
+        }
         let report = match &run {
             Ok(run) => &run.report,
             Err(error) => &error.report,

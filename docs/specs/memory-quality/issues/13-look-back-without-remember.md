@@ -1,6 +1,6 @@
 # 13: Look back without the word "remember"
 
-Status: in-progress
+Status: in-progress (joined, not installed: the bar is not chosen yet)
 Assignee: Claude (Sonnet agent for the code and the scorer; the coordinator measures on the Pi)
 Blocked by: None (settled with Darren on 2026-12-31)
 Traces to: D20; R5
@@ -30,3 +30,8 @@ Traces to: D20; R5
 - [ ] He names the day, and does not name one that is not there.
 
 ## Comments
+
+- 2026-12-31: the code and the scorer (`recall_check.py`) are joined. Not on the Pi's live Jarvis.
+- Scored on the Pi with the real embedder, bar 0.75 with every subject word: 1 of 10 found on the choose set and 2 of 10 on the check set, nothing wrong on 49 questions. A look back took 25 ms (median), 50 ms at most.
+- The questions of both sets have now been seen, so a new bar needs new questions. The candidate, fixed before any new score: look back only on questions (`is_only_question`), and a cosine of 0.72 with or without the words. On what was scored that would find 4 of 10 and 7 of 10 with nothing wrong, but the nearest wrong one is at 0.713 ("What is there to do in Osaka?"), so the margin is thin.
+- Left: a third set of about 24 new questions with near misses, the bar, a test that a run which brought something up never keeps a promised search (`keep_promise` in `repl/turn.rs`), the model check, whether Gemma names the day, and the wait for the first word.

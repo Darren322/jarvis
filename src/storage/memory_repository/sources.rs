@@ -13,7 +13,8 @@ use crate::storage::{
 };
 
 const MAX_IMPORT_BYTES: usize = 1024 * 1024;
-pub(in crate::storage) const MAX_RECALLED_SOURCES: usize = 32;
+/// The most sources one turn may depend on.
+pub(crate) const MAX_RECALLED_SOURCES: usize = 32;
 
 /// Every source reachable from `?1` through dependency links, including itself.
 const DESCENDANTS: &str = "WITH RECURSIVE affected(id) AS (

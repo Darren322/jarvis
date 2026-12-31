@@ -478,3 +478,41 @@ async fn filler_around_the_subject_is_not_required_of_jarviss_reply() {
     drop(archive);
     let _ = std::fs::remove_file(&path);
 }
+
+/// Every vector is the same, so only the words and what may be read decide.
+#[tokio::test]
+async fn a_look_back_finds_a_statement_by_its_words_and_never_a_forgotten_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let mut vector = vec![0.0_f32; 384];
+    vector[0] = 1.0;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"embedding": vector}]})),
+        )
+        .mount(&server)
+        .await;
+    let (database, archive, memory, parked) =
+        open_with_statement("look-back", &server.uri(), "I parked on level 4.").await;
+    memory.run_idle_pass().await.expect("memories embed");
+
+    // The keyword search stems, so "park" finds "parked".
+    let (found, _) = memory.look_back("Where did I park?", &[]).await;
+    assert_eq!(found.source_ids, vec![parked]);
+    assert_eq!(found.documents[0].text, "I parked on level 4.");
+    // A word the memory lacks, and no cosine alone is enough.
+    let (other, _) = memory.look_back("Where did I park the bike?", &[]).await;
+    assert!(other.documents.is_empty());
+
+    memory.forget_source(parked).await.expect("forgets");
+    let (forgotten, _) = memory.look_back("Where did I park?", &[]).await;
+    assert!(forgotten.documents.is_empty());
+
+    drop((memory, archive));
+    let _ = std::fs::remove_file(database);
+}

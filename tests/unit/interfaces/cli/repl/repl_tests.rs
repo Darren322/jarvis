@@ -1972,7 +1972,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
     assert!(!format!("{:?}", requests[1].chat_history).contains("/recall"));
     // So does a prompt that asks Jarvis to remember.
     assert!(mentions(2, "Rex"));
-    // Only those two runs asked the embedding server anything.
+    // Each run asked the embedding server: a plain prompt looks back too.
     let embedding_requests = server
         .received_requests()
         .await
@@ -1980,7 +1980,7 @@ async fn only_a_trigger_prompt_or_slash_recall_searches_memory() {
         .iter()
         .filter(|request| request.url.path() == "/v1/embeddings")
         .count();
-    assert_eq!(embedding_requests, 2);
+    assert_eq!(embedding_requests, 3);
 }
 
 #[tokio::test]

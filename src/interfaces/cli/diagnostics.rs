@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use crate::features::assistant::{AssistantError, CallUsage, ModelStage, RunReport};
+use crate::features::assistant::{
+    AssistantError, CallUsage, GaveUp, LookBackReport, ModelStage, RunReport,
+};
 use crate::features::control::Notice;
 use crate::storage::MemorySaveState;
 
@@ -46,6 +48,9 @@ pub(super) fn print_run_diagnostics(report: &RunReport) {
         "Run diagnostics: outcome={:?} assistant_elapsed={:?} observations_available={}",
         report.outcome, report.elapsed, report.observations_available
     );
+    if let Some(look_back) = &report.look_back {
+        eprintln!("{}", format_look_back(look_back));
+    }
     for stage in &report.model_stages {
         eprintln!("{}", format_model_stage(stage));
     }
@@ -54,6 +59,50 @@ pub(super) fn print_run_diagnostics(report: &RunReport) {
             "Tool stage: turn={} internal_call_id={:?} name={:?} outcome={:?} elapsed={:?}",
             stage.turn, stage.internal_call_id, stage.name, stage.outcome, stage.elapsed
         );
+    }
+}
+
+/// Ids and numbers only, never a memory's text. `recall_check.py` reads this line.
+fn format_look_back(look_back: &LookBackReport) -> String {
+    let yes = |is_so| if is_so { "yes" } else { "no" };
+    match look_back {
+        LookBackReport::NotSearched => "Memory look back: not searched".to_owned(),
+        LookBackReport::GaveUp { why, elapsed } => {
+            let why = match why {
+                GaveUp::NoAnswer => "no answer in time",
+                GaveUp::Embedder => "the embedder failed",
+                GaveUp::Storage => "the search failed",
+            };
+            format!("Memory look back: gave up ({why}) elapsed={elapsed:?}")
+        }
+        LookBackReport::Searched {
+            elapsed,
+            brought_up,
+            cosine_with_words,
+            cosine_alone,
+            candidates,
+        } => {
+            let alone = match cosine_alone {
+                Some(least) => format!("{least:.4}"),
+                None => "none".to_owned(),
+            };
+            let candidates: String = candidates
+                .iter()
+                .map(|candidate| {
+                    format!(
+                        " [source={} cosine={:.4} words={} strong={}]",
+                        candidate.source.0,
+                        candidate.cosine,
+                        yes(candidate.has_all_words),
+                        yes(candidate.is_strong),
+                    )
+                })
+                .collect();
+            format!(
+                "Memory look back: elapsed={elapsed:?} brought_up={brought_up} \
+                 bar_with_words={cosine_with_words:.4} bar_alone={alone}{candidates}"
+            )
+        }
     }
 }
 

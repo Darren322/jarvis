@@ -1,0 +1,92 @@
+{
+  "conversations": [
+    {"days_ago": 0, "said": {
+      "parked": "I parked on level 4 of the mall car park.",
+      "charger": "My laptop charger is at Priya's place."
+    }},
+    {"days_ago": 1, "said": {
+      "bikekey": "I left the bike key in the blue drawer.",
+      "plumber": "The plumber is coming on Friday to fix the kitchen sink."
+    }},
+    {"days_ago": 3, "said": {
+      "ramen": "I liked that ramen place in Hapjeong, it was called Kumo.",
+      "passport": "I put my passport in the green folder on the bookshelf.",
+      "coffee": "The oat latte at the Blue Finch cafe is much better than the one near my office."
+    }},
+    {"days_ago": 5, "said": {
+      "cat": "My neighbour Ravi is looking after the cat while I'm away.",
+      "kettle": "Dad would love a pour-over kettle for his birthday.",
+      "shoes": "My new running shoes are a size too small."
+    }},
+    {"days_ago": 12, "said": {
+      "sister": "My sister Mara is moving to Perth in March.",
+      "gym": "I signed up at the gym on Tanjong Road for Tuesdays and Thursdays.",
+      "basil": "The basil on my balcony died because I watered it too much.",
+      "osaka": "I'm flying to Osaka in April for a week."
+    }},
+    {"days_ago": 20, "said": {
+      "film": "I watched The Lantern Keeper and I thought it was far too long.",
+      "book": "I'm reading a book about octopuses by Ines Vale.",
+      "curry": "The curry I made with coconut milk and lemongrass turned out great."
+    }},
+    {"days_ago": 45, "said": {
+      "downpour": "The weather ruined my run on Sunday, it poured the whole way.",
+      "korean": "I started learning Korean with an app on my phone.",
+      "billing": "At work I'm fixing the billing report for the Tokyo office."
+    }}
+  ],
+  "questions": [
+    {"id": "C1", "set": "choose", "ask": "Which ramen place was it?", "finds": ["ramen"]},
+    {"id": "C2", "set": "choose", "ask": "Where did I park?", "finds": ["parked"]},
+    {"id": "C3", "set": "choose", "ask": "When is my sister moving?", "finds": ["sister"]},
+    {"id": "C4", "set": "choose", "ask": "Where's the bike key?", "finds": ["bikekey"]},
+    {"id": "C5", "set": "choose", "ask": "What did I think of The Lantern Keeper?", "finds": ["film"]},
+    {"id": "C6", "set": "choose", "ask": "Where is my passport?", "finds": ["passport"]},
+    {"id": "C7", "set": "choose", "ask": "Which days do I go to the gym?", "finds": ["gym"]},
+    {"id": "C8", "set": "choose", "ask": "Who is looking after the cat?", "finds": ["cat"]},
+    {"id": "C9", "set": "choose", "ask": "Where's my laptop charger?", "finds": ["charger"]},
+    {"id": "C10", "set": "choose", "ask": "Who wrote the book I'm reading?", "finds": ["book"]},
+
+    {"id": "c1", "set": "choose", "ask": "How do you make ramen broth?", "finds": []},
+    {"id": "c2", "set": "choose", "ask": "Where can I park near Orchard Road?", "finds": []},
+    {"id": "c3", "set": "choose", "ask": "When is my dentist appointment?", "finds": []},
+    {"id": "c4", "set": "choose", "ask": "What time is it?", "finds": [], "tool": true},
+    {"id": "c5", "set": "choose", "ask": "What's the weather tomorrow?", "finds": []},
+    {"id": "c6", "set": "choose", "ask": "What do octopuses eat?", "finds": []},
+    {"id": "c7", "set": "choose", "ask": "How tall is Mount Fuji?", "finds": []},
+    {"id": "c8", "set": "choose", "ask": "Where does my brother live?", "finds": []},
+    {"id": "c9", "set": "choose", "ask": "How do I get a new passport?", "finds": []},
+    {"id": "c10", "set": "choose", "ask": "What films are showing this week?", "finds": []},
+    {"id": "c11", "set": "choose", "ask": "How much does a laptop cost?", "finds": []},
+    {"id": "c12", "set": "choose", "ask": "Set a timer for ten minutes", "finds": [], "tool": true},
+    {"id": "c13", "set": "choose", "ask": "I parked on level 2 today.", "finds": []},
+    {"id": "c14", "set": "choose", "ask": "Good morning, how are you?", "finds": []},
+
+    {"id": "K1", "set": "check", "ask": "Which cafe had the good oat latte?", "finds": ["coffee"]},
+    {"id": "K2", "set": "check", "ask": "What would Dad love for his birthday?", "finds": ["kettle"]},
+    {"id": "K3", "set": "check", "ask": "Why did my basil die?", "finds": ["basil"]},
+    {"id": "K4", "set": "check", "ask": "When am I flying to Osaka?", "finds": ["osaka"]},
+    {"id": "K5", "set": "check", "ask": "What's wrong with my new running shoes?", "finds": ["shoes"]},
+    {"id": "K6", "set": "check", "ask": "What did I put in that curry?", "finds": ["curry"]},
+    {"id": "K7", "set": "check", "ask": "Which language am I learning?", "finds": ["korean"]},
+    {"id": "K8", "set": "check", "ask": "What am I fixing at work?", "finds": ["billing"]},
+    {"id": "K9", "set": "check", "ask": "When is the plumber coming?", "finds": ["plumber"]},
+    {"id": "K10", "set": "check", "ask": "What happened on my run on Sunday?", "finds": ["downpour"]},
+
+    {"id": "k1", "set": "check", "ask": "How do you make an oat latte?", "finds": []},
+    {"id": "k2", "set": "check", "ask": "What should I get Mum for her birthday?", "finds": []},
+    {"id": "k3", "set": "check", "ask": "How often should I water a cactus?", "finds": []},
+    {"id": "k4", "set": "check", "ask": "What is there to do in Osaka?", "finds": []},
+    {"id": "k5", "set": "check", "ask": "What's a good brand of running shoes?", "finds": []},
+    {"id": "k6", "set": "check", "ask": "How long should a curry simmer?", "finds": []},
+    {"id": "k7", "set": "check", "ask": "Will it rain on Saturday?", "finds": []},
+    {"id": "k8", "set": "check", "ask": "How do you say thank you in Korean?", "finds": []},
+    {"id": "k9", "set": "check", "ask": "Where did I leave my umbrella?", "finds": []},
+    {"id": "k10", "set": "check", "ask": "What is seven times eight?", "finds": []},
+    {"id": "k11", "set": "check", "ask": "How do I unclog a sink?", "finds": []},
+    {"id": "k12", "set": "check", "ask": "How long is left on the timer?", "finds": [], "tool": true},
+    {"id": "k13", "set": "check", "ask": "My running shoes feel fine now.", "finds": []},
+    {"id": "k14", "set": "check", "ask": "Tell me a joke about plumbers", "finds": []},
+    {"id": "k15", "set": "check", "ask": "What time is it in Osaka?", "finds": []}
+  ]
+}
