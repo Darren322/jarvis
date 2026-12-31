@@ -1,20 +1,22 @@
 /**
  * The conversations page as the screen shows it (sessions 02 and 05): the list
  * Jarvis sent, the conversation that is opened on it, the one he is asked for,
- * and what he is asked to do with one. Pure: the time is handed in, in
- * milliseconds.
+ * and what he is asked to do with one or with all of them (sessions 08). Pure:
+ * the time is handed in, in milliseconds.
  */
 
 import { ANSWER_WAIT, REFUSAL_TIME } from './board';
 import type { ConversationsPanel, OpenedConversation } from './protocol';
 
-/** Darren tapped Continue or the bin of the opened one, or Undo for the one deleted last. */
-export interface ConversationWish {
-  readonly kind: 'continue' | 'delete' | 'restore';
-  readonly id: number;
+/** Darren tapped Continue or the bin of the opened one, confirmed Delete all, or tapped Undo for what was deleted last. */
+export type ConversationChange =
+  | { readonly kind: 'continue' | 'delete' | 'restore'; readonly id: number }
+  | { readonly kind: 'delete_all' | 'restore_all' };
+
+export type ConversationWish = ConversationChange & {
   /** Without an answer by then it is taken back. */
   readonly until: number;
-}
+};
 
 export interface ConversationsView {
   /** The list the page was opened with: another one is another opening. */
@@ -33,11 +35,12 @@ export interface ConversationsView {
 
 export type ConversationsEvent =
   | { readonly type: 'ask'; readonly id: number; readonly nowMs: number }
-  | { readonly type: 'wish'; readonly kind: ConversationWish['kind']; readonly id: number; readonly nowMs: number }
+  | { readonly type: 'wish'; readonly change: ConversationChange; readonly nowMs: number }
   /** The list after a change, for the page that shows. */
   | { readonly type: 'listed'; readonly list: ConversationsPanel }
   | { readonly type: 'sent'; readonly conversation: OpenedConversation }
-  | { readonly type: 'refused'; readonly id: number; readonly reason: string; readonly nowMs: number }
+  /** Without an `id` it is about all of them. */
+  | { readonly type: 'refused'; readonly id: number | null; readonly reason: string; readonly nowMs: number }
   /** Darren went back to the list. */
   | { readonly type: 'closed' }
   /** Jarvis was asked for something else, so he drops the one he still reads. */
@@ -60,16 +63,45 @@ function isListed({ conversations }: ConversationsPanel, id: number): boolean {
   return conversations.some((conversation) => conversation.id === id);
 }
 
-/** Whether there is still something to do for a wish on this list. Only a closed page or a refusal answers Continue. */
-function isOpen(list: ConversationsPanel, { kind, id }: ConversationWish): boolean {
-  switch (kind) {
+function canRestore({ removed }: ConversationsPanel, id: number): boolean {
+  return removed?.kind === 'one' && removed.id === id;
+}
+
+/** Whether Jarvis can be asked for this on the page as it shows. */
+function canBe({ list, opened }: ConversationsView, change: ConversationChange): boolean {
+  switch (change.kind) {
+    case 'continue':
+    case 'delete':
+      return opened?.id === change.id;
+    case 'restore':
+      return canRestore(list, change.id);
+    case 'delete_all':
+      return opened === null && list.conversations.length > 0;
+    case 'restore_all':
+      return list.removed?.kind === 'all';
+  }
+}
+
+/** Whether there is still something to do for a wish on the `next` list. Only a closed page or a refusal answers Continue. */
+function isOpen(wish: ConversationWish, list: ConversationsPanel, next: ConversationsPanel): boolean {
+  switch (wish.kind) {
     case 'continue':
       return true;
     case 'delete':
-      return isListed(list, id);
+      return isListed(next, wish.id);
     case 'restore':
-      return list.removed?.id === id;
+      return canRestore(next, wish.id);
+    case 'delete_all':
+      // One that he started meanwhile may be on it.
+      return list.conversations.some(({ id }) => isListed(next, id));
+    case 'restore_all':
+      return next.removed?.kind === 'all';
   }
+}
+
+/** Whether a refusal is about this wish: one without an `id` is about all of them. */
+function isAbout(id: number | null, wish: ConversationWish): boolean {
+  return 'id' in wish ? wish.id === id : id === null;
 }
 
 /** The view after one event. Returns `view` itself when nothing changes, as for an answer to a tap that another one took the place of. */
@@ -84,13 +116,22 @@ export function applyConversations(view: ConversationsView, event: Conversations
       return { ...view, asked: { id, until: nowMs + ANSWER_WAIT }, refusal: null };
     }
     case 'wish': {
-      const { kind, id, nowMs } = event;
-      const canBe = kind === 'restore' ? list.removed?.id === id : opened?.id === id;
-      if (wish !== null || !canBe) {
+      const { change, nowMs } = event;
+      if (wish !== null || !canBe(view, change)) {
         return view;
       }
-      const next = { ...view, wish: { kind, id, until: nowMs + ANSWER_WAIT }, refusal: null };
-      return kind === 'delete' ? { ...next, opened: null } : next;
+      const next = { ...view, wish: { ...change, until: nowMs + ANSWER_WAIT }, refusal: null };
+      switch (change.kind) {
+        case 'delete':
+          return { ...next, opened: null };
+        case 'delete_all':
+          // The one he tapped before must not open over a list without it.
+          return { ...next, asked: null };
+        case 'continue':
+        case 'restore':
+        case 'restore_all':
+          return next;
+      }
     }
     case 'listed':
       return {
@@ -98,15 +139,15 @@ export function applyConversations(view: ConversationsView, event: Conversations
         list: event.list,
         asked: asked !== null && isListed(event.list, asked.id) ? asked : null,
         opened: opened !== null && isListed(event.list, opened.id) ? opened : null,
-        wish: wish !== null && isOpen(event.list, wish) ? wish : null,
+        wish: wish !== null && isOpen(wish, list, event.list) ? wish : null,
         // He did answer after all.
         refusal: refusal?.reason === null ? null : refusal,
       };
     case 'sent':
       return event.conversation.id === asked?.id ? { ...view, asked: null, opened: event.conversation } : view;
     case 'refused': {
-      const isWish = event.id === wish?.id;
-      if (!isWish && event.id !== asked?.id) {
+      const isWish = wish !== null && isAbout(event.id, wish);
+      if (!isWish && (asked === null || event.id !== asked.id)) {
         return view;
       }
       const reason = { reason: event.reason, until: event.nowMs + REFUSAL_TIME };

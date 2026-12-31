@@ -251,6 +251,10 @@ enum Request {
         /// Told whether it was sent, when whoever asked needs to know.
         sent: Option<oneshot::Sender<Showing>>,
     },
+    /// Whether a screen is connected. Nothing is sent to it.
+    Screen {
+        answer: oneshot::Sender<Showing>,
+    },
     Close,
 }
 
@@ -462,10 +466,10 @@ impl PanelHandle {
     }
 
     /// Tells the conversations page that shows why what was asked for `id` was not
-    /// done.
+    /// done; `None` for a delete or an undo of all of them.
     pub(crate) async fn refuse_conversation(
         &self,
-        id: u64,
+        id: Option<u64>,
         reason: String,
     ) -> Result<(), PanelError> {
         self.update(
@@ -514,6 +518,13 @@ impl PanelHandle {
             sent: None,
         })
         .await
+    }
+
+    /// Whether a screen is connected, so that a page could open. It opens nothing.
+    pub(crate) async fn has_screen(&self) -> bool {
+        let (answer, showing) = oneshot::channel();
+        self.send(Request::Screen { answer }).await.is_ok()
+            && matches!(showing.await, Ok(Showing::OnScreen))
     }
 
     /// Hides the panel that is shown; nothing happens when none is.
@@ -615,6 +626,8 @@ impl PanelInbox {
             | FromOrb::ContinueConversation { .. }
             | FromOrb::DeleteConversation { .. }
             | FromOrb::RestoreConversation { .. }
+            | FromOrb::DeleteAllConversations {}
+            | FromOrb::RestoreAllConversations {}
             | FromOrb::NewConversation {}
             | FromOrb::CancelTimer { .. }
             | FromOrb::ConfirmTimer { .. }
@@ -724,6 +737,13 @@ impl PanelInbox {
                         if let Some(sent) = sent {
                             let _ = sent.send(showing);
                         }
+                    }
+                    Request::Screen { answer } => {
+                        let showing = match *screens.borrow() {
+                            0 => Showing::NoScreen,
+                            _ => Showing::OnScreen,
+                        };
+                        let _ = answer.send(showing);
                     }
                     Request::Close => {
                         deadline = None;

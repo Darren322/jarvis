@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 const FRAMES = new ManualFrames();
-const LIST = openConversations({ conversations: [KOREA, PASTA, HELLO], hasMore: false, removed: null });
+const LIST = openConversations({ conversations: [KOREA, PASTA, HELLO], total: 3, removed: null });
 const show = (view: ConversationsView) =>
   act(async () =>
     root.render(
@@ -47,6 +47,8 @@ const show = (view: ConversationsView) =>
         onContinue={(id) => wished.push(`continue ${id}`)}
         onDelete={(id) => wished.push(`delete ${id}`)}
         onRestore={(id) => wished.push(`restore ${id}`)}
+        onDeleteAll={() => wished.push('delete all')}
+        onRestoreAll={() => wished.push('restore all')}
         frames={FRAMES}
       />,
     ),
@@ -73,9 +75,11 @@ describe('the list', () => {
   });
 
   test('says when older ones were left out, and in one line that there is none', async () => {
-    await show(openConversations({ conversations: [KOREA], hasMore: true, removed: null }));
+    await show(openConversations({ conversations: [KOREA], total: 2, removed: null }));
     expect(plain(container.querySelector('.conversations-more'))).toBe('Older ones are not shown');
-    await show(openConversations({ conversations: [], hasMore: false, removed: null }));
+    await show(openConversations({ conversations: [KOREA], total: 1, removed: null }));
+    expect(container.querySelector('.conversations-more')).toBeNull();
+    await show(openConversations({ conversations: [], total: 0, removed: null }));
     expect(plain(container)).toBe('ConversationsNo conversations yet');
   });
 
@@ -172,8 +176,8 @@ describe('what can be done with it', () => {
   });
 
   test('Undo names the one deleted last, also when it was the only one, and waits while another is being deleted', async () => {
-    const removed = { id: 7, title: PASTA.title };
-    const deleted = openConversations({ conversations: [], hasMore: false, removed });
+    const removed = { kind: 'one', id: 7, title: PASTA.title } as const;
+    const deleted = openConversations({ conversations: [], total: 0, removed });
     await show(deleted);
     expect([plain(undo()), undo()?.getAttribute('aria-label')]).toEqual([`Undo${PASTA.title}`, `Undo: ${PASTA.title}`]);
     // The bin was there a moment ago.
@@ -183,6 +187,109 @@ describe('what can be done with it', () => {
     expect(wished).toEqual(['restore 7']);
     await show({ ...LIST, list: { ...LIST.list, removed }, wish: { kind: 'delete', id: KOREA.id, until: 1 } });
     expect(undo()?.disabled).toBe(true);
+  });
+});
+
+describe('all of them', () => {
+  const MANY: ConversationsView = openConversations({ ...LIST.list, total: 1118 });
+  const all = () => container.querySelector('.conversations-all');
+  const button = (name: string) => [...container.querySelectorAll('button')].find((each) => plain(each) === name);
+  const question = () => plain(all()?.querySelector('[role="status"]'));
+  /** A finger's tap, which the list takes only after its press; `detail` is 2 for the second of a double tap. */
+  const tap = async (element: Element | undefined, detail: number) => {
+    await act(async () => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        element?.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0 }));
+      }
+    });
+    await press(element, detail);
+  };
+
+  test('Delete all asks first, with the number of all there are, and the second tap deletes', async () => {
+    await show(MANY);
+    expect(plain(all())).toBe('Delete all');
+    await tap(button('Delete all'), 1);
+    expect([question(), wished]).toEqual(['Delete all 1,118?', []]);
+    expect(button('Delete')?.getAttribute('aria-label')).toBe('Delete all 1,118');
+    await tap(button('Delete'), 1);
+    expect([wished, question()]).toEqual([['delete all'], '']);
+  });
+
+  test('neither the second tap of a double tap nor a held Enter deletes: Cancel is where Delete all was, and has the focus', async () => {
+    await show(MANY);
+    const place = button('Delete all');
+    place?.focus();
+    await tap(place, 1);
+    await tap(place, 2);
+    await tap(button('Delete'), 2);
+    expect([question(), wished, button('Cancel') === place, document.activeElement === place]).toEqual(['Delete all 1,118?', [], true, true]);
+    await tap(button('Cancel'), 1);
+    expect([plain(all()), wished, document.activeElement === place]).toEqual(['Delete all', [], true]);
+  });
+
+  test('one is asked about in words', async () => {
+    await show(openConversations({ conversations: [KOREA], total: 1, removed: null }));
+    await press(button('Delete all'));
+    expect(question()).toBe('Delete the one conversation?');
+  });
+
+  test('the question goes away with another list, and when a conversation is opened, also after Back', async () => {
+    await show(MANY);
+    await press(button('Delete all'));
+    const next = { ...MANY, list: { ...MANY.list, total: 1119 } };
+    await show(next);
+    expect(question()).toBe('');
+    await press(button('Delete all'));
+    expect(question()).toBe('Delete all 1,119?');
+    await show({ ...next, opened: { id: PASTA.id, exchanges: [], hasMore: false } });
+    await show(next);
+    expect(question()).toBe('');
+  });
+
+  test('is not there with an empty list, and does nothing while something else waits', async () => {
+    await show(openConversations({ conversations: [], total: 0, removed: null }));
+    expect(all()).toBeNull();
+    await show({ ...LIST, wish: { kind: 'delete', id: PASTA.id, until: 1 } });
+    expect(button('Delete all')?.disabled).toBe(true);
+  });
+
+  test('while they are being deleted the list is empty, then the focus is on Undo, which names the number, and after Undo on the first row', async () => {
+    await show(MANY);
+    await press(button('Delete all'));
+    button('Delete')?.focus();
+    await show({ ...MANY, wish: { kind: 'delete_all', until: 1 } });
+    expect([rows().length, all(), container.querySelector('.conversations-undo')]).toEqual([0, null, null]);
+    const deleted = { ...MANY, list: { conversations: [], total: 0, removed: { kind: 'all', count: 1118 } } } as const;
+    await show(deleted);
+    expect(plain(container.querySelector('.conversations-empty'))).toBe('No conversations');
+    const undo = container.querySelector<HTMLButtonElement>('.conversations-undo');
+    expect([plain(undo), undo?.getAttribute('aria-label')?.replace('\u00a0', ' ')]).toEqual(['Undo1,118 conversations', 'Undo: 1,118 conversations']);
+    expect(document.activeElement).toBe(undo);
+    await press(undo, 2);
+    await press(undo, 1);
+    expect(wished).toEqual(['restore all']);
+    await show({ ...deleted, wish: { kind: 'restore_all', until: 1 } });
+    expect([undo?.getAttribute('aria-busy'), undo?.disabled]).toEqual(['true', false]);
+    await show(MANY);
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  test('the focus is on Undo too when he said something since, so one is on the list', async () => {
+    await show({ ...MANY, wish: { kind: 'delete_all', until: 1 } });
+    await show({ ...MANY, list: { conversations: [{ ...KOREA, id: 10 }], total: 1, removed: { kind: 'all', count: 1118 } } });
+    expect(document.activeElement).toBe(container.querySelector('.conversations-undo'));
+  });
+
+  test('after a refusal the list is back, with the focus on Delete all', async () => {
+    await show({ ...MANY, wish: { kind: 'delete_all', until: 1 } });
+    await show({ ...MANY, refusal: { reason: 'I cannot save that right now.', until: 1 } });
+    expect([rows().length, container.querySelector('[role="alert"]')?.textContent]).toEqual([3, 'I cannot save that right now.']);
+    expect([question(), document.activeElement === button('Delete all')]).toEqual(['', true]);
+  });
+
+  test('Undo of one says conversation, not conversations', async () => {
+    await show(openConversations({ conversations: [], total: 0, removed: { kind: 'all', count: 1 } }));
+    expect(plain(container.querySelector('.conversations-undo'))).toBe('Undo1 conversation');
   });
 });
 

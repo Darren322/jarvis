@@ -131,6 +131,40 @@ li:first-child > .conversations-day {
   border-top: 1px solid var(--panel-track);
 }
 
+/* The end of the list: Delete all, quieter than the rows, or the question with its two buttons in the same height. */
+.conversations-all {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-track);
+}
+
+.conversations-more + .conversations-all {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.conversations-all > p {
+  flex: 1;
+  min-width: 0;
+  font-size: 19px;
+  line-height: 24px;
+}
+
+.conversations-all > .conversations-all-ask {
+  padding: 0 12px;
+  border-color: transparent;
+  background: none;
+  font-size: 16px;
+  color: var(--panel-label);
+}
+
+.conversations-all > .conversations-all-delete {
+  border-color: var(--panel-alert);
+}
+
 /* It is all there is to show: large, in the middle, as an empty day of the calendar. */
 .conversations-empty {
   flex: 1;

@@ -4,19 +4,22 @@
 //! archive to this Pi's screen and nowhere else: not to the terminal, a log, a span
 //! or a model request.
 
+use std::num::NonZeroU32;
+
 use jiff::Zoned;
 use orb_protocol::{
     Conversation, ConversationsPanel, Exchange, MAX_CONVERSATION_EXCHANGES,
     MAX_CONVERSATION_TITLE_CHARS, MAX_CONVERSATIONS, MAX_EXCHANGE_ASKED_CHARS,
-    MAX_EXCHANGE_REPLIED_CHARS, OpenedConversation, RemovedConversation,
+    MAX_EXCHANGE_REPLIED_CHARS, OpenedConversation, RemovedConversations,
 };
 
 use super::{
     Notice,
     activity::{LineBreaks, shown, when},
+    delete_conversation::Removed,
     memory_page::counted,
 };
-use crate::features::panel::{PanelHandle, Showing};
+use crate::features::panel::{PanelError, PanelHandle, Showing};
 use crate::storage::{
     ConversationsRepository, PastConversation, PastConversations, PastExchange, SessionId,
 };
@@ -64,13 +67,20 @@ pub(crate) async fn show_conversations(
         .map_err(|error| {
             ConversationsUnread::new(format!("the conversations could not be read: {error}"))
         })?;
-    let showing = panels
-        .show_conversations(conversations_panel(&read, None, &Zoned::now()))
-        .await
-        .map_err(|error| {
-            ConversationsUnread::new(format!("could not show the conversations: {error}"))
-        })?;
+    let showing = open_list(panels, &read).await.map_err(|error| {
+        ConversationsUnread::new(format!("could not show the conversations: {error}"))
+    })?;
     Ok(Notice::Info(said_of(&read, showing)))
+}
+
+/// Opens the conversations page with `read`, and nothing to put back.
+pub(super) async fn open_list(
+    panels: &PanelHandle,
+    read: &PastConversations,
+) -> Result<Showing, PanelError> {
+    panels
+        .show_conversations(conversations_panel(read, None, &Zoned::now()))
+        .await
 }
 
 /// Opens one conversation on the page that shows, or tells it why not. It never
@@ -91,12 +101,14 @@ pub(super) async fn open_conversation(
         .await;
     let answered = match read {
         Ok(exchanges) if exchanges.is_empty() => {
-            panels.refuse_conversation(id, GONE.to_owned()).await
+            panels.refuse_conversation(Some(id), GONE.to_owned()).await
         }
         Ok(exchanges) => panels.show_conversation(opened(id, &exchanges)).await,
         Err(error) => {
             eprintln!("Warning: a conversation could not be read: {error}");
-            panels.refuse_conversation(id, NOT_READ.to_owned()).await
+            panels
+                .refuse_conversation(Some(id), NOT_READ.to_owned())
+                .await
         }
     };
     if let Err(error) = answered {
@@ -119,7 +131,7 @@ pub(crate) async fn answer_continue(
         None => panels.close().await,
         Some(reason) => {
             panels
-                .refuse_conversation(wire_id(id), reason.to_owned())
+                .refuse_conversation(Some(wire_id(id)), reason.to_owned())
                 .await
         }
     };
@@ -158,11 +170,11 @@ fn said_of(read: &PastConversations, showing: Showing) -> String {
     format!("{count}, sir. {place}")
 }
 
-/// The page of `read`, its days named as seen at `now`, with `removed` as the one
-/// that can be put back.
+/// The page of `read`, its days named as seen at `now`, with `removed` as what
+/// can be put back.
 pub(super) fn conversations_panel(
     read: &PastConversations,
-    removed: Option<(SessionId, &str)>,
+    removed: Option<&Removed>,
     now: &Zoned,
 ) -> ConversationsPanel {
     let conversations: Vec<Conversation> = read
@@ -171,12 +183,15 @@ pub(super) fn conversations_panel(
         .take(MAX_CONVERSATIONS)
         .map(|past| row(past, now))
         .collect();
-    let has_more = usize::try_from(read.total).is_ok_and(|total| total > conversations.len());
-    let removed = removed.map(|(id, title)| RemovedConversation {
-        id: wire_id(id),
-        title: title_line(title),
+    let removed = removed.and_then(|removed| match removed {
+        Removed::One { id, title } => Some(RemovedConversations::One {
+            id: wire_id(*id),
+            title: title_line(title),
+        }),
+        Removed::All { listed, .. } => NonZeroU32::new(u32::try_from(*listed).unwrap_or(u32::MAX))
+            .map(|count| RemovedConversations::All { count }),
     });
-    ConversationsPanel::new(conversations, has_more, removed)
+    ConversationsPanel::new(conversations, read.total, removed)
         .expect("the list and each title are cut to their limits, and a day is short")
 }
 

@@ -41,10 +41,11 @@
  * - `alerts`: what he told by himself, one of `ALERTS` in `fixtures.ts`: `eight` (default, three of them new), `none`, `one`,
  *   `fifty` (and older ones not sent) or `longest`.
  * - `conversations`: the past conversations, one of `CONVERSATIONS` in `fixtures.ts`: `fifty` (default, and older ones not
- *   sent), `few`, `none`, `longest`, `deleted` (one can be put back) or `last-deleted`. Add `opened` for one that lies over
+ *   sent), `few`, `one`, `none`, `longest`, `deleted` (one can be put back), `last-deleted`, `all-deleted` or `all-deleted-since`. Add `opened` for one that lies over
  *   them, one of `OPENED_CONVERSATIONS`: `short`, `past` (not the one going on),
  *   `long`, `older` (30 exchanges, and older ones not sent) or `longest`; or `refused`, for a tap that came to nothing. With
- *   `answers` a pretend Jarvis (`pretendMenu.ts`) has two, which he opens, carries on, deletes and puts back.
+ *   `answers` a pretend Jarvis (`pretendMenu.ts`) has two, which he opens, carries on, deletes and puts back, also
+ *   both at once.
  * - `search`: what a web search found, one of `SEARCHES` in `fixtures.ts`: `eight` (default), `some` (three without a picture),
  *   `bare` (none has one), `one`, `one-bare`, `two`, `three` or `longest`. The pictures are drawn (`pretendPictures.ts`). Add
  *   `broken` for the places, from 0, whose picture fails: `broken=0,3`.
@@ -182,6 +183,8 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     continueConversation: (id) => console.info(JSON.stringify({ type: 'continue_conversation', id })),
     deleteConversation: (id) => console.info(JSON.stringify({ type: 'delete_conversation', id })),
     restoreConversation: (id) => console.info(JSON.stringify({ type: 'restore_conversation', id })),
+    deleteAllConversations: () => console.info('{"type":"delete_all_conversations"}'),
+    restoreAllConversations: () => console.info('{"type":"restore_all_conversations"}'),
     restoreFact: () => undefined,
   };
 }

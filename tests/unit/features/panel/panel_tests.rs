@@ -1374,8 +1374,7 @@ async fn the_alerts_page_stays_until_it_is_closed_and_the_model_is_not_told() {
 async fn the_conversations_page_stays_until_it_is_closed_and_the_model_is_not_told() {
     let mut rig = start();
     let page = || {
-        orb_protocol::ConversationsPanel::new(Vec::new(), false, None)
-            .expect("an empty page is one")
+        orb_protocol::ConversationsPanel::new(Vec::new(), 0, None).expect("an empty page is one")
     };
     let opened =
         || orb_protocol::OpenedConversation::new(3, Vec::new(), false).expect("within limits");

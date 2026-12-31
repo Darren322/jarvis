@@ -5,18 +5,23 @@ use orb_protocol::{
     MAX_CONVERSATION_EXCHANGES, MAX_CONVERSATION_REASON_CHARS, MAX_CONVERSATION_TITLE_CHARS,
     MAX_CONVERSATION_WHEN_CHARS, MAX_CONVERSATIONS, MAX_EXCHANGE_ASKED_CHARS,
     MAX_EXCHANGE_REPLIED_CHARS, MAX_LINE_BYTES, MAX_TO_ORB_LINE_BYTES, MenuPanel,
-    OpenedConversation, OpenedConversationError, PanelName, RemovedConversation, ToOrb,
+    OpenedConversation, OpenedConversationError, PanelName, RemovedConversations, ToOrb,
 };
+use std::num::NonZeroU32;
 
 /// The UI reads the same lines.
 const SHOW_CONVERSATIONS: &str = concat!(
     r#"{"type":"show_conversations","conversations":[{"id":41,"#,
     r#""title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"#,
-    r#""has_more":false}"#,
+    r#""total":118}"#,
 );
 const SHOW_AFTER_A_DELETE: &str = concat!(
-    r#"{"type":"show_conversations","conversations":[],"has_more":false,"#,
-    r#""removed":{"id":41,"title":"what should i pack for korea"}}"#,
+    r#"{"type":"show_conversations","conversations":[],"total":0,"#,
+    r#""removed":{"kind":"one","id":41,"title":"what should i pack for korea"}}"#,
+);
+const SHOW_AFTER_A_DELETE_OF_ALL: &str = concat!(
+    r#"{"type":"show_conversations","conversations":[],"total":0,"#,
+    r#""removed":{"kind":"all","count":118}}"#,
 );
 const SHOW_CONVERSATION: &str = concat!(
     r#"{"type":"show_conversation","id":41,"exchanges":["#,
@@ -35,9 +40,9 @@ fn conversation() -> Conversation {
 }
 
 /// The conversation above once it is deleted, its title cut or padded to `chars`.
-fn removed(chars: usize) -> RemovedConversation {
+fn removed(chars: usize) -> RemovedConversations {
     let title = format!("{:é<chars$}", conversation().title);
-    RemovedConversation {
+    RemovedConversations::One {
         id: 41,
         title: title.chars().take(chars).collect(),
     }
@@ -52,9 +57,14 @@ fn exchange(asked: Option<&str>, replied: Option<&str>) -> Exchange {
 
 #[test]
 fn the_messages_are_read_and_written_as_they_stand() {
-    let list = ConversationsPanel::new(vec![conversation()], false, None).expect("within limits");
+    let list = ConversationsPanel::new(vec![conversation()], 118, None).expect("within limits");
     let after_a_delete =
-        ConversationsPanel::new(Vec::new(), false, Some(removed(28))).expect("within limits");
+        ConversationsPanel::new(Vec::new(), 0, Some(removed(28))).expect("within limits");
+    let all = RemovedConversations::All {
+        count: NonZeroU32::new(118).expect("not zero"),
+    };
+    let after_a_delete_of_all =
+        ConversationsPanel::new(Vec::new(), 0, Some(all)).expect("within limits");
     let opened = OpenedConversation::new(
         41,
         vec![
@@ -74,12 +84,23 @@ fn the_messages_are_read_and_written_as_they_stand() {
             SHOW_AFTER_A_DELETE,
             ToOrb::ShowConversations(after_a_delete),
         ),
+        (
+            SHOW_AFTER_A_DELETE_OF_ALL,
+            ToOrb::ShowConversations(after_a_delete_of_all),
+        ),
         (SHOW_CONVERSATION, ToOrb::ShowConversation(opened)),
         (
             r#"{"type":"conversation_refused","id":41,"reason":"That conversation is gone."}"#,
             ToOrb::ConversationRefused {
-                id: 41,
+                id: Some(41),
                 reason: "That conversation is gone.".to_owned(),
+            },
+        ),
+        (
+            r#"{"type":"conversation_refused","reason":"I cannot save that right now."}"#,
+            ToOrb::ConversationRefused {
+                id: None,
+                reason: "I cannot save that right now.".to_owned(),
             },
         ),
     ] {
@@ -109,6 +130,14 @@ fn the_messages_are_read_and_written_as_they_stand() {
             r#"{"type":"restore_conversation","id":41}"#,
             FromOrb::RestoreConversation { id: 41 },
         ),
+        (
+            r#"{"type":"delete_all_conversations"}"#,
+            FromOrb::DeleteAllConversations {},
+        ),
+        (
+            r#"{"type":"restore_all_conversations"}"#,
+            FromOrb::RestoreAllConversations {},
+        ),
     ] {
         assert_eq!(FromOrb::decode(line).expect("decodes"), message);
         assert_eq!(message.encode().expect("encodes"), format!("{line}\n"));
@@ -120,16 +149,25 @@ fn the_messages_are_read_and_written_as_they_stand() {
 #[test]
 fn unknown_fields_and_values_are_refused() {
     let to_orb = [
-        r#"{"type":"show_conversations","conversations":[],"has_more":false,"x":1}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"x":1}"#,
         r#"{"type":"show_conversations","conversations":[]}"#,
-        r#"{"type":"show_conversations","conversations":[{"id":1,"title":"a","day":"d","time":"t"}],"has_more":false}"#,
-        r#"{"type":"show_conversations","conversations":[{"id":-1,"title":"a","day":"d","time":"t","present":true}],"has_more":false}"#,
-        r#"{"type":"show_conversations","conversations":[],"has_more":false,"removed":null}"#,
-        r#"{"type":"show_conversations","conversations":[],"has_more":false,"removed":{"id":1}}"#,
+        r#"{"type":"show_conversations","conversations":[],"has_more":false}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":1.5}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":-1}"#,
+        r#"{"type":"show_conversations","conversations":[{"id":1,"title":"a","day":"d","time":"t","present":true}],"total":0}"#,
+        r#"{"type":"show_conversations","conversations":[{"id":1,"title":"a","day":"d","time":"t"}],"total":1}"#,
+        r#"{"type":"show_conversations","conversations":[{"id":-1,"title":"a","day":"d","time":"t","present":true}],"total":1}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":null}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"id":1,"title":"a"}}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"one","id":1}}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"one","id":1,"title":"a","count":1}}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"all","count":0}}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"all","count":1,"id":1}}"#,
+        r#"{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"some","count":1}}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[]}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[{"asked":null}],"has_more":false}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[{"asked":"a","x":1}],"has_more":false}"#,
-        r#"{"type":"conversation_refused","reason":"Gone."}"#,
+        r#"{"type":"conversation_refused","id":null,"reason":"Gone."}"#,
         r#"{"type":"show_panel","panel":"conversations"}"#,
     ];
     for line in to_orb {
@@ -143,10 +181,20 @@ fn unknown_fields_and_values_are_refused() {
 #[test]
 fn a_page_lists_at_most_50_conversations() {
     assert_eq!(MAX_CONVERSATIONS, 50);
-    assert!(ConversationsPanel::new(vec![conversation(); 50], true, None).is_ok());
+    assert!(ConversationsPanel::new(vec![conversation(); 50], 118, None).is_ok());
     assert_eq!(
-        ConversationsPanel::new(vec![conversation(); 51], true, None),
+        ConversationsPanel::new(vec![conversation(); 51], 118, None),
         Err(ConversationsPanelError::TooManyConversations { conversations: 51 })
+    );
+}
+
+#[test]
+fn the_total_counts_at_least_the_conversations_that_are_sent() {
+    let page = |total| ConversationsPanel::new(vec![conversation(); 2], total, None);
+    assert_eq!(page(2).map(|page| page.total()), Ok(2));
+    assert_eq!(
+        page(1),
+        Err(ConversationsPanelError::TotalTooSmall { total: 1, sent: 2 })
     );
 }
 
@@ -163,7 +211,7 @@ fn a_title_a_day_and_a_time_have_their_limits() {
             time: "é".repeat(time),
             ..conversation()
         };
-        ConversationsPanel::new(vec![conversation(), row], false, None).map(|_| ())
+        ConversationsPanel::new(vec![conversation(), row], 2, None).map(|_| ())
     };
     let conversation = 2;
     for (sent, answer) in [
@@ -199,7 +247,7 @@ fn a_title_a_day_and_a_time_have_their_limits() {
             Err(ConversationsPanelError::RemovedTooLong { chars: 121 }),
         ),
     ] {
-        let page = ConversationsPanel::new(Vec::new(), false, Some(removed(chars)));
+        let page = ConversationsPanel::new(Vec::new(), 0, Some(removed(chars)));
         assert_eq!(page.map(|_| ()), answer);
     }
 }
@@ -269,13 +317,14 @@ fn the_widest_list_and_the_widest_conversation_fit_in_a_line() {
         time: wide(MAX_CONVERSATION_WHEN_CHARS),
         present: false,
     };
-    let removed = RemovedConversation {
+    let removed = RemovedConversations::One {
         id: u64::MAX,
         title: wide(MAX_CONVERSATION_TITLE_CHARS),
     };
-    let list = ConversationsPanel::new(vec![row; MAX_CONVERSATIONS], false, Some(removed))
+    let list = ConversationsPanel::new(vec![row; MAX_CONVERSATIONS], u32::MAX, Some(removed))
         .expect("in limits");
-    assert!(ToOrb::ShowConversations(list).encode().is_ok());
+    let line = ToOrb::ShowConversations(list).encode().expect("it fits");
+    assert!(line.len() <= MAX_TO_ORB_LINE_BYTES + 1);
 
     let said = Exchange {
         asked: Some(wide(MAX_EXCHANGE_ASKED_CHARS)),

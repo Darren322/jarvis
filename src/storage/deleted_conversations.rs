@@ -7,13 +7,15 @@
 //! leave deleted text or vectors behind. The marked `sessions` row goes last, so
 //! an erase that was stopped is finished by the next one.
 
+use std::collections::HashSet;
+
 use rusqlite::{
     Connection as SqliteConnection, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use tokio::sync::watch;
 
 use super::SessionId;
-use super::conversations::listed_title;
+use super::conversations::{listed_ids, listed_title};
 use super::error::StorageError;
 use super::memory_repository::MemoryRepository;
 use super::time::unix_time_ms;
@@ -30,6 +32,17 @@ pub(super) const HIDDEN_SOURCES: &str = "(SELECT s.id FROM sessions d
 const MARKED_TURNS: &str = "(SELECT t.id FROM sessions d
     CROSS JOIN turns t ON t.session_id = d.id
     WHERE d.deleted_at_unix_ms IS NOT NULL)";
+
+/// What asking to mark several conversations at once came to (sessions 08).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum MarkingAll {
+    /// `ids` are hidden, and can be put back until the erase. `listed` of them
+    /// were on the list; with none of those left nothing is marked. The others
+    /// are the older ones the list leaves out.
+    Marked { ids: Vec<SessionId>, listed: usize },
+    /// One of them is the one going on, so none is marked.
+    Present,
+}
 
 /// What asking to mark a conversation came to. Only `Marked` changes anything.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,20 +90,88 @@ impl MemoryRepository {
         Ok(marking)
     }
 
-    /// Takes the mark away: the undo. Once the erase has removed the turns there
-    /// is nothing to put back, and the mark stays so that the erase is finished.
-    /// Whether it is back.
-    pub(crate) async fn restore_conversation(&self, id: SessionId) -> Result<bool, StorageError> {
+    /// Marks those of `ids` that are on the list, all in one transaction, or none
+    /// of them: as [`mark_conversation_deleted`](Self::mark_conversation_deleted)
+    /// for several. With them go the ones up to the newest of them that the list
+    /// leaves out, which hold only reminders or what he had forgotten: "delete
+    /// all" must leave no words behind. The present one is never among those.
+    pub(crate) async fn mark_conversations_deleted(
+        &self,
+        ids: Vec<SessionId>,
+        present: watch::Receiver<Option<SessionId>>,
+    ) -> Result<MarkingAll, StorageError> {
+        let now = unix_time_ms()?;
+        let marking = self
+            .connection
+            .call(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let listed: HashSet<i64> = listed_ids(&transaction)?
+                    .into_iter()
+                    .map(|id| id.0)
+                    .collect();
+                let mut marked: Vec<SessionId> = ids
+                    .into_iter()
+                    .filter(|id| listed.contains(&id.0))
+                    .collect();
+                let present = *present.borrow();
+                if present.is_some_and(|id| marked.contains(&id)) {
+                    return Ok(MarkingAll::Present);
+                }
+                let listed_marked = marked.len();
+                if let Some(newest) = marked.iter().map(|id| id.0).max() {
+                    let unlisted: Vec<i64> = transaction
+                        .prepare(
+                            "SELECT id FROM sessions
+                             WHERE id <= ?1 AND deleted_at_unix_ms IS NULL
+                               AND EXISTS (SELECT 1 FROM turns WHERE session_id = sessions.id)",
+                        )?
+                        .query_map([newest], |row| row.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    marked.extend(
+                        unlisted
+                            .into_iter()
+                            .filter(|id| !listed.contains(id))
+                            .map(SessionId)
+                            .filter(|id| present != Some(*id)),
+                    );
+                }
+                for id in &marked {
+                    transaction.execute(
+                        "UPDATE sessions SET deleted_at_unix_ms = ?2 WHERE id = ?1",
+                        params![id.0, now],
+                    )?;
+                }
+                transaction.commit()?;
+                Ok::<_, rusqlite::Error>(MarkingAll::Marked {
+                    ids: marked,
+                    listed: listed_marked,
+                })
+            })
+            .await?;
+        Ok(marking)
+    }
+
+    /// Takes the marks of `ids` away, in one transaction: the undo. Once the
+    /// erase has removed the turns there is nothing to put back, and the mark
+    /// stays so that the erase is finished. Whether any is back.
+    pub(crate) async fn restore_conversations(
+        &self,
+        ids: Vec<SessionId>,
+    ) -> Result<bool, StorageError> {
         let restored = self
             .connection
             .call(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let restored = transaction.execute(
-                    "UPDATE sessions SET deleted_at_unix_ms = NULL
-                     WHERE id = ?1 AND EXISTS (SELECT 1 FROM turns WHERE session_id = ?1)",
-                    [id.0],
-                )?;
+                let mut restored = 0;
+                for id in ids {
+                    restored += transaction.execute(
+                        "UPDATE sessions SET deleted_at_unix_ms = NULL
+                         WHERE id = ?1 AND EXISTS (SELECT 1 FROM turns WHERE session_id = ?1)",
+                        [id.0],
+                    )?;
+                }
                 transaction.commit()?;
                 Ok::<_, rusqlite::Error>(restored)
             })

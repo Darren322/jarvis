@@ -16,6 +16,7 @@ mod code_question;
 mod command;
 mod continue_conversation;
 mod conversations_page;
+mod delete_all;
 mod delete_conversation;
 mod fact_match;
 mod memory;
@@ -40,8 +41,12 @@ pub(crate) use code_question::{asks_about_the_code, code_model};
 pub(crate) use command::{Command, MemoryCommand, after_the_name, from_the_name, help_text, parse};
 pub(crate) use continue_conversation::continue_conversation;
 pub(crate) use conversations_page::{answer_continue, session_id, show_conversations};
+pub(crate) use delete_all::{
+    DeleteAllReply, WaitingDeleteAll, answer_delete_all, ask_to_delete_all,
+};
 pub(crate) use delete_conversation::{
-    ConversationPress, ConversationTouch, EndConversation, serve_conversations,
+    ConversationPress, ConversationTouch, DeleteAllHandle, EndConversation, delete_all_channel,
+    serve_conversations,
 };
 pub(crate) use fact_match::words;
 pub(crate) use memory::MemoryControl;

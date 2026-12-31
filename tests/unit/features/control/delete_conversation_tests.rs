@@ -1,7 +1,7 @@
 use std::{future::Future, pin::pin, time::Duration};
 
 use futures_util::FutureExt;
-use orb_protocol::{FromOrb, ToOrb};
+use orb_protocol::{FromOrb, RemovedConversations, ToOrb};
 use rusqlite::Connection;
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
@@ -30,6 +30,8 @@ struct Page {
     queue: Option<mpsc::Receiver<ConversationTouch>>,
     press: mpsc::Sender<ConversationPress>,
     presses: mpsc::Receiver<ConversationPress>,
+    delete_all: DeleteAllHandle,
+    spoken: Option<mpsc::Receiver<DeleteAll>>,
     sent: mpsc::Receiver<ToOrb>,
     archive: ConversationArchive,
     ids: Vec<SessionId>,
@@ -37,7 +39,7 @@ struct Page {
     directory: TempDir,
 }
 
-/// The titles listed, and the one that can be put back.
+/// The titles listed, and what can be put back: a title, or "all" and how many.
 type Listed = (Vec<String>, Option<String>);
 
 fn listed(titles: &[&str], removed: Option<&str>) -> Listed {
@@ -75,12 +77,15 @@ impl Page {
         tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
         let (touches, queue) = mpsc::channel(8);
         let (press, presses) = mpsc::channel(4);
+        let (delete_all, spoken) = delete_all_channel();
         let mut page = Self {
             panels,
             touches,
             queue: Some(queue),
             press,
             presses,
+            delete_all,
+            spoken: Some(spoken),
             sent,
             archive,
             ids,
@@ -99,11 +104,13 @@ impl Page {
 
     fn service(&mut self) -> impl Future<Output = ()> + Send + use<> {
         let queue = self.queue.take().expect("served once");
+        let spoken = self.spoken.take().expect("served once");
         let (panels, press) = (self.panels.clone(), self.press.clone());
         let conversations = self.archive.conversations_repository();
         let memories = self.archive.memory_repository();
         async move {
-            serve_conversations(queue, &panels, Some(&conversations), Some(&memories), press).await;
+            let (conversations, memories) = (Some(&conversations), Some(&memories));
+            serve_conversations(queue, spoken, &panels, conversations, memories, press).await;
         }
     }
 
@@ -141,7 +148,10 @@ impl Page {
                     .iter()
                     .map(|row| row.title.clone())
                     .collect(),
-                page.removed().map(|removed| removed.title.clone()),
+                page.removed().map(|removed| match removed {
+                    RemovedConversations::One { title, .. } => title.clone(),
+                    RemovedConversations::All { count } => format!("all {count}"),
+                }),
             ),
             other => panic!("not the list: {other:?}"),
         }
@@ -170,7 +180,10 @@ impl Page {
     async fn refused(&mut self, touch: ConversationTouch) -> (Listed, String) {
         self.touch(touch).await;
         let list = self.next_list().await;
-        let (ConversationTouch::Delete(tapped) | ConversationTouch::Restore(tapped)) = touch;
+        let tapped = match touch {
+            ConversationTouch::Delete(id) | ConversationTouch::Restore(id) => Some(id),
+            ConversationTouch::DeleteAll | ConversationTouch::RestoreAll => None,
+        };
         match self.next().await {
             ToOrb::ConversationRefused { id, reason } => {
                 assert_eq!(id, tapped);
@@ -415,4 +428,246 @@ async fn the_page_asked_for_again_while_it_shows_still_offers_the_undo() {
     page.nothing_sent().await;
     assert_eq!(page.kept(), ["one", "now"]);
     assert_eq!(page.restore(0).await, listed(&["now", "one"], None));
+}
+
+/// Taps "Delete all" with something to end, and ends it as the loop does.
+async fn delete_all(page: &mut Page) -> Listed {
+    page.touch(ConversationTouch::DeleteAll).await;
+    let end = page.asked_to_end().await;
+    page.archive = page.archive.next_session().await.expect("the next starts");
+    end.answer(true);
+    page.next_list().await
+}
+
+async fn restore_all(page: &mut Page) -> Listed {
+    page.touch(ConversationTouch::RestoreAll).await;
+    page.next_list().await
+}
+
+/// Says it, to what is listed, after leaving the present one as the loop does.
+async fn say_delete_all(page: &mut Page, keeping: Keeping) -> SpokenDelete {
+    let conversations = page.archive.conversations_repository();
+    let ids = conversations.listed_ids().await.expect("the list is read");
+    page.archive = page.archive.next_session().await.expect("the next starts");
+    timeout(WAIT, page.delete_all.delete(ids, keeping))
+        .await
+        .expect("answered in time")
+}
+
+fn on_this_opening(page: &Page) -> Keeping {
+    Keeping::Undoable {
+        opening: page.panels.conversations_opening(),
+    }
+}
+
+#[tokio::test]
+async fn delete_all_takes_every_conversation_once_the_present_one_has_ended() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    page.touch(ConversationTouch::DeleteAll).await;
+    let end = page.asked_to_end().await;
+    assert!(end.is_wanted());
+    page.nothing_sent().await;
+    page.archive = page.archive.next_session().await.expect("the next starts");
+    end.answer(true);
+
+    assert_eq!(page.next_list().await, listed(&[], Some("all 3")));
+    assert_eq!(page.kept(), ["one", "two", "now"], "not erased yet");
+
+    let back = listed(&["now", "two", "one"], None);
+    assert_eq!(restore_all(&mut page).await, back);
+    assert_eq!(restore_all(&mut page).await, back);
+    page.close().await;
+    page.nothing_sent().await;
+    assert_eq!(page.kept(), ["one", "two", "now"]);
+}
+
+#[tokio::test]
+async fn closing_the_page_erases_all_that_were_deleted_together() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    delete_all(&mut page).await;
+
+    page.close().await;
+
+    page.wait_until_kept(&[]).await;
+    assert_eq!(page.open().await, listed(&[], None));
+}
+
+#[tokio::test]
+async fn delete_all_tapped_again_costs_no_undo() {
+    let mut page = Page::with(&["one", "now"]).await;
+    delete_all(&mut page).await;
+    let left = listed(&[], Some("all 2"));
+
+    let refused = page.refused(ConversationTouch::DeleteAll).await;
+
+    assert_eq!(refused, (left, NONE_TO_DELETE.to_owned()));
+    assert_eq!(page.kept(), ["one", "now"]);
+    assert_eq!(restore_all(&mut page).await, listed(&["now", "one"], None));
+}
+
+#[tokio::test]
+async fn delete_all_does_nothing_when_the_present_one_could_not_be_ended() {
+    let mut page = Page::with(&["one", "now"]).await;
+    page.touch(ConversationTouch::DeleteAll).await;
+
+    page.asked_to_end().await.answer(false);
+
+    assert_eq!(page.next_list().await, listed(&["now", "one"], None));
+    assert_eq!(
+        page.next().await,
+        ToOrb::ConversationRefused {
+            id: None,
+            reason: NOT_SAVED.to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn what_is_said_while_delete_all_ends_the_present_one_is_kept() {
+    let mut page = Page::with(&["one", "now"]).await;
+    page.touch(ConversationTouch::DeleteAll).await;
+    let end = page.asked_to_end().await;
+    page.archive = page.archive.next_session().await.expect("the next starts");
+    let outcome = ArchiveOutcome::Completed("Yes, sir.".to_owned());
+    page.archive
+        .append_turn(
+            "said since",
+            outcome,
+            MemoryEligibility::Eligible,
+            &[],
+            None,
+        )
+        .await
+        .expect("the turn is archived");
+    end.answer(true);
+
+    assert_eq!(
+        page.next_list().await,
+        listed(&["said since"], Some("all 2"))
+    );
+    page.close().await;
+    page.wait_until_kept(&["said since"]).await;
+}
+
+#[tokio::test]
+async fn one_deleted_singly_before_is_erased_before_all_are_marked() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    page.delete(0).await;
+
+    assert_eq!(delete_all(&mut page).await, listed(&[], Some("all 2")));
+
+    assert_eq!(page.kept(), ["two", "now"]);
+    assert_eq!(restore_all(&mut page).await, listed(&["now", "two"], None));
+}
+
+#[tokio::test]
+async fn undo_all_leaves_one_whose_erase_failed_before_it_deleted() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    page.delete(0).await;
+    page.sql(NO_ERASE);
+    assert_eq!(delete_all(&mut page).await, listed(&[], Some("all 2")));
+
+    assert_eq!(restore_all(&mut page).await, listed(&["now", "two"], None));
+
+    page.sql("DROP TRIGGER no_erase");
+    assert_eq!(page.kept(), ["one", "two", "now"], "hidden, not erased");
+}
+
+#[tokio::test]
+async fn each_undo_puts_back_only_its_own_kind_of_delete() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    let one = page.delete(0).await;
+    assert_eq!(restore_all(&mut page).await, one);
+    delete_all(&mut page).await;
+
+    let all = listed(&[], Some("all 2"));
+    assert_eq!(page.restore(1).await, all);
+}
+
+#[tokio::test]
+async fn a_delete_of_all_that_fails_leaves_every_one_and_says_so() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    page.sql(NO_MARK);
+    page.touch(ConversationTouch::DeleteAll).await;
+    let end = page.asked_to_end().await;
+    page.archive = page.archive.next_session().await.expect("the next starts");
+    end.answer(true);
+
+    let whole = listed(&["now", "two", "one"], None);
+    assert_eq!(page.next_list().await, whole);
+    assert_eq!(
+        page.next().await,
+        ToOrb::ConversationRefused {
+            id: None,
+            reason: NOT_SAVED.to_owned()
+        }
+    );
+}
+
+/// The loop leaves the present one and then only waits: it takes no press.
+#[tokio::test]
+async fn a_spoken_delete_is_answered_while_the_bin_waits_for_the_present_one_to_end() {
+    let mut page = Page::with(&["one", "two", "now"]).await;
+    page.touch(ConversationTouch::Delete(page.id(2))).await;
+    let end = page.asked_to_end().await;
+
+    let keeping = on_this_opening(&page);
+    assert_eq!(say_delete_all(&mut page, keeping).await, SpokenDelete::Done);
+
+    assert!(!end.is_wanted());
+    // The bin's delete, which the spoken one then erased, and the spoken one.
+    assert_eq!(page.next_list().await, listed(&["two", "one"], Some("now")));
+    assert_eq!(page.next_list().await, listed(&[], Some("all 2")));
+    assert_eq!(page.kept(), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn a_spoken_delete_on_the_open_page_can_be_undone_until_it_closes() {
+    let mut page = Page::with(&["one", "now"]).await;
+    let keeping = on_this_opening(&page);
+
+    assert_eq!(say_delete_all(&mut page, keeping).await, SpokenDelete::Done);
+
+    assert_eq!(page.next_list().await, listed(&[], Some("all 2")));
+    assert_eq!(page.kept(), ["one", "now"]);
+    page.close().await;
+    page.wait_until_kept(&[]).await;
+}
+
+#[tokio::test]
+async fn a_spoken_delete_for_good_is_erased_by_the_time_it_is_answered() {
+    let mut page = Page::with(&["one", "now"]).await;
+    page.close().await;
+
+    let done = say_delete_all(&mut page, Keeping::ForGood).await;
+
+    assert_eq!(done, SpokenDelete::Done);
+    assert_eq!(page.kept(), Vec::<String>::new());
+    page.nothing_sent().await;
+}
+
+#[tokio::test]
+async fn a_spoken_delete_whose_page_closed_again_is_erased() {
+    let mut page = Page::with(&["one", "now"]).await;
+    let keeping = on_this_opening(&page);
+    page.close().await;
+
+    assert_eq!(say_delete_all(&mut page, keeping).await, SpokenDelete::Done);
+
+    page.wait_until_kept(&[]).await;
+}
+
+#[tokio::test]
+async fn a_spoken_delete_of_what_is_already_deleted_costs_no_undo() {
+    let mut page = Page::with(&["one", "now"]).await;
+    let keeping = on_this_opening(&page);
+    let conversations = page.archive.conversations_repository();
+    let ids = conversations.listed_ids().await.expect("the list is read");
+    delete_all(&mut page).await;
+
+    let done = page.delete_all.delete(ids, keeping).await;
+
+    assert_eq!(done, SpokenDelete::Nothing);
+    assert_eq!(page.next_list().await, listed(&[], Some("all 2")));
+    assert_eq!(page.kept(), ["one", "now"]);
 }

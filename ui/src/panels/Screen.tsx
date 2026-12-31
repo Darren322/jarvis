@@ -121,6 +121,8 @@ function LiveConversations({ source }: { readonly source: PanelSource }) {
       onContinue={source.continueConversation}
       onDelete={source.deleteConversation}
       onRestore={source.restoreConversation}
+      onDeleteAll={source.deleteAllConversations}
+      onRestoreAll={source.restoreAllConversations}
     />
   );
 }

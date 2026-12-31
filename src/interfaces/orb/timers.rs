@@ -95,6 +95,8 @@ fn timer_tap(message: FromOrb) -> Option<TimerTap> {
         | FromOrb::ContinueConversation { .. }
         | FromOrb::DeleteConversation { .. }
         | FromOrb::RestoreConversation { .. }
+        | FromOrb::DeleteAllConversations {}
+        | FromOrb::RestoreAllConversations {}
         | FromOrb::NewConversation {}
         | FromOrb::MoveCard { .. }
         | FromOrb::TickCheck { .. }

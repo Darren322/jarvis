@@ -31,8 +31,8 @@ use crate::features::{
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
     control::{
-        CloudFeatures, answer_tap, serve_alerts, serve_board, serve_conversations, serve_memory,
-        serve_menu,
+        CloudFeatures, answer_tap, delete_all_channel, serve_alerts, serve_board,
+        serve_conversations, serve_memory, serve_menu,
     },
     conversation::{ConversationSession, ConversationTitler},
     event_warnings::{LastRead, warn_of_events},
@@ -483,19 +483,23 @@ impl App {
             }
             std::future::pending::<std::convert::Infallible>().await
         };
-        // Deletes and undos of the conversations page, and the erase after them
-        // (sessions 05).
+        // Deletes and undos of the conversations page, a spoken "delete all", and
+        // the erase after them (sessions 05, 08). Without a screen there are no
+        // taps and nothing to ask of the loop, but he can still say it.
+        let (delete_all, spoken_deletes) = delete_all_channel();
+        let taps = taps.with_delete_all(delete_all);
         let serve_conversations = async {
-            if let Some((touches, presses)) = conversation_touches {
-                serve_conversations(
-                    touches,
-                    &self.panels,
-                    conversations.as_ref(),
-                    deletable.as_ref(),
-                    presses,
-                )
-                .await;
-            }
+            let (touches, presses) =
+                conversation_touches.unwrap_or_else(|| (mpsc::channel(1).1, mpsc::channel(1).0));
+            serve_conversations(
+                touches,
+                spoken_deletes,
+                &self.panels,
+                conversations.as_ref(),
+                deletable.as_ref(),
+                presses,
+            )
+            .await;
             std::future::pending::<std::convert::Infallible>().await
         };
         // The screen's count of unseen alerts, and the Alerts page while it shows.

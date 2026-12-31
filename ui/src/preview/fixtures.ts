@@ -609,19 +609,23 @@ const conversations = (count: number): readonly Conversation[] =>
 /** The past conversations by their `conversations` URL parameter. */
 export const CONVERSATIONS: Readonly<Record<string, ConversationsPanel>> = {
   // As many as Jarvis sends (`MAX_CONVERSATIONS`), and older ones left out.
-  fifty: { conversations: conversations(50), hasMore: true, removed: null },
-  few: { conversations: conversations(7), hasMore: false, removed: null },
-  none: { conversations: [], hasMore: false, removed: null },
+  fifty: { conversations: conversations(50), total: 118, removed: null },
+  few: { conversations: conversations(7), total: 7, removed: null },
+  one: { conversations: conversations(1), total: 1, removed: null },
+  none: { conversations: [], total: 0, removed: null },
   // One was just deleted, which can be put back; also the only one there was.
-  deleted: { conversations: conversations(50).filter(({ id }) => id !== 88), hasMore: true, removed: { id: 88, title: FIRST_SENTENCES[2] ?? '' } },
-  'last-deleted': { conversations: [], hasMore: false, removed: { id: 90, title: words('okay so i was thinking about the trip next month and i really do not know ', 120) } },
+  deleted: { conversations: conversations(50).filter(({ id }) => id !== 88), total: 117, removed: { kind: 'one', id: 88, title: FIRST_SENTENCES[2] ?? '' } },
+  'last-deleted': { conversations: [], total: 0, removed: { kind: 'one', id: 90, title: words('okay so i was thinking about the trip next month and i really do not know ', 120) } },
+  // All were deleted at once, also when he said something since.
+  'all-deleted': { conversations: [], total: 0, removed: { kind: 'all', count: 118 } },
+  'all-deleted-since': { conversations: conversations(1), total: 1, removed: { kind: 'all', count: 118 } },
   // Every text at its limit (120 and 40 characters), words and one word.
   longest: {
     conversations: [
       { id: 90, title: words('okay so i was thinking about the trip next month and i really do not know ', 120), day: words('Wednesday 30 December ', 40), time: words('12:47 PM ', 40), isPresent: true },
       { id: 89, title: words('Donaudampfschifffahrtsgesellschaft', 120), day: 'Wednesday 30 December', time: '12:47 PM', isPresent: false },
     ],
-    hasMore: false,
+    total: 12_345,
     removed: null,
   },
 };

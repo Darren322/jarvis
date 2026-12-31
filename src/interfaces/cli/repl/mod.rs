@@ -9,9 +9,10 @@ use crate::features::{
     board::Board,
     code_questions::CodeQuestions,
     control::{
-        self, AnswerOutcome, CloudFeatures, Command, EndConversation, MemoryCommand, MemoryControl,
-        NO_SEARCH_LINE, Notice, SEARCH_QUESTION, SearchConsent, SwitchedOn, TapAction, TimerAnswer,
-        TimerReaction, WaitingSearch, tap_action,
+        self, AnswerOutcome, CloudFeatures, Command, DeleteAllReply, EndConversation,
+        MemoryCommand, MemoryControl, NO_SEARCH_LINE, Notice, SEARCH_QUESTION, SearchConsent,
+        SwitchedOn, TapAction, TimerAnswer, TimerReaction, WaitingDeleteAll, WaitingSearch,
+        tap_action,
     },
     conversation::ConversationSession,
     internet::InternetHandle,
@@ -183,8 +184,9 @@ where
     // What ended an answer or its speech on the screen; the loop acts on it instead of
     // reading a line.
     let mut pressed: Option<Pressed> = None;
-    // The sentence Darren was asked about searching for (web-search 03).
-    let mut waiting_search: Option<WaitingSearch> = None;
+    // The question Darren's yes is waited for, beside a timer's.
+    let mut asked: Option<Question> = None;
+    let delete_all = taps.delete_all();
     // A search the model promised and did not make, made before anything is read.
     let mut promised_search: Option<String> = None;
     // Which filler line the next search says; it lives as long as the session.
@@ -499,11 +501,7 @@ where
         }
 
         // Whatever Darren says ends the wait for his yes; Jarvis's own lines do not.
-        let mut waiting = if own.is_none() {
-            waiting_search.take()
-        } else {
-            None
-        };
+        let mut waiting = if own.is_none() { asked.take() } else { None };
 
         match line {
             InputLine::Eof => return Ok(()),
@@ -567,10 +565,37 @@ where
                 // A "yes" to the question whether to search: run what was asked.
                 let mut said_yes = false;
                 let command = match control::parse(raw) {
-                    // "yes" or "no" answers the proposed timer, or else the question
-                    // whether to search; with neither waiting, the words are an
-                    // ordinary prompt (timers D4, web-search 03).
+                    // "yes" or "no" answers the question to delete everything, or
+                    // else the proposed timer, or else the question whether to
+                    // search; with none waiting, the words are an ordinary prompt
+                    // (timers D4, web-search 03, sessions 08).
                     Command::TimerAnswer { answer, text } => {
+                        match waiting.take() {
+                            // Asked after any timer was proposed, so this is its.
+                            Some(Question::DeleteAll(question)) if question.is_in_time() => {
+                                let reply = control::answer_delete_all(
+                                    question,
+                                    answer,
+                                    session,
+                                    panels,
+                                    delete_all.as_ref(),
+                                )
+                                .await;
+                                asked = settle_delete_all(
+                                    reply,
+                                    &mut warmup,
+                                    &mut memory_control,
+                                    panels,
+                                    presenter,
+                                    speech,
+                                    &mut speech_available,
+                                )
+                                .await?;
+                                idle_work_due = true;
+                                continue;
+                            }
+                            other => waiting = other,
+                        }
                         let outcome = match timers.as_ref() {
                             Some(link) => control::answer_timer(&link.handle, answer).await,
                             None => AnswerOutcome::NotForATimer,
@@ -588,7 +613,8 @@ where
                                 continue;
                             }
                             AnswerOutcome::NotForATimer => {
-                                match (waiting.take().and_then(WaitingSearch::answered), answer) {
+                                let search = waiting.take().and_then(Question::into_search);
+                                match (search.and_then(WaitingSearch::answered), answer) {
                                     (Some(sentence), TimerAnswer::Yes) => {
                                         said_yes = true;
                                         Command::Prompt(sentence)
@@ -631,7 +657,7 @@ where
                     Command::Stop => println!("Stopped."),
                     Command::Listen => {
                         // The answer may be the thing about to be said.
-                        waiting_search = waiting;
+                        asked = waiting;
                         match listener {
                             None => presenter.notice(NOT_CONFIGURED)?,
                             Some(listener) => {
@@ -820,6 +846,22 @@ where
                                 speech_available = false;
                             }
                         }
+                        idle_work_due = true;
+                    }
+                    Command::DeleteAllConversations => {
+                        let conversations = session.conversations_repository();
+                        let reply =
+                            control::ask_to_delete_all(conversations.as_ref(), panels).await;
+                        asked = settle_delete_all(
+                            reply,
+                            &mut warmup,
+                            &mut memory_control,
+                            panels,
+                            presenter,
+                            speech,
+                            &mut speech_available,
+                        )
+                        .await?;
                         idle_work_due = true;
                     }
                     // Answered before this match; one with no timer became a prompt.
@@ -1024,7 +1066,7 @@ where
                                 &mut speech_available,
                             )
                             .await?;
-                            waiting_search = Some(WaitingSearch::new(prompt));
+                            asked = Some(Question::Search(WaitingSearch::new(prompt)));
                             idle_work_due = true;
                             continue;
                         }
@@ -1053,7 +1095,9 @@ where
                         )
                         .await?;
                         match end.search {
-                            NextSearch::Ask => waiting_search = Some(WaitingSearch::new(prompt)),
+                            NextSearch::Ask => {
+                                asked = Some(Question::Search(WaitingSearch::new(prompt)));
+                            }
                             // Not when he has moved on: a tap, "/stop" or a new line.
                             NextSearch::KeepPromise if was_heard_out(&end) => {
                                 promised_search = Some(prompt);
@@ -1224,11 +1268,49 @@ async fn reset_conversation(
     warmup: &mut WarmupTask,
     memory_control: &mut MemoryControl,
 ) {
-    // The history the warm-up was sent for is gone.
-    warmup.cancel();
     if let Err(error) = session.reset().await {
         eprintln!("Warning: local archiving is unavailable: {error}");
     }
+    drop_what_was_kept(warmup, memory_control);
+}
+
+/// Says what came of a request to delete every conversation, and drops what was
+/// kept for the one it ended. Gives the question that now waits, if it asked one.
+async fn settle_delete_all<S, P>(
+    reply: DeleteAllReply,
+    warmup: &mut WarmupTask,
+    memory_control: &mut MemoryControl,
+    panels: &PanelHandle,
+    presenter: &mut P,
+    speech: &mut Option<S>,
+    speech_available: &mut bool,
+) -> io::Result<Option<Question>>
+where
+    S: SpeechControl,
+    P: AssistantPresenter,
+{
+    if let Some(warning) = &reply.warning {
+        eprintln!("Warning: {warning}");
+    }
+    if reply.has_left {
+        drop_what_was_kept(warmup, memory_control);
+    }
+    tell(
+        None,
+        &reply.said,
+        panels,
+        presenter,
+        speech,
+        speech_available,
+    )
+    .await?;
+    Ok(reply.asks.map(Question::DeleteAll))
+}
+
+/// After a conversation has ended: the history the warm-up was sent for is gone,
+/// and so is what "forget that" pointed at.
+fn drop_what_was_kept(warmup: &mut WarmupTask, memory_control: &mut MemoryControl) {
+    warmup.cancel();
     memory_control.clear();
 }
 
@@ -1247,8 +1329,7 @@ async fn leave_conversation(
             error_chain(error)
         );
     } else {
-        warmup.cancel();
-        memory_control.clear();
+        drop_what_was_kept(warmup, memory_control);
     }
     end.answer(left.is_ok());
     left.is_ok()
@@ -1296,6 +1377,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::ShowActivity
         | Command::ShowAlerts
         | Command::ShowConversations
+        | Command::DeleteAllConversations
         | Command::Abilities
         | Command::WhatIsShown
         | Command::Online
@@ -1381,6 +1463,24 @@ fn next_filler(recall: RecallMode, position: &mut usize) -> Option<&'static str>
             Some(line)
         }
         RecallMode::Skip => None,
+    }
+}
+
+/// A question whose yes or no is waited for. Only one waits at a time; a timer's
+/// is held by the timers.
+enum Question {
+    /// Whether to search the web (web-search 03).
+    Search(WaitingSearch),
+    /// Whether to delete every conversation (sessions 08).
+    DeleteAll(WaitingDeleteAll),
+}
+
+impl Question {
+    fn into_search(self) -> Option<WaitingSearch> {
+        match self {
+            Self::Search(search) => Some(search),
+            Self::DeleteAll(_) => None,
+        }
     }
 }
 

@@ -231,6 +231,12 @@ impl Inbox {
             FromOrb::RestoreConversation { id } => {
                 let _ = self.conversations.try_send(ConversationTouch::Restore(id));
             }
+            FromOrb::DeleteAllConversations {} => {
+                let _ = self.conversations.try_send(ConversationTouch::DeleteAll);
+            }
+            FromOrb::RestoreAllConversations {} => {
+                let _ = self.conversations.try_send(ConversationTouch::RestoreAll);
+            }
             message => {
                 if matches!(message, FromOrb::PanelClosed {}) {
                     let _ = self.menu.try_send(MenuTap::Left);

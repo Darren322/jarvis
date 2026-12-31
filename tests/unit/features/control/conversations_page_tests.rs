@@ -107,33 +107,28 @@ fn said(text: &str) -> Result<Notice, ConversationsUnread> {
 
 fn refused(id: u64, reason: &str) -> ToOrb {
     ToOrb::ConversationRefused {
-        id,
+        id: Some(id),
         reason: reason.to_owned(),
     }
 }
 
 #[tokio::test]
 async fn he_says_how_many_there_are_and_the_newest_50_are_listed() {
-    for (talked, line, listed, has_more) in [
-        (0, "Nothing yet, sir.", 0, false),
-        (1, "One conversation, sir. It is on the screen.", 1, false),
+    for (talked, line, listed, total) in [
+        (0, "Nothing yet, sir.", 0, 0),
+        (1, "One conversation, sir. It is on the screen.", 1, 1),
         (
             12,
             "Twelve conversations, sir. They are on the screen.",
             12,
-            false,
+            12,
         ),
-        (
-            50,
-            "50 conversations, sir. They are on the screen.",
-            50,
-            false,
-        ),
+        (50, "50 conversations, sir. They are on the screen.", 50, 50),
         (
             51,
             "51 conversations, sir. The newest 50 are on the screen.",
             50,
-            true,
+            51,
         ),
     ] {
         let mut screen = Screen::new().await;
@@ -142,7 +137,7 @@ async fn he_says_how_many_there_are_and_the_newest_50_are_listed() {
         assert_eq!(screen.show().await, said(line));
         let page = screen.page().await;
         assert_eq!(page.conversations().len(), listed, "{talked}");
-        assert_eq!(page.has_more(), has_more, "{talked}");
+        assert_eq!(page.total(), total, "{talked}");
         assert_eq!(
             page.conversations()
                 .iter()

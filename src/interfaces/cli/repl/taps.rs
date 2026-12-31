@@ -3,7 +3,9 @@
 use futures_util::FutureExt;
 use tokio::sync::mpsc;
 
-use crate::features::control::{ConversationPress, EndConversation, NewConversation};
+use crate::features::control::{
+    ConversationPress, DeleteAllHandle, EndConversation, NewConversation,
+};
 use crate::interfaces::cli::input::Taps;
 use crate::storage::SessionId;
 
@@ -35,6 +37,9 @@ pub(crate) struct ScreenTaps {
     orb: Taps,
     new_conversations: Option<mpsc::Receiver<NewConversation>>,
     conversations: Option<mpsc::Receiver<ConversationPress>>,
+    /// The other way: what the loop asks of the page's service, which also runs
+    /// without a screen.
+    delete_all: Option<DeleteAllHandle>,
 }
 
 impl From<Taps> for ScreenTaps {
@@ -44,6 +49,7 @@ impl From<Taps> for ScreenTaps {
             orb,
             new_conversations: None,
             conversations: None,
+            delete_all: None,
         }
     }
 }
@@ -58,7 +64,18 @@ impl ScreenTaps {
             orb,
             new_conversations: Some(new_conversations),
             conversations: Some(conversations),
+            delete_all: None,
         }
+    }
+
+    /// With what a spoken "delete all" is done through.
+    pub(crate) fn with_delete_all(mut self, delete_all: DeleteAllHandle) -> Self {
+        self.delete_all = Some(delete_all);
+        self
+    }
+
+    pub(super) fn delete_all(&self) -> Option<DeleteAllHandle> {
+        self.delete_all.clone()
     }
 
     /// The next press. Never completes without a screen or once it is gone. Safe

@@ -3910,6 +3910,11 @@ mod continue_conversation;
 #[path = "conversations_page_tests.rs"]
 mod conversations_page;
 
+// ---- "delete all our conversations" (sessions 08) ---------------------------------------
+
+#[path = "delete_all_tests.rs"]
+mod delete_all;
+
 // ---- calls by name (wake-word 04) -------------------------------------------------------
 
 #[path = "call_tests.rs"]

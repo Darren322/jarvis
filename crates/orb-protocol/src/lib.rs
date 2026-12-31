@@ -420,7 +420,10 @@ const WIDEST_CONVERSATIONS_LINE_BYTES: usize = r#"{"type":"show_conversations","
     .len()
     + MAX_CONVERSATIONS * WIDEST_CONVERSATION_BYTES
     + (MAX_CONVERSATIONS - 1)
-    + r#"],"has_more":false,"removed":{"id":"#.len()
+    + r#"],"total":"#.len()
+    + WIDEST_COUNT_BYTES
+    // One that was removed is always wider than the count of all of them.
+    + r#","removed":{"kind":"one","id":"#.len()
     + WIDEST_AMOUNT_BYTES
     + r#","title":"#.len()
     + widest_string(MAX_CONVERSATION_TITLE_CHARS)
@@ -2288,12 +2291,15 @@ pub struct Conversation {
     pub present: bool,
 }
 
-/// The conversation deleted last, while it can still be put back.
+/// What was deleted last, while it can still be put back. On the wire:
+/// `{"kind":"one","id":41,"title":"..."}` or `{"kind":"all","count":118}`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemovedConversation {
-    pub id: u64,
-    pub title: String,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RemovedConversations {
+    /// One conversation, deleted by itself.
+    One { id: u64, title: String },
+    /// Every one there was, taken by one "delete all" (sessions 08).
+    All { count: NonZeroU32 },
 }
 
 /// The conversations page: the past conversations, newest first. Within its
@@ -2302,10 +2308,10 @@ pub struct RemovedConversation {
 #[serde(try_from = "UncheckedConversationsPanel")]
 pub struct ConversationsPanel {
     conversations: Vec<Conversation>,
-    /// Older conversations were left out.
-    has_more: bool,
+    /// How many there are, those sent and the older ones left out.
+    total: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    removed: Option<RemovedConversation>,
+    removed: Option<RemovedConversations>,
 }
 
 /// A conversations page as it arrives, before its limits are checked.
@@ -2313,9 +2319,9 @@ pub struct ConversationsPanel {
 #[serde(deny_unknown_fields)]
 struct UncheckedConversationsPanel {
     conversations: Vec<Conversation>,
-    has_more: bool,
+    total: u32,
     #[serde(default, deserialize_with = "present")]
-    removed: Option<RemovedConversation>,
+    removed: Option<RemovedConversations>,
 }
 
 /// Why conversations are not a page. `conversation` counts from 1.
@@ -2323,6 +2329,8 @@ struct UncheckedConversationsPanel {
 pub enum ConversationsPanelError {
     #[error("the page lists at most {MAX_CONVERSATIONS} conversations, not {conversations}")]
     TooManyConversations { conversations: usize },
+    #[error("a total of {total} cannot cover the {sent} conversations sent")]
+    TotalTooSmall { total: u32, sent: usize },
     #[error(
         "conversation {conversation}: a title has at most {MAX_CONVERSATION_TITLE_CHARS} characters, not {chars}"
     )]
@@ -2344,12 +2352,18 @@ pub enum ConversationsPanelError {
 impl ConversationsPanel {
     pub fn new(
         conversations: Vec<Conversation>,
-        has_more: bool,
-        removed: Option<RemovedConversation>,
+        total: u32,
+        removed: Option<RemovedConversations>,
     ) -> Result<Self, ConversationsPanelError> {
         if conversations.len() > MAX_CONVERSATIONS {
             return Err(ConversationsPanelError::TooManyConversations {
                 conversations: conversations.len(),
+            });
+        }
+        if usize::try_from(total).is_ok_and(|total| total < conversations.len()) {
+            return Err(ConversationsPanelError::TotalTooSmall {
+                total,
+                sent: conversations.len(),
             });
         }
         for (index, row) in conversations.iter().enumerate() {
@@ -2373,20 +2387,22 @@ impl ConversationsPanel {
                 });
             }
         }
-        if let Some(chars) = removed
-            .as_ref()
-            .and_then(|removed| over_limit(&removed.title, MAX_CONVERSATION_TITLE_CHARS))
-        {
+        if let Some(chars) = removed.as_ref().and_then(|removed| match removed {
+            RemovedConversations::One { title, .. } => {
+                over_limit(title, MAX_CONVERSATION_TITLE_CHARS)
+            }
+            RemovedConversations::All { .. } => None,
+        }) {
             return Err(ConversationsPanelError::RemovedTooLong { chars });
         }
         Ok(Self {
             conversations,
-            has_more,
+            total,
             removed,
         })
     }
 
-    pub fn removed(&self) -> Option<&RemovedConversation> {
+    pub fn removed(&self) -> Option<&RemovedConversations> {
         self.removed.as_ref()
     }
 
@@ -2394,8 +2410,8 @@ impl ConversationsPanel {
         &self.conversations
     }
 
-    pub fn has_more(&self) -> bool {
-        self.has_more
+    pub fn total(&self) -> u32 {
+        self.total
     }
 }
 
@@ -2403,11 +2419,7 @@ impl TryFrom<UncheckedConversationsPanel> for ConversationsPanel {
     type Error = ConversationsPanelError;
 
     fn try_from(unchecked: UncheckedConversationsPanel) -> Result<Self, Self::Error> {
-        Self::new(
-            unchecked.conversations,
-            unchecked.has_more,
-            unchecked.removed,
-        )
+        Self::new(unchecked.conversations, unchecked.total, unchecked.removed)
     }
 }
 
@@ -2862,9 +2874,10 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"memory_refused","reason":"The list is full. Forget something first."}
 /// {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],"has_more":false}
 /// {"type":"alerts_unseen","count":2}
-/// {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"has_more":false}
+/// {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"total":1,"removed":{"kind":"all","count":118}}
 /// {"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."}],"has_more":false}
 /// {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}
+/// {"type":"conversation_refused","reason":"I cannot save that right now."}
 /// {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr","text":"Palaces, markets and food.","picture":true}]}
 /// {"type":"hide_panel"}
 /// {"type":"timers","timers":[{"id":3,"label":"Time to sleep","ends_at_ms":1763830800000,"state":"running"}]}
@@ -2943,7 +2956,13 @@ pub enum ToOrb {
     /// A conversation could not be opened, carried on, deleted or put back: why,
     /// as a sentence. The list on the screen stays.
     ConversationRefused {
-        id: u64,
+        /// Absent for a delete or an undo of all of them.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        id: Option<u64>,
         #[serde(deserialize_with = "refusal_reason::<_, MAX_CONVERSATION_REASON_CHARS>")]
         reason: String,
     },
@@ -3011,6 +3030,8 @@ pub enum ToOrb {
 /// {"type":"continue_conversation","id":41}
 /// {"type":"delete_conversation","id":41}
 /// {"type":"restore_conversation","id":41}
+/// {"type":"delete_all_conversations"}
+/// {"type":"restore_all_conversations"}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
@@ -3053,6 +3074,11 @@ pub enum FromOrb {
     DeleteConversation { id: u64 },
     /// Darren tapped "Undo". Answered like a delete.
     RestoreConversation { id: u64 },
+    /// Darren tapped "Delete all" and then confirmed it (sessions 08). Answered
+    /// like a delete.
+    DeleteAllConversations {},
+    /// Darren tapped "Undo" after a delete of all of them. Answered like a delete.
+    RestoreAllConversations {},
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },

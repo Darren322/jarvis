@@ -42,3 +42,8 @@ Traces to: C8, C9, C11
 - [ ] Nothing said after the yes is lost.
 
 ## Comments
+
+- 2026-12-31: both halves are joined, not yet on the Pi. A conversation that is on no list (only reminders, or only what he had forgotten) goes too, up to the newest listed one, and the undo puts it back; the number he hears is that of the list.
+- A yes goes to this question before a waiting timer, which then goes on waiting.
+- When the screen has gone between the question and the yes, nothing is deleted and he is asked again, "for good".
+- The program and the page change together: install and go back with both.

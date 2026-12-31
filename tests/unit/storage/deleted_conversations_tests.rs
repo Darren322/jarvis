@@ -5,9 +5,9 @@ use tempfile::TempDir;
 use super::erase_rows;
 use crate::storage::sqlite_vec::{EMBEDDING_DIMENSIONS, vector_blob};
 use crate::storage::{
-    ArchiveOutcome, CodeRunReport, ConversationArchive, FactOrigin, Marking, MemoryEligibility,
-    MemoryId, MemoryRepository, ModelStageReport, SessionId, SourceId, Speaker, StorageError,
-    ToolOutcome, ToolReport, TurnKind, TurnReport,
+    ArchiveOutcome, CodeRunReport, ConversationArchive, FactOrigin, Marking, MarkingAll,
+    MemoryEligibility, MemoryId, MemoryRepository, ModelStageReport, SessionId, SourceId, Speaker,
+    StorageError, ToolOutcome, ToolReport, TurnKind, TurnReport,
 };
 
 const MODEL: &str = "test-model";
@@ -16,6 +16,8 @@ const MODEL: &str = "test-model";
 const RARE: &str = "qxvorpal";
 /// The one value of the deleted conversation's vectors, found again as bytes.
 const MARKER: f32 = 0.123_456_79;
+
+const MARKED: &str = "SELECT COUNT(*) FROM sessions WHERE deleted_at_unix_ms IS NOT NULL";
 
 struct Fixture {
     _directory: TempDir,
@@ -182,7 +184,7 @@ impl Fixture {
 
     async fn restore(&self, session: SessionId) -> bool {
         self.memory
-            .restore_conversation(session)
+            .restore_conversations(vec![session])
             .await
             .expect("the mark is taken away")
     }
@@ -760,4 +762,206 @@ async fn nothing_can_be_added_to_a_marked_or_erased_conversation() {
         Err(StorageError::ConversationDeleted)
     ));
     assert_eq!(fixture.count("SELECT COUNT(*) FROM turns").await, 0);
+}
+
+/// The ids marked, of those asked for, with nothing going on.
+async fn mark_all(fixture: &Fixture, ids: &[SessionId]) -> MarkingAll {
+    fixture
+        .memory
+        .mark_conversations_deleted(ids.to_vec(), tokio::sync::watch::channel(None).1)
+        .await
+        .expect("the marks are asked for")
+}
+
+/// `ids` were marked, and the list had each of them.
+fn all_listed(ids: Vec<SessionId>) -> MarkingAll {
+    let listed = ids.len();
+    MarkingAll::Marked { ids, listed }
+}
+
+async fn listed(fixture: &Fixture) -> Vec<SessionId> {
+    let mut ids = fixture
+        .archive
+        .conversations_repository()
+        .listed_ids()
+        .await
+        .expect("the list is read");
+    ids.sort_by_key(|id| id.0);
+    ids
+}
+
+#[tokio::test]
+async fn marking_several_takes_those_still_listed_and_the_undo_puts_back_only_them() {
+    let story = Story::told().await;
+    let fixture = &story.fixture;
+    let (kept, deleted, recalling) = (
+        story.kept.session,
+        story.deleted.session,
+        story.recalling.session,
+    );
+    assert_eq!(listed(fixture).await, [kept, deleted, recalling]);
+    // One deleted before, whose erase has not happened yet.
+    fixture.mark(deleted).await;
+
+    let marked = mark_all(fixture, &[kept, deleted, recalling, SessionId(9_999)]).await;
+
+    assert_eq!(marked, all_listed(vec![kept, recalling]));
+    assert_eq!(listed(fixture).await, []);
+    let back = fixture
+        .memory
+        .restore_conversations(vec![kept, recalling])
+        .await;
+    assert!(back.expect("the marks are taken away"));
+    assert_eq!(
+        listed(fixture).await,
+        [kept, recalling],
+        "not the earlier one"
+    );
+    assert_eq!(mark_all(fixture, &[]).await, all_listed(Vec::new()));
+}
+
+#[tokio::test]
+async fn none_of_several_is_marked_when_one_is_the_present_one() {
+    let mut fixture = Fixture::open().await;
+    let older = fixture.say("an older one", "Yes.", &[]).await;
+    fixture.new_conversation().await;
+    let going_on = fixture.say("this one", "Yes.", &[]).await;
+    let present = fixture.archive.conversations_repository().present();
+    let ids = vec![older.session, going_on.session];
+    let mark = async |fixture: &Fixture| {
+        fixture
+            .memory
+            .mark_conversations_deleted(ids.clone(), present.clone())
+            .await
+            .expect("the marks are asked for")
+    };
+
+    assert_eq!(mark(&fixture).await, MarkingAll::Present);
+    assert_eq!(listed(&fixture).await, ids);
+
+    fixture.new_conversation().await;
+    let newer = fixture.say("said since", "Yes.", &[]).await;
+    assert_eq!(mark(&fixture).await, all_listed(ids.clone()));
+    assert_eq!(
+        listed(&fixture).await,
+        [newer.session],
+        "it was not asked for"
+    );
+}
+
+/// A conversation he had forgotten is on no list, and its words are still archived.
+#[tokio::test]
+async fn marking_all_takes_older_ones_that_are_not_listed_and_the_undo_puts_them_back() {
+    let mut fixture = Fixture::open().await;
+    let forgotten = fixture.say("a word: qxvorpal", "Yes.", &[]).await;
+    fixture.new_conversation().await;
+    let shown = fixture.say("an older one", "Yes.", &[]).await;
+    fixture.new_conversation().await;
+    let since = fixture.say("forgotten since", "Yes.", &[]).await;
+    for source in [forgotten.source, since.source] {
+        fixture
+            .memory
+            .forget_source(source)
+            .await
+            .expect("it is forgotten");
+    }
+    assert_eq!(listed(&fixture).await, [shown.session]);
+    let both = MarkingAll::Marked {
+        ids: vec![shown.session, forgotten.session],
+        listed: 1,
+    };
+
+    assert_eq!(mark_all(&fixture, &[shown.session]).await, both);
+    let back = fixture
+        .memory
+        .restore_conversations(vec![shown.session, forgotten.session])
+        .await;
+    assert!(back.expect("the marks are taken away"));
+    assert_eq!(fixture.count(MARKED).await, 0);
+
+    let going_on = tokio::sync::watch::channel(Some(forgotten.session)).1;
+    let marked = fixture
+        .memory
+        .mark_conversations_deleted(vec![shown.session], going_on)
+        .await
+        .expect("the marks are asked for");
+    assert_eq!(
+        marked,
+        all_listed(vec![shown.session]),
+        "not the present one"
+    );
+
+    assert_eq!(
+        mark_all(&fixture, &[shown.session]).await,
+        all_listed(vec![])
+    );
+    fixture
+        .memory
+        .restore_conversations(vec![shown.session])
+        .await
+        .expect("it is back");
+    assert_eq!(mark_all(&fixture, &[shown.session]).await, both);
+    fixture.erase().await;
+    assert!(!fixture.file_holds(RARE.as_bytes()));
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM turns").await,
+        1,
+        "the one said since"
+    );
+}
+
+#[tokio::test]
+async fn when_one_mark_fails_none_is_kept() {
+    let story = Story::told().await;
+    let fixture = &story.fixture;
+    let before = listed(fixture).await;
+    let last = story.recalling.session.0;
+    fixture
+        .sql(move |connection| {
+            connection.execute_batch(&format!(
+                "CREATE TRIGGER no_last BEFORE UPDATE OF deleted_at_unix_ms ON sessions
+                 WHEN old.id = {last} BEGIN SELECT RAISE(ABORT, 'full'); END;"
+            ))
+        })
+        .await;
+
+    let marked = fixture
+        .memory
+        .mark_conversations_deleted(before.clone(), tokio::sync::watch::channel(None).1)
+        .await;
+
+    assert!(marked.is_err(), "{marked:?}");
+    assert_eq!(listed(fixture).await, before);
+}
+
+#[tokio::test]
+async fn when_all_are_marked_and_erased_after_a_stop_only_the_facts_are_left() {
+    let story = Story::told().await;
+    let all = listed(&story.fixture).await;
+    mark_all(&story.fixture, &all).await;
+    let Story { fixture, .. } = story;
+    fixture
+        .memory
+        .connection
+        .clone()
+        .close()
+        .await
+        .expect("the archive closes");
+    let archive = ConversationArchive::open(&fixture.path)
+        .await
+        .expect("archive opens again");
+    let fixture = Fixture {
+        memory: archive.memory_repository(),
+        archive,
+        ..fixture
+    };
+
+    fixture.erase().await;
+
+    for word in [RARE, "fern on Mondays", "tell me more"] {
+        assert!(!fixture.file_holds(word.as_bytes()), "{word}");
+    }
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM turns").await, 0);
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM memories").await, 0);
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM facts").await, 1);
 }

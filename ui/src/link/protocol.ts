@@ -28,10 +28,11 @@
  *    "has_more":false}   ("kind" is also "summary", "timer" and "notice")
  *   {"type":"alerts_unseen","count":2}
  *   {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday",
- *    "time":"9:12 PM","present":false}],"has_more":false,"removed":{"id":40,"title":"are you there"}}   ("removed" only while it can be put back)
+ *    "time":"9:12 PM","present":false}],"total":118,"removed":{"kind":"one","id":40,"title":"are you there"}}   ("removed" is also
+ *    {"kind":"all","count":118}, and there only while it can be put back)
  *   {"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."}],
  *    "has_more":false}   (without "asked" when Jarvis spoke up by himself, without "replied" when there was no answer)
- *   {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}
+ *   {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}   (without "id" when it is about all of them)
  *   {"type":"show_search","id":1767100000000,"results":[{"title":"Things to do in Seoul","site":"visitkorea.or.kr",
  *    "text":"Palaces, markets and food.","picture":true}]}
  *   {"type":"board_refused","card":"timers/11-rename","reason":"Not done yet. 1 check is still open."}
@@ -49,6 +50,7 @@
  *   {"type":"new_conversation"}
  *   {"type":"open_month","month":"2027-01"}
  *   {"type":"open_conversation","id":41}   (also "continue_conversation", "delete_conversation" and "restore_conversation")
+ *   {"type":"delete_all_conversations"}   (also "restore_all_conversations")
  *   {"type":"panel_closed"}
  *   {"type":"panel_touched"}
  *   {"type":"cancel_timer","id":3}   (also "confirm_timer" and "reject_timer")
@@ -396,11 +398,16 @@ export interface Conversation {
 /** Darren's conversations with Jarvis, newest first, within the limits below. */
 export interface ConversationsPanel {
   readonly conversations: readonly Conversation[];
-  /** Whether older ones are not sent. */
-  readonly hasMore: boolean;
-  /** The one deleted last, while it can be put back; otherwise `null` (the wire omits the key). */
-  readonly removed: { readonly id: number; readonly title: string } | null;
+  /** How many there are, with the older ones that are not sent. */
+  readonly total: number;
+  /** What was deleted last, while it can be put back; otherwise `null` (the wire omits the key). */
+  readonly removed: RemovedConversations | null;
 }
+
+/** The one conversation that was deleted last, or how many were deleted at once. */
+export type RemovedConversations =
+  | { readonly kind: 'one'; readonly id: number; readonly title: string }
+  | { readonly kind: 'all'; readonly count: number };
 
 /** What Darren said and what Jarvis answered: shown as text, never as markup. */
 export interface Exchange {
@@ -560,10 +567,13 @@ export type RefusalMessage = { readonly type: 'board_refused'; readonly card: st
 /** Jarvis did not delete a fact or put it back, and says why. The list stays as it was. */
 export type MemoryRefusalMessage = { readonly type: 'memory_refused'; readonly reason: string };
 
-/** One conversation of the list, opened, or why it was not opened, carried on, deleted or put back, in one sentence. */
+/**
+ * One conversation of the list, opened, or why it was not opened, carried on, deleted or put back, in one sentence.
+ * A refusal with `id` `null` (the wire omits the key) is about all of them.
+ */
 export type ConversationMessage =
   | { readonly type: 'show_conversation'; readonly conversation: OpenedConversation }
-  | { readonly type: 'conversation_refused'; readonly id: number; readonly reason: string };
+  | { readonly type: 'conversation_refused'; readonly id: number | null; readonly reason: string };
 
 /** Another month of the calendar, or why it could not be read, in one sentence. The first month opens the calendar. */
 export type MonthMessage =
@@ -592,6 +602,8 @@ export type FromOrb =
   | { readonly type: 'continue_conversation'; readonly id: number }
   | { readonly type: 'delete_conversation'; readonly id: number }
   | { readonly type: 'restore_conversation'; readonly id: number }
+  | { readonly type: 'delete_all_conversations' }
+  | { readonly type: 'restore_all_conversations' }
   | { readonly type: 'panel_closed' }
   | { readonly type: 'panel_touched' }
   | { readonly type: 'cancel_timer'; readonly id: number }
@@ -1210,29 +1222,40 @@ function parseConversation(value: unknown): Conversation | null {
     : null;
 }
 
-/** The conversation that can be put back, or `null`. */
-function parseRemovedConversation(value: unknown): ConversationsPanel['removed'] {
-  return isRecord(value) && hasExactKeys(value, ['id', 'title']) && isWireInteger(value.id) && isText(value.title, MAX_CONVERSATION_TITLE_CHARS)
-    ? { id: value.id, title: value.title }
-    : null;
+/** What can be put back, or `null`. */
+function parseRemovedConversations(value: unknown): RemovedConversations | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  switch (value.kind) {
+    case 'one':
+      return hasExactKeys(value, ['kind', 'id', 'title']) && isWireInteger(value.id) && isText(value.title, MAX_CONVERSATION_TITLE_CHARS)
+        ? { kind: 'one', id: value.id, title: value.title }
+        : null;
+    case 'all':
+      return hasExactKeys(value, ['kind', 'count']) && isCount(value.count) && value.count > 0 ? { kind: 'all', count: value.count } : null;
+    default:
+      return null;
+  }
 }
 
 /** A ShowConversations within every limit; otherwise `null`. */
 function parseConversations(record: Record<string, unknown>): PanelMessage | null {
   if (
-    !hasKeys(record, ['type', 'conversations', 'has_more'], ['removed']) ||
+    !hasKeys(record, ['type', 'conversations', 'total'], ['removed']) ||
     !Array.isArray(record.conversations) ||
     record.conversations.length > MAX_CONVERSATIONS ||
-    typeof record.has_more !== 'boolean'
+    !isCount(record.total) ||
+    record.total < record.conversations.length
   ) {
     return null;
   }
   const conversations = record.conversations.map(parseConversation);
-  const removed = parseRemovedConversation(record.removed);
+  const removed = parseRemovedConversations(record.removed);
   if (conversations.some((conversation) => conversation === null) || (record.removed !== undefined && removed === null)) {
     return null;
   }
-  return { type: 'show_conversations', panel: { conversations: conversations as Conversation[], hasMore: record.has_more, removed } };
+  return { type: 'show_conversations', panel: { conversations: conversations as Conversation[], total: record.total, removed } };
 }
 
 /** One exchange, or `null`. */
@@ -1262,10 +1285,12 @@ function parseOpenedConversation(record: Record<string, unknown>): ConversationM
     : { type: 'show_conversation', conversation: { id: record.id, exchanges: exchanges as Exchange[], hasMore: record.has_more } };
 }
 
-/** A ConversationRefused: which one, and why; otherwise `null`. */
+/** A ConversationRefused: which one, if it is about one, and why; otherwise `null`. */
 function parseConversationRefusal(record: Record<string, unknown>): ConversationMessage | null {
-  return hasExactKeys(record, ['type', 'id', 'reason']) && isWireInteger(record.id) && isText(record.reason, MAX_CONVERSATION_REASON_CHARS)
-    ? { type: 'conversation_refused', id: record.id, reason: record.reason }
+  return hasKeys(record, ['type', 'reason'], ['id']) &&
+    (record.id === undefined || isWireInteger(record.id)) &&
+    isText(record.reason, MAX_CONVERSATION_REASON_CHARS)
+    ? { type: 'conversation_refused', id: record.id ?? null, reason: record.reason }
     : null;
 }
 

@@ -33,7 +33,7 @@ pub(crate) use code_runs::{CodeRunReport, CodeRunTokens};
 pub(crate) use conversations::{
     ConversationsRepository, PastConversation, PastConversations, PastExchange, SessionId,
 };
-pub(crate) use deleted_conversations::Marking;
+pub(crate) use deleted_conversations::{Marking, MarkingAll};
 pub(crate) use error::StorageError;
 pub(crate) use facts::{
     FACT_LINE_OVERHEAD_BYTES, Fact, FactError, FactId, FactOrigin, FactsRepository, MAX_FACT_BYTES,

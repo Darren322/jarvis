@@ -830,6 +830,58 @@ fn the_past_conversations_are_asked_for_without_the_model() {
 }
 
 #[test]
+fn deleting_every_conversation_is_asked_for_in_fixed_sentences() {
+    for line in [
+        // The sentences of the ticket's table.
+        "Delete all our conversations",
+        "delete all my conversations",
+        "delete all conversations",
+        "clear all my chats",
+        "delete my chat history",
+        "Delete all our conversations.",
+        "Hey Jarvis, delete all conversations, please",
+        "Javis, can you delete all of my conversations?",
+        "Okay, could you please clear our chat history now?",
+        "erase all my convos",
+        "remove all the chats",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::DeleteAllConversations,
+            "{line}"
+        );
+    }
+    // Not this command: left to the model.
+    for line in [
+        "Delete this conversation",
+        "delete the conversation about Korea",
+        "delete the conversation",
+        "How do I delete all my conversations on WhatsApp?",
+        "delete all my conversations on WhatsApp",
+        "delete all my conversations with Anna",
+        "delete all conversations about Korea",
+        "don't delete all my conversations",
+        "did you delete all my conversations?",
+        "delete all my facts",
+        "clear all my timers",
+        "delete everything",
+        "delete all",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+    // As today.
+    assert_eq!(
+        parse("Forget everything".to_owned()),
+        Command::Memory(MemoryCommand::ForgetDetail("everything".to_owned()))
+    );
+    assert!(help_text().contains("delete all our conversations"));
+}
+
+#[test]
 fn what_jarvis_told_by_himself_is_asked_for_without_the_model() {
     for line in [
         "/alerts",

@@ -819,7 +819,7 @@ describe('the conversations Panel', () => {
 
   const page = () => container.querySelector<HTMLElement>('section[aria-label="Conversations"]');
   const list = (...ids: readonly number[]) =>
-    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: `talk ${id}`, day: 'Today', time: '1:30 PM', present: false })), has_more: false });
+    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: `talk ${id}`, day: 'Today', time: '1:30 PM', present: false })), total: ids.length });
   const click = (element: Element | null | undefined) => act(async () => void element?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 
   test('a tapped one opens over the list, Back shows the list at its place, and a new list starts at the newest', async () => {
@@ -849,12 +849,29 @@ describe('the conversations Panel', () => {
     await receive('{"type":"show_conversation","id":2,"exchanges":[{"asked":"hello"}],"has_more":false}');
     await click(page()?.querySelector('.conversation-delete'));
     expect([page()?.querySelector('article'), titles()]).toEqual([null, ['talk 3', 'talk 1']]);
-    await receive(list(3, 1).replace('"has_more":false', '"has_more":false,"removed":{"id":2,"title":"talk 2"}'));
+    await receive(list(3, 1).replace('"total":2', '"total":2,"removed":{"kind":"one","id":2,"title":"talk 2"}'));
     await click(page()?.querySelector('.conversations-undo'));
     await receive(list(3, 2, 1));
     expect([titles(), page()?.querySelector('.conversations-undo')]).toEqual([['talk 3', 'talk 2', 'talk 1'], null]);
     expect([page()?.querySelector('.scroll-content') === area, area.scrollTop]).toEqual([true, 120]);
     expect(socket.sent.slice(-2)).toEqual(['{"type":"delete_conversation","id":2}', '{"type":"restore_conversation","id":2}']);
+  });
+
+  test('Delete all takes a second tap, empties the list at once, and Undo brings all back', async () => {
+    const { receive, socket } = await mountScreen();
+    await receive(list(3, 2, 1));
+    const rows = () => page()?.querySelectorAll('.conversations-row').length;
+    const button = (name: string) => [...(page()?.querySelectorAll('button') ?? [])].find((each) => each.textContent === name);
+    const before = socket.sent.length;
+    await click(button('Delete all'));
+    expect([socket.sent.length - before, rows()]).toEqual([0, 3]);
+    await click(button('Delete'));
+    expect(rows()).toBe(0);
+    await receive('{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"all","count":3}}');
+    await click(page()?.querySelector('.conversations-undo'));
+    await receive(list(3, 2, 1));
+    expect([rows(), page()?.querySelector('.conversations-undo')]).toEqual([3, null]);
+    expect(socket.sent.slice(before)).toEqual(['{"type":"delete_all_conversations"}', '{"type":"restore_all_conversations"}']);
   });
 });
 

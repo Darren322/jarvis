@@ -23,7 +23,7 @@
  */
 
 import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
-import { applyConversations, type ConversationsEvent, conversationsDeadline, type ConversationsView, type ConversationWish, isChange } from './conversations';
+import { applyConversations, type ConversationChange, type ConversationsEvent, conversationsDeadline, type ConversationsView, isChange } from './conversations';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyMemory, memoryDeadline, type MemoryEvent, type MemoryView, type Wish } from './memory';
 import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
@@ -190,6 +190,10 @@ export interface PanelSource {
   readonly deleteConversation: (id: number) => void;
   /** Darren tapped the conversation deleted last back. */
   readonly restoreConversation: (id: number) => void;
+  /** Darren confirmed Delete all. The list shows empty at once; Jarvis decides. */
+  readonly deleteAllConversations: () => void;
+  /** Darren tapped all of the conversations that were deleted at once back. */
+  readonly restoreAllConversations: () => void;
   /** What a web search found while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly searchPanel?: SearchPanel | null;
   /** Where the picture of a result comes from; default `PICTURE_URL`. */
@@ -539,13 +543,19 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
    * Sends one ContinueConversation, and waits for Jarvis's answer. Returns false
    * and does nothing unless this one is opened, or while another change waits.
    */
-  readonly continueConversation = (id: number): boolean => this.#wishConversation('continue', id);
+  readonly continueConversation = (id: number): boolean => this.#wishConversation({ kind: 'continue', id });
 
   /** Sends one DeleteConversation, as `continueConversation` does, and shows the list. */
-  readonly deleteConversation = (id: number): boolean => this.#wishConversation('delete', id);
+  readonly deleteConversation = (id: number): boolean => this.#wishConversation({ kind: 'delete', id });
 
   /** Sends one RestoreConversation for the one deleted last, as `continueConversation` does. */
-  readonly restoreConversation = (id: number): boolean => this.#wishConversation('restore', id);
+  readonly restoreConversation = (id: number): boolean => this.#wishConversation({ kind: 'restore', id });
+
+  /** Sends one DeleteAllConversations, and waits for Jarvis's answer. Returns false and does nothing with none on the list, with one opened, or while another change waits. */
+  readonly deleteAllConversations = (): boolean => this.#wishConversation({ kind: 'delete_all' });
+
+  /** Sends one RestoreAllConversations, as `deleteAllConversations` does, when all were deleted last. */
+  readonly restoreAllConversations = (): boolean => this.#wishConversation({ kind: 'restore_all' });
 
   /**
    * Sends one PanelTouched. Returns false and sends nothing when no Panel shows
@@ -673,12 +683,13 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     }
   }
 
-  #wishConversation(kind: ConversationWish['kind'], id: number): boolean {
+  #wishConversation(change: ConversationChange): boolean {
     if (this.#panel.kind !== 'conversations') {
       return false;
     }
-    const view = applyConversations(this.#panel.view, { type: 'wish', kind, id, nowMs: performance.now() });
-    if (view === this.#panel.view || !this.#send({ type: `${kind}_conversation`, id })) {
+    const view = applyConversations(this.#panel.view, { type: 'wish', change, nowMs: performance.now() });
+    const message: FromOrb = 'id' in change ? { type: `${change.kind}_conversation`, id: change.id } : { type: `${change.kind}_conversations` };
+    if (view === this.#panel.view || !this.#send(message)) {
       return false;
     }
     this.#setPanel({ kind: 'conversations', view });

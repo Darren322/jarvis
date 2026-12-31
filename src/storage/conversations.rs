@@ -62,6 +62,17 @@ pub(super) fn listed_title(
     )
 }
 
+/// Every conversation of the list, in no order.
+pub(super) fn listed_ids(connection: &SqliteConnection) -> rusqlite::Result<Vec<SessionId>> {
+    connection
+        .prepare(&format!(
+            "{} SELECT DISTINCT session_id FROM said WHERE asked IS NOT NULL",
+            said()
+        ))?
+        .query_map([], |row| row.get(0).map(SessionId))?
+        .collect()
+}
+
 /// A conversation: one row of `sessions`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SessionId(pub(crate) i64);
@@ -108,6 +119,15 @@ impl ConversationsRepository {
     /// Follows which conversation is the present one.
     pub(crate) fn present(&self) -> watch::Receiver<Option<SessionId>> {
         self.present.clone()
+    }
+
+    /// Every conversation of the list, however long it is, in no order.
+    pub(crate) async fn listed_ids(&self) -> Result<Vec<SessionId>, StorageError> {
+        let ids = self
+            .connection
+            .call(|connection| listed_ids(connection))
+            .await?;
+        Ok(ids)
     }
 
     /// Whether the list has this conversation, however long the list is.

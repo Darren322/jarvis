@@ -15,7 +15,7 @@ pub(crate) const SEARCH_QUESTION: &str =
 /// Said to a "no".
 pub(crate) const NO_SEARCH_LINE: &str = "Okay, no search, sir.";
 /// How long after the question a "yes" still sends the sentence.
-const ANSWER_WINDOW: Duration = Duration::from_secs(2 * 60);
+pub(super) const ANSWER_WINDOW: Duration = Duration::from_secs(2 * 60);
 
 /// What a run may do with the sentence Darren said, if a search is wanted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -20,7 +20,7 @@ const SHOW = {
   Activity: '{"type":"show_activity","today":{"answers":0,"failed":0},"answers":[]}',
   Memory: '{"type":"show_memory","facts":[]}',
   Alerts: '{"type":"show_alerts","alerts":[],"has_more":false}',
-  Conversations: '{"type":"show_conversations","conversations":[],"has_more":false}',
+  Conversations: '{"type":"show_conversations","conversations":[],"total":0}',
 };
 const SHOW_BUILT = '{"type":"show_built_panel","title":"Pi","parts":[{"kind":"gauge","source":"cpu"}]}';
 const HIDE_PANEL = '{"type":"hide_panel"}';

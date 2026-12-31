@@ -640,7 +640,7 @@ async fn the_conversations_page_and_one_of_them_open_and_nothing_is_said() {
     menu.tap(MenuTap::Conversation(7)).await;
     assert!(matches!(
         menu.shown().await,
-        ToOrb::ConversationRefused { id: 7, .. }
+        ToOrb::ConversationRefused { id: Some(7), .. }
     ));
     assert!(menu.said.try_recv().is_err());
 }

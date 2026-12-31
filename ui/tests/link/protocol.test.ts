@@ -44,6 +44,8 @@ test.each([
   [{ type: 'continue_conversation', id: 41 }, '{"type":"continue_conversation","id":41}'],
   [{ type: 'delete_conversation', id: 41 }, '{"type":"delete_conversation","id":41}'],
   [{ type: 'restore_conversation', id: 41 }, '{"type":"restore_conversation","id":41}'],
+  [{ type: 'delete_all_conversations' }, '{"type":"delete_all_conversations"}'],
+  [{ type: 'restore_all_conversations' }, '{"type":"restore_all_conversations"}'],
   [{ type: 'forget_fact', id: 16 }, '{"type":"forget_fact","id":16}'],
   [{ type: 'restore_fact', id: 16 }, '{"type":"restore_fact","id":16}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
@@ -1031,21 +1033,24 @@ describe('a search', () => {
 describe('the conversations', () => {
   // The lines of `conversations_panel_tests.rs`, word for word: the contract with Jarvis.
   const LIST =
-    '{"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"has_more":false}';
+    '{"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"total":118}';
   const OPENED =
     '{"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."},{"replied":"Your timer is up, sir."},{"asked":"are you there"}],"has_more":true}';
-  const AFTER_A_DELETE = '{"type":"show_conversations","conversations":[],"has_more":false,"removed":{"id":41,"title":"what should i pack for korea"}}';
+  const AFTER_A_DELETE = '{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"one","id":41,"title":"what should i pack for korea"}}';
+  const AFTER_ALL = '{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"all","count":118}}';
   const REFUSED = '{"type":"conversation_refused","id":41,"reason":"That conversation is gone."}';
+  const ALL_REFUSED = '{"type":"conversation_refused","reason":"I cannot save that right now."}';
 
   test('the lines Jarvis writes parse', () => {
     expect(parseToOrb(LIST)).toEqual({
       type: 'show_conversations',
-      panel: { conversations: [{ id: 41, title: 'what should i pack for korea', day: 'Yesterday', time: '9:12 PM', isPresent: false }], hasMore: false, removed: null },
+      panel: { conversations: [{ id: 41, title: 'what should i pack for korea', day: 'Yesterday', time: '9:12 PM', isPresent: false }], total: 118, removed: null },
     });
     expect(parseToOrb(AFTER_A_DELETE)).toEqual({
       type: 'show_conversations',
-      panel: { conversations: [], hasMore: false, removed: { id: 41, title: 'what should i pack for korea' } },
+      panel: { conversations: [], total: 0, removed: { kind: 'one', id: 41, title: 'what should i pack for korea' } },
     });
+    expect(parseToOrb(AFTER_ALL)).toEqual({ type: 'show_conversations', panel: { conversations: [], total: 0, removed: { kind: 'all', count: 118 } } });
     expect(parseToOrb(OPENED)).toEqual({
       type: 'show_conversation',
       conversation: {
@@ -1059,6 +1064,7 @@ describe('the conversations', () => {
       },
     });
     expect(parseToOrb(REFUSED)).toEqual({ type: 'conversation_refused', id: 41, reason: 'That conversation is gone.' });
+    expect(parseToOrb(ALL_REFUSED)).toEqual({ type: 'conversation_refused', id: null, reason: 'I cannot save that right now.' });
   });
 
   // Each replaces the first match in its line.
@@ -1067,9 +1073,19 @@ describe('the conversations', () => {
     [LIST, '"title":"what should i pack for korea",', ''],
     [LIST, '"present":false', '"present":0'],
     [LIST, '"day"', '"x":1,"day"'],
-    [LIST, '"has_more":false', '"has_more":null'],
+    [LIST, '"total":118', '"total":null'],
+    [LIST, '"total":118', '"total":1.5'],
+    [LIST, '"total":118', '"total":118,"has_more":true'],
+    [LIST, ',"total":118', ''],
     [LIST, '{"id"', 'null,{"id"'],
-    [AFTER_A_DELETE, '{"id":41,"title":"what should i pack for korea"}', 'null'],
+    [AFTER_A_DELETE, '{"kind":"one","id":41,"title":"what should i pack for korea"}', 'null'],
+    [AFTER_A_DELETE, '"kind":"one",', ''],
+    [AFTER_A_DELETE, '"kind":"one"', '"kind":"all"'],
+    [AFTER_ALL, '"kind":"all"', '"kind":"one"'],
+    [AFTER_ALL, '"kind":"all"', '"kind":"some"'],
+    [AFTER_ALL, '"count":118', '"count":-1'],
+    [AFTER_ALL, '"count":118', '"count":118,"id":41'],
+    [AFTER_ALL, ',"count":118', ''],
     [AFTER_A_DELETE, '"id":41,', ''],
     [AFTER_A_DELETE, '"id":41', '"x":1,"id":41'],
     [OPENED, '"id":41', '"id":"41"'],
@@ -1077,7 +1093,10 @@ describe('the conversations', () => {
     [OPENED, '"replied":"A warm coat, sir."', '"replied":1'],
     [OPENED, '"asked"', '"x":1,"asked"'],
     [OPENED, ',"has_more":true', ''],
-    [REFUSED, '"id":41,', ''],
+    [REFUSED, '"id":41', '"id":null'],
+    [REFUSED, '"id":41', '"id":"41"'],
+    [ALL_REFUSED, '"reason"', '"x":1,"reason"'],
+    [ALL_REFUSED, ',"reason":"I cannot save that right now."', ''],
     [REFUSED, '"That conversation is gone."', 'null'],
   ])('%s with %s replaced by %s is ignored', (line, from, to) => {
     const changed = line.replace(from, to);
@@ -1087,7 +1106,7 @@ describe('the conversations', () => {
 
   const text = (count: number) => '🍎'.repeat(count);
   const row = (changes: object = {}) => ({ id: 1, title: 'x', day: 'Today', time: '1:30 PM', present: false, ...changes });
-  const list = (rows: readonly object[], changes: object = {}) => JSON.stringify({ type: 'show_conversations', conversations: rows, has_more: true, ...changes });
+  const list = (rows: readonly object[], changes: object = {}) => JSON.stringify({ type: 'show_conversations', conversations: rows, total: rows.length, ...changes });
   const opened = (exchanges: readonly object[]) => JSON.stringify({ type: 'show_conversation', id: 1, exchanges, has_more: true });
   const refused = (reason: string) => JSON.stringify({ type: 'conversation_refused', id: 1, reason });
   const many = (count: number, one: object) => Array.from({ length: count }, () => one);
@@ -1098,8 +1117,16 @@ describe('the conversations', () => {
     ['51 conversations', list(many(51, row())), false],
     ['a title of 120', list([row(), row({ title: text(120) })]), true],
     ['a title of 121', list([row(), row({ title: text(121) })]), false],
-    ['a removed title of 120', list([], { removed: { id: 1, title: text(120) } }), true],
-    ['a removed title of 121', list([], { removed: { id: 1, title: text(121) } }), false],
+    ['a total of the 2 that are sent', list([row(), row()], { total: 2 }), true],
+    ['a total of 1 with 2 sent', list([row(), row()], { total: 1 }), false],
+    ['the highest total', list([], { total: 4_294_967_295 }), true],
+    ['a total over it', list([], { total: 4_294_967_296 }), false],
+    ['1 removed at once', list([], { removed: { kind: 'all', count: 1 } }), true],
+    ['0 removed at once', list([], { removed: { kind: 'all', count: 0 } }), false],
+    ['the highest count', list([], { removed: { kind: 'all', count: 4_294_967_295 } }), true],
+    ['a count over it', list([], { removed: { kind: 'all', count: 4_294_967_296 } }), false],
+    ['a removed title of 120', list([], { removed: { kind: 'one', id: 1, title: text(120) } }), true],
+    ['a removed title of 121', list([], { removed: { kind: 'one', id: 1, title: text(121) } }), false],
     ['a day of 40', list([row({ day: text(40) })]), true],
     ['a day of 41', list([row({ day: text(41) })]), false],
     ['a time of 40', list([row({ time: text(40) })]), true],

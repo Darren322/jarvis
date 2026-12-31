@@ -2,7 +2,7 @@
  * The other end of the link for the preview of the menu (panel-touch 02): from
  * the home screen or the Dashboard it opens what is asked for, with little in
  * it. What it still reads is dropped by the next tap, as Jarvis does. Its
- * conversations can be carried on, deleted and put back.
+ * conversations can be carried on, deleted and put back, also both at once.
  */
 import type { SocketLike } from '../link/link';
 import type { FromOrb, MenuPanel, Timer } from '../link/protocol';
@@ -36,7 +36,10 @@ const PANELS: Readonly<Record<Exclude<MenuPanel, 'conversations'>, object>> = {
   alerts: { type: 'show_alerts', alerts: [], has_more: false },
 };
 
-type ConversationChange = Extract<FromOrb, { type: 'continue_conversation' | 'delete_conversation' | 'restore_conversation' }>;
+const CHANGES = ['continue_conversation', 'delete_conversation', 'restore_conversation', 'delete_all_conversations', 'restore_all_conversations'] as const;
+type ConversationChange = Extract<FromOrb, { type: (typeof CHANGES)[number] }>;
+
+const isChange = (message: FromOrb): message is ConversationChange => (CHANGES as readonly string[]).includes(message.type);
 
 export class PretendMenu implements SocketLike {
   onopen: ((event: Event) => void) | null = null;
@@ -46,8 +49,10 @@ export class PretendMenu implements SocketLike {
   readonly #answers: Answers;
   #reading: ReturnType<typeof setTimeout> | undefined;
   #conversations = CONVERSATIONS;
-  /** The conversation deleted last. */
-  #removed: number | null = null;
+  /** The list before the last delete. */
+  #before = CONVERSATIONS;
+  /** What was deleted last, as the wire has it. */
+  #removed: object | null = null;
 
   constructor(first: MenuPanel | null, timers: readonly Timer[], answers: Answers) {
     this.#answers = answers;
@@ -78,10 +83,7 @@ export class PretendMenu implements SocketLike {
           : { type: 'show_conversation', id, exchanges: EXCHANGES, has_more: false };
       this.#reading = setTimeout(() => this.#tell(answer), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
     }
-    if (
-      (message.type === 'continue_conversation' || message.type === 'delete_conversation' || message.type === 'restore_conversation') &&
-      this.#answers !== 'never'
-    ) {
+    if (isChange(message) && this.#answers !== 'never') {
       setTimeout(() => this.#tell(this.#change(message)), this.#answers === 'slow' ? SLOW_ANSWER_MS : ANSWER_MS);
     }
   }
@@ -92,24 +94,37 @@ export class PretendMenu implements SocketLike {
     if (panel !== 'conversations') {
       return PANELS[panel];
     }
-    const removed = CONVERSATIONS.find(({ id }) => id === this.#removed);
     return {
       type: 'show_conversations',
       conversations: this.#conversations,
-      has_more: false,
-      ...(removed === undefined ? {} : { removed: { id: removed.id, title: removed.title } }),
+      total: this.#conversations.length,
+      ...(this.#removed === null ? {} : { removed: this.#removed }),
     };
   }
 
-  #change({ type, id }: ConversationChange): object {
+  #change(message: ConversationChange): object {
     if (this.#answers === 'no') {
-      return { type: 'conversation_refused', id, reason: 'I cannot save that right now.' };
+      return { type: 'conversation_refused', ...('id' in message ? { id: message.id } : {}), reason: 'I cannot save that right now.' };
     }
-    if (type === 'continue_conversation') {
-      return { type: 'hide_panel' };
+    switch (message.type) {
+      case 'continue_conversation':
+        return { type: 'hide_panel' };
+      case 'delete_conversation':
+        this.#removed = { kind: 'one', id: message.id, title: CONVERSATIONS.find(({ id }) => id === message.id)?.title ?? '' };
+        this.#before = this.#conversations;
+        this.#conversations = this.#conversations.filter(({ id }) => id !== message.id);
+        break;
+      case 'delete_all_conversations':
+        this.#removed = { kind: 'all', count: this.#conversations.length };
+        this.#before = this.#conversations;
+        this.#conversations = [];
+        break;
+      case 'restore_conversation':
+      case 'restore_all_conversations':
+        this.#removed = null;
+        this.#conversations = this.#before;
+        break;
     }
-    this.#removed = type === 'delete_conversation' ? id : null;
-    this.#conversations = CONVERSATIONS.filter((conversation) => conversation.id !== this.#removed);
     return this.#panel('conversations');
   }
 

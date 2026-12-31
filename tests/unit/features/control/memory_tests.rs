@@ -693,7 +693,7 @@ async fn what_a_listing_showed_of_a_deleted_conversation_is_not_forgotten() {
     assert!(says(&notices, "nothing was forgotten"), "{notices:?}");
     assert!(
         repository
-            .restore_conversation(deleted)
+            .restore_conversations(vec![deleted])
             .await
             .expect("back")
     );

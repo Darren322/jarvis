@@ -2,7 +2,7 @@
 //! the real page and its service beside it. Registered by `repl_tests.rs`, whose
 //! harness it uses.
 
-use orb_protocol::{FromOrb, ToOrb};
+use orb_protocol::{FromOrb, RemovedConversations, ToOrb};
 use rig_core::message::ToolChoice;
 use tokio::sync::watch;
 
@@ -10,7 +10,8 @@ use super::continue_conversation::{assert_holds, seed_conversation, sessions_of_
 use super::new_conversation::HeardSpeech;
 use super::*;
 use crate::features::control::{
-    ConversationPress, ConversationTouch, NewConversation, serve_conversations, show_conversations,
+    ConversationPress, ConversationTouch, NewConversation, delete_all_channel, serve_conversations,
+    show_conversations,
 };
 use crate::features::panel::{PANEL_TIMEOUT, channel};
 use crate::interfaces::orb::OrbHandle;
@@ -23,30 +24,33 @@ const NO_NEW_ONE: &str = "CREATE TRIGGER full BEFORE INSERT ON sessions
      BEGIN SELECT RAISE(ABORT, 'full'); END;";
 
 /// The screen with the page on it.
-struct Page {
+pub(super) struct Page {
     tap: mpsc::Sender<Tap>,
     new: mpsc::Sender<NewConversation>,
     /// What reaches the loop.
     press: mpsc::Sender<ConversationPress>,
     /// What the page's service asks of the loop; [`Page::ask_the_loop`] passes it on.
-    asked: mpsc::Receiver<ConversationPress>,
-    touches: mpsc::Sender<ConversationTouch>,
+    pub(super) asked: mpsc::Receiver<ConversationPress>,
+    pub(super) touches: mpsc::Sender<ConversationTouch>,
     sent: mpsc::Receiver<ToOrb>,
     panels: crate::features::panel::PanelHandle,
+    /// How many screens are connected.
+    pub(super) connected: watch::Sender<usize>,
     conversations: ConversationsRepository,
     _events: mpsc::Sender<FromOrb>,
 }
 
 impl Page {
     /// Serves the page of the harness's archive. It shows once it is opened.
-    fn of(harness: &mut Harness) -> (Self, ScreenTaps) {
+    pub(super) fn of(harness: &mut Harness) -> (Self, ScreenTaps) {
         let (panels, inbox) = channel();
         let (to_orb, sent) = mpsc::channel(64);
         let (events, from_orb) = mpsc::channel(16);
+        let (connected, screens) = watch::channel(1);
         let orb = OrbHandle {
             to_orb,
             from_orb,
-            screens: watch::channel(1).1,
+            screens,
         };
         tokio::spawn(async move { match inbox.run(Some(orb), PANEL_TIMEOUT).await {} });
         harness.panels = panels.clone();
@@ -55,9 +59,10 @@ impl Page {
         let (touches, queue) = mpsc::channel(8);
         let (ask, asked) = mpsc::channel(4);
         let (served_panels, served) = (panels.clone(), conversations.clone());
+        let (delete_all, spoken) = delete_all_channel();
         tokio::spawn(async move {
-            let memories = Some(&memories);
-            serve_conversations(queue, &served_panels, Some(&served), memories, ask).await;
+            let (served, memories) = (Some(&served), Some(&memories));
+            serve_conversations(queue, spoken, &served_panels, served, memories, ask).await;
         });
         let (tap, taps) = tap_queue();
         let (new, news) = mpsc::channel(1);
@@ -70,19 +75,21 @@ impl Page {
             touches,
             sent,
             panels,
+            connected,
             conversations,
             _events: events,
         };
-        (page, ScreenTaps::new(taps, news, presses))
+        let taps = ScreenTaps::new(taps, news, presses).with_delete_all(delete_all);
+        (page, taps)
     }
 
-    async fn open(&mut self) {
+    pub(super) async fn open(&mut self) {
         let shown = show_conversations(&self.panels, Some(&self.conversations)).await;
         assert!(shown.is_ok());
         assert!(matches!(self.next().await, ToOrb::ShowConversations(_)));
     }
 
-    async fn next(&mut self) -> ToOrb {
+    pub(super) async fn next(&mut self) -> ToOrb {
         tokio::time::timeout(WAIT, self.sent.recv())
             .await
             .expect("a message in time")
@@ -90,14 +97,17 @@ impl Page {
     }
 
     /// The titles listed, and the one that can be put back.
-    async fn list(&mut self) -> (Vec<String>, Option<String>) {
+    pub(super) async fn list(&mut self) -> (Vec<String>, Option<String>) {
         match self.next().await {
             ToOrb::ShowConversations(page) => (
                 page.conversations()
                     .iter()
                     .map(|row| row.title.clone())
                     .collect(),
-                page.removed().map(|removed| removed.title.clone()),
+                page.removed().map(|removed| match removed {
+                    RemovedConversations::One { title, .. } => title.clone(),
+                    RemovedConversations::All { count } => format!("all {count}"),
+                }),
             ),
             other => panic!("not the list: {other:?}"),
         }
@@ -109,7 +119,7 @@ impl Page {
     }
 
     /// Taps the bin of the present conversation, up to what the loop is asked.
-    async fn tap_bin_of_the_present(&mut self) -> ConversationPress {
+    pub(super) async fn tap_bin_of_the_present(&mut self) -> ConversationPress {
         let present = self.conversations.present().borrow().expect("there is one");
         let id = u64::try_from(present.0).expect("ids are positive");
         self.touches
@@ -122,7 +132,7 @@ impl Page {
             .expect("the page is served")
     }
 
-    fn ask_the_loop(&self, press: ConversationPress) {
+    pub(super) fn ask_the_loop(&self, press: ConversationPress) {
         self.press.try_send(press).expect("there is room");
     }
 }
@@ -277,7 +287,10 @@ async fn continuing_one_that_is_gone_is_answered_on_the_page_and_not_said() {
         let ToOrb::ConversationRefused { id, reason } = page.next().await else {
             panic!("the page is told");
         };
-        assert_eq!((id, reason.as_str()), (999, "That conversation is gone."));
+        assert_eq!(
+            (id, reason.as_str()),
+            (Some(999), "That conversation is gone.")
+        );
         say(user, "next question").await;
     })
     .await;
@@ -397,7 +410,7 @@ async fn when_no_new_one_can_be_started_he_stays_in_the_present_one_and_the_page
         assert_eq!(page.list().await, (vec!["first question".to_owned()], None));
         let refused = page.next().await;
         assert!(
-            matches!(&refused, ToOrb::ConversationRefused { id: 1, reason }
+            matches!(&refused, ToOrb::ConversationRefused { id: Some(1), reason }
                 if reason == "I cannot save that right now."),
             "{refused:?}"
         );

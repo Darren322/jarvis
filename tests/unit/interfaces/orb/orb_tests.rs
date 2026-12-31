@@ -866,6 +866,22 @@ fn a_new_conversation_goes_to_its_own_queue_where_one_may_wait() {
 }
 
 #[test]
+fn a_delete_of_all_and_its_undo_go_to_the_page() {
+    let (inbox, mut queues) = inbox();
+
+    inbox.deliver(FromOrb::DeleteAllConversations {});
+    inbox.deliver(FromOrb::RestoreAllConversations {});
+
+    let touches = [ConversationTouch::DeleteAll, ConversationTouch::RestoreAll];
+    assert_eq!(
+        [(); 2].map(|()| queues.conversations.try_recv()),
+        touches.map(Ok)
+    );
+    assert!(queues.presses.try_recv().is_err());
+    assert!(queues.events.try_recv().is_err());
+}
+
+#[test]
 fn a_delete_and_an_undo_go_to_the_page_and_continue_goes_to_the_loop() {
     let (inbox, mut queues) = inbox();
     // Ids are untrusted: one too large for storage is one that names nothing.

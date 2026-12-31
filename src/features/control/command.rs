@@ -39,6 +39,9 @@ pub(crate) enum Command {
     /// "show my conversations", its fixed variants and `/conversations`: the past
     /// conversations (sessions 02). No model call.
     ShowConversations,
+    /// "delete all our conversations" and its fixed variants: asks, and a yes
+    /// deletes every past conversation (sessions 08). No model call.
+    DeleteAllConversations,
     /// "what can you do" and its fixed variants: two spoken sentences, and the
     /// list of abilities on the screen. No model call.
     Abilities,
@@ -141,9 +144,10 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/summary",         "hear what is left today and what waits for you (\"give me my summary\" works too)"),
     ("/alerts",          "show what I told you by myself (\"what did I miss\" works too)"),
     ("/conversations",   "show our past conversations (\"show my conversations\" works too)"),
+    ("delete all our conversations", "delete every past conversation, after a yes (\"clear all my chats\" works too)"),
     ("/name on|off",     "listen for \"Hey Jarvis\", or stop (\"stop listening for your name\" works too)"),
     ("close it",         "hide the panel on the screen (\"hide that\" works too)"),
-    ("yes / no",         "answer what Jarvis just asked: a timer, or a web search (otherwise sent to the model)"),
+    ("yes / no",         "answer what Jarvis just asked: a timer, a web search, or a delete (otherwise sent to the model)"),
     ("/stop",            "stop speaking"),
     ("/help",            "show this list"),
     ("/exit",            "quit"),
@@ -218,6 +222,9 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if is_conversations_request(trimmed) {
         return Command::ShowConversations;
+    }
+    if is_delete_all_request(trimmed) {
+        return Command::DeleteAllConversations;
     }
     if is_abilities_question(trimmed) {
         return Command::Abilities;
@@ -768,6 +775,56 @@ fn is_conversations_request(trimmed: &str) -> bool {
         .iter()
         .find_map(|lead| request.strip_prefix(lead))
         .is_some_and(|named| CONVERSATIONS_NAMES.contains(&named))
+}
+
+/// How a request to delete every conversation may begin, before one of
+/// [`EVERY_CONVERSATION`].
+const DELETE_LEADS: &[&str] = &["delete ", "clear ", "erase ", "remove "];
+
+/// What all the past conversations are called. "This conversation", "my facts"
+/// and "everything" are none of these.
+const EVERY_CONVERSATION: &[&str] = &[
+    "all conversations",
+    "all my conversations",
+    "all our conversations",
+    "all the conversations",
+    "all of my conversations",
+    "all of our conversations",
+    "all chats",
+    "all my chats",
+    "all our chats",
+    "all the chats",
+    "all of my chats",
+    "all of our chats",
+    "all convos",
+    "all my convos",
+    "all our convos",
+    "all the convos",
+    "chat history",
+    "my chat history",
+    "our chat history",
+    "the chat history",
+    "all chat history",
+    "all my chat history",
+    "conversation history",
+    "my conversation history",
+    "our conversation history",
+    "the conversation history",
+    "all my conversation history",
+];
+
+/// Whether the whole line asks to delete every past conversation. A question
+/// about how to, or one that names which, is left to the model.
+fn is_delete_all_request(trimmed: &str) -> bool {
+    let Some(said) = after_the_name(trimmed) else {
+        return false;
+    };
+    let core = question_core(said);
+    let request = strip_request_prefixes(&core);
+    DELETE_LEADS
+        .iter()
+        .find_map(|lead| request.strip_prefix(lead))
+        .is_some_and(|named| EVERY_CONVERSATION.contains(&named))
 }
 
 /// The whole questions that ask what Jarvis can do.

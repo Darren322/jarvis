@@ -41,7 +41,7 @@ export interface OpenConversationProps {
 }
 
 /** The second tap of a double tap was meant for what stood there before, as a row of the list. */
-const once = (act: () => void) => (event: MouseEvent) => {
+export const once = (act: () => void) => (event: MouseEvent) => {
   if (event.detail < 2) {
     act();
   }

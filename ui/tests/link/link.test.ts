@@ -938,7 +938,7 @@ describe('the alerts', () => {
 
 describe('the conversations', () => {
   const list = (...ids: readonly number[]) =>
-    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: 'hello', day: 'Today', time: '1:30 PM', present: false })), has_more: false });
+    JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: 'hello', day: 'Today', time: '1:30 PM', present: false })), total: ids.length });
   const OPENED = '{"type":"show_conversation","id":1,"exchanges":[{"asked":"hello"}],"has_more":false}';
   const REFUSED = '{"type":"conversation_refused","id":1,"reason":"Gone."}';
   const ASK = '{"type":"open_conversation","id":1}';
@@ -991,7 +991,7 @@ describe('the conversations', () => {
     expect(socket.sent).toEqual([ASK, '{"type":"open_panel","panel":"board"}', ASK]);
   });
 
-  const AFTER = '{"type":"show_conversations","conversations":[{"id":2,"title":"hello","day":"Today","time":"1:30 PM","present":false}],"has_more":false,"removed":{"id":1,"title":"hello"}}';
+  const AFTER = '{"type":"show_conversations","conversations":[{"id":2,"title":"hello","day":"Today","time":"1:30 PM","present":false}],"total":1,"removed":{"kind":"one","id":1,"title":"hello"}}';
 
   test('Continue, the bin and Undo each send one message, and only for what is there', () => {
     const { link, socket } = withConversations();
@@ -1008,6 +1008,21 @@ describe('the conversations', () => {
     expect(socket.sent.slice(1)).toEqual(['continue', 'delete', 'restore'].map((kind) => `{"type":"${kind}_conversation","id":1}`));
     link.closePanel();
     expect(link.continueConversation(1)).toBe(false);
+  });
+
+  test('Delete all and its Undo each send one message, only for what is there, and a refusal without an id is theirs', () => {
+    const { link, socket } = withConversations();
+    const refusal = () => link.conversationsView?.refusal?.reason;
+    expect([link.restoreAllConversations(), link.deleteAllConversations(), link.deleteAllConversations()]).toEqual([false, true, false]);
+    socket.receive('{"type":"conversation_refused","reason":"Not now."}');
+    expect([link.conversationsView?.wish, refusal(), link.deleteAllConversations()]).toEqual([null, 'Not now.', true]);
+    socket.receive('{"type":"show_conversations","conversations":[],"total":0,"removed":{"kind":"all","count":118}}');
+    expect([link.conversationsView?.wish, refusal(), link.deleteAllConversations(), link.restoreAllConversations()]).toEqual([null, undefined, false, true]);
+    socket.receive(list(2, 1));
+    expect([link.conversationsView?.wish, link.conversationsView?.list.total, vi.getTimerCount()]).toEqual([null, 2, 0]);
+    expect(socket.sent).toEqual(['delete', 'delete', 'restore'].map((kind) => `{"type":"${kind}_all_conversations"}`));
+    link.closePanel();
+    expect(link.deleteAllConversations()).toBe(false);
   });
 
   test('a list after a change keeps the wait of the menu and the opening, and the one the menu asked for starts anew', () => {
