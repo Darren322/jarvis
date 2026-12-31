@@ -1,7 +1,7 @@
 # Conversations he can start, find and continue
 
 Status: active
-Resume here: 01 is live since 2026-12-31; Darren tries it by voice and confirms C1 and C2. 02 (the Conversations page) is not written.
+Resume here: 01 is live since 2026-12-31. Darren agreed to C6 to C8 that day. 02 is being built; then 03, 04 and 05, one at a time (04 and 05 both change the schema).
 
 ## Problem Statement
 
@@ -23,10 +23,25 @@ Darren, 2026-12-30, after Jarvis repeated an empty promise from earlier in the s
 | C4 | Continuing one brings back its last exchanges, within the limits the history has today. |
 | C5 | Named sessions belong to `planners`: a planner's plan and its talk are one thing. |
 
+### Settled with Darren on 2026-12-31
+
+He asked for "multiple chat sessions" as in ChatGPT and Claude, and said yes to these three:
+
+| ID | Decision |
+| --- | --- |
+| C6 | **Titles:** Gemma writes them while idle. Until hers is ready the title is his first sentence. |
+| C7 | **After 30 minutes of quiet** a new conversation still starts by itself (fast-memory 09): he can now go back. |
+| C8 | **He can delete a conversation on the page, with an undo.** The facts learned from it stay; those he deletes on the Memory page. |
+
+Proposed by Claude, told to him in the same message: one conversation is open at a time; continuing loads only the last exchanges, as Gemma reads about 58 tokens a second; facts are shared by all conversations.
+
 ## Tickets
 
 | | Ticket | Needs |
 | --- | --- | --- |
 | 01 | [Start a new conversation by voice](issues/01-new-conversation-by-voice.md) | web-search 03 joined (same files) |
-| 02 | The Conversations page, and continuing one. Not written | 01 |
-| 03 | Named sessions. With `planners` 03 | 02 |
+| 02 | [The Conversations page](issues/02-the-conversations-page.md) | 01 |
+| 03 | [Continue a conversation](issues/03-continue-a-conversation.md) | 02 |
+| 04 | [Titles by Gemma](issues/04-titles-by-gemma.md) | 02 |
+| 05 | [Delete a conversation](issues/05-delete-a-conversation.md) | 02 |
+| 06 | Named sessions. With `planners` 03 | 03 |
