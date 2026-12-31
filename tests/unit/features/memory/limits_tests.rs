@@ -115,11 +115,34 @@ fn a_limit_goes_only_with_a_question_it_matters_to() {
         let told = ["Eggs make", "bad knees", "peanuts"].map(|fact| sent.contains(fact));
         assert_eq!(told, expected, "{prompt}");
     }
+}
+
+/// Handed the whole list, Gemma said mayonnaise was not on it (2026-12-31).
+#[test]
+fn a_question_that_names_a_thing_to_avoid_is_told_that_very_thing() {
+    let limits = [limit(
+        "eggs make me sick.",
+        &["mayonnaise", "satay sauce", "cakes"],
+        &["eat"],
+    )];
+    let told = |prompt: &str| with_limits(prompt, &limits).unwrap_or_default();
+    for (prompt, named) in [
+        ("Is mayonnaise okay for me?", "mayonnaise is"),
+        ("Is mayo okay for me?", "mayonnaise is"),
+        ("Can I have satay?", "satay sauce is"),
+        ("Mayonnaise or a cake?", "mayonnaise and cakes are"),
+    ] {
+        assert_eq!(
+            told(prompt),
+            format!(
+                "(The user told you: eggs make me sick. So {named} not okay for the user. Say so.)\n{prompt}"
+            )
+        );
+    }
+    // Nothing on the list is named, so she has to judge.
     assert_eq!(
-        with_limits("Is mayonnaise bad?", &limits).as_deref(),
-        Some(
-            "(Saved fact: Eggs make me sick. Avoid: mayonnaise, pancakes. Answer with it in mind.)\nIs mayonnaise bad?"
-        )
+        told("Can I have kaya toast?"),
+        "(Saved fact: eggs make me sick. Avoid: mayonnaise, satay sauce, cakes. Answer with it in mind.)\nCan I have kaya toast?"
     );
 }
 
