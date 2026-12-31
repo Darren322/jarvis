@@ -12,8 +12,8 @@ Traces to: C10
 2. A summary of what a cut drops, written by Gemma while idle and kept in front of the newest exchanges.
 
 ## Rules
-- The fixed start of a request was 2,792 tokens on 2026-12-31, of the 5,120 a slot has. Work out the budget again (fast-memory 08) before any limit moves, with a web search and recalled memories in the same request.
-- A bigger window for Gemma is a separate decision for Darren: it takes memory on the 16 GB Pi.
+- The fixed start of a request was 2,792 tokens on 2026-12-31, of the 8,192 a slot has since that day (5,120 before). Work out the budget again (fast-memory 08) before any limit moves, with a web search and recalled memories in the same request.
+- A run stops after 30 s (`RUN_DEADLINE`). A history that is not in Gemma's cache must be read within that, or he gets a time-out: at 36 to 58 tokens a second that is 1,100 to 1,700 tokens. So the wait, not the window, is now what limits it.
 - The summary is model text: untrusted, never saved as a memory or a fact, and erased with its conversation. What he made Jarvis forget must not stay in it.
 - It changes the start of the conversation, so it is written and warmed up only while he is quiet. A prompt drops the run.
 - It is used when an old conversation is continued too.

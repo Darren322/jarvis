@@ -43,11 +43,13 @@ Things that went wrong with the wrapper on 2026-11-15:
 
 | Port | What | Started as |
 | --- | --- | --- |
-| 8080 | Gemma (`unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL`) | `llama-server ... -t 4 -c 10240 --parallel 2 -b 512 -ub 128 --jinja --temp 0 --reasoning off`; 2 slots of 5,120 tokens each (with an explicit `--parallel` the context is divided between the slots). Changed 2026-11-21 from `-c 8192` (2 slots of 4,096) at Darren's request, because the tools grew (jarvis-ui 12); the previous unit file is `~/jarvis-gemma.service.bak-2026-11-21`. Changed 2026-11-15 from `-c 2048` with 4 automatic slots (`~/jarvis-gemma.service.bak-2026-11-15`) |
+| 8080 | Gemma (`unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL`) | `llama-server ... -t 4 -c 16384 --parallel 2 -b 512 -ub 128 --jinja --temp 0 --reasoning off`; 2 slots of 8,192 tokens each (with an explicit `--parallel` the context is divided between the slots). Changed 2026-12-31 from `-c 10240` (2 slots of 5,120) with Darren's yes; the previous unit file is `~/jarvis-gemma.service.bak-2026-12-31`. Changed 2026-11-21 from `-c 8192` (2 slots of 4,096) at Darren's request, because the tools grew (jarvis-ui 12); the previous unit file is `~/jarvis-gemma.service.bak-2026-11-21`. Changed 2026-11-15 from `-c 2048` with 4 automatic slots (`~/jarvis-gemma.service.bak-2026-11-15`) |
 | 8081 | BGE embeddings (`bge-small-en-v1.5`) | `llama-server --embedding --ctx-size 512 --parallel 1` |
 | 8082 | Speech-to-text (`whisper-medium` on the Hailo-10H) | `scripts/stt/jarvis-stt.service` |
 
 Read-only endpoints that change nothing: `curl localhost:8080/props`, `curl localhost:8080/slots`, each server's `/health`.
+
+After a restart of the Gemma server its cache is empty, and Jarvis's first question timed out on 2026-12-31 (30 s limit, 2,800 tokens to read). Ask one throwaway question with `bench_first_text.py --empty` until it answers in about half a second. The server also keeps old prompts in memory, up to 8 GiB by default (`--cache-ram`): after 40 days it held 13 GB, and 5.5 GB after the restart. On 2026-12-31 it read one prompt of 7,116 tokens in 199 s, about 36 a second.
 
 Measured: Gemma reads about 58 prompt tokens a second, so every 58 uncached tokens cost a second before the first word. Speech-to-text takes about 2.0 s for a 2 s clip.
 
