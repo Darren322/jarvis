@@ -147,6 +147,33 @@ const KINDS: &[&str] = &[
     "sauce", "dressing", "soup", "curry", "noodles", "salad", "stew", "bars",
 ];
 
+/// Words that alone are no name: "pad thai" is not "Thai curry".
+const NO_NAMES: &[&str] = &[
+    "thai",
+    "indian",
+    "chinese",
+    "japanese",
+    "korean",
+    "malay",
+    "vietnamese",
+    "african",
+    "mexican",
+    "italian",
+    "french",
+    "greek",
+    "red",
+    "green",
+    "yellow",
+    "white",
+    "black",
+    "brown",
+    "hot",
+    "sweet",
+    "fresh",
+    "fried",
+    "creamy",
+];
+
 /// Whether a fact may be sent to a cloud model, alone: it is about him, names nobody,
 /// and holds nothing of money, codes or where he can be reached. In doubt it is not,
 /// and then it is only a fact.
@@ -332,7 +359,12 @@ fn told(asked: &str, fact: &str, note: &LimitNote) -> Option<String> {
 fn names(asked: &str, name: &str) -> bool {
     let name = words(name);
     let name = match name.as_slice() {
-        [name @ .., kind] if !name.is_empty() && KINDS.contains(&kind.as_str()) => name.join(" "),
+        [name @ .., kind]
+            if KINDS.contains(&kind.as_str())
+                && !name.iter().all(|word| NO_NAMES.contains(&word.as_str())) =>
+        {
+            name.join(" ")
+        }
         whole => whole.join(" "),
     };
     let one = name.strip_suffix('s').unwrap_or(&name);

@@ -154,12 +154,20 @@ fn he_warns_himself_only_of_what_the_question_names() {
     let limits = [
         limit("Eggs make me sick.", &["mayonnaise", "cakes"], &["eat"]),
         limit("I'm vegan", &["mayonnaise"], &["food"]),
+        limit(
+            "Peanuts",
+            &["pad thai", "Thai curry", "red curry"],
+            &["eat"],
+        ),
         limit("I have bad knees", &["running"], &["exercise"]),
     ];
     for (prompt, named) in [
         ("Is mayo okay for me?", Some("mayonnaise is")),
         ("Is mayonnaise bad?", Some("mayonnaise is")),
         ("Mayonnaise or a cake?", Some("mayonnaise and cakes are")),
+        ("Should I order the pad thai?", Some("pad thai is")),
+        ("Can I have a Thai curry?", Some("Thai curry is")),
+        ("Can I have a red apple?", None),
         ("Is running good for me?", Some("running is")),
         ("Is the timer still running?", None),
         ("What should I eat tonight?", None),
