@@ -6,11 +6,11 @@ use crate::features::memory::MAX_CONTEXT_DOCUMENTS;
 use crate::storage::{EarlierExchange, MAX_RECALLED_SOURCES, SourceId};
 
 /// The most exchanges the history holds. One more starts a trim.
-const MAX_EXCHANGES: usize = 12;
+const MAX_EXCHANGES: usize = 20;
 /// The exchanges a trim leaves. Cutting back this far, instead of dropping one
 /// exchange a turn, keeps the start of the conversation unchanged for the next
 /// `MAX_EXCHANGES - TRIMMED_EXCHANGES` turns, so the model's prompt cache holds.
-const TRIMMED_EXCHANGES: usize = 6;
+const TRIMMED_EXCHANGES: usize = 10;
 /// The most serialized history the model's context has room for (see fast-memory
 /// ticket 08 for the budget). One byte more starts a trim.
 const MAX_HISTORY_BYTES: usize = 6 * 1024;

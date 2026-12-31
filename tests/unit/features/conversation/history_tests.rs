@@ -401,8 +401,8 @@ fn a_long_conversation_comes_back_cut_in_whole_exchanges() {
 
     let kept = prompts(&cut);
     assert_eq!(kept.len(), TRIMMED_EXCHANGES);
-    assert_eq!(kept.first(), Some(&Message::user("question 8")));
-    assert_eq!(kept.last(), Some(&Message::user("question 13")));
+    assert_eq!(kept.first(), Some(&Message::user("question 12")));
+    assert_eq!(kept.last(), Some(&Message::user("question 21")));
     assert_eq!(cut.stored_messages().len(), 2 * TRIMMED_EXCHANGES);
 }
 

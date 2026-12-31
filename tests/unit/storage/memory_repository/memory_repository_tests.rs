@@ -573,7 +573,7 @@ async fn embeddings_must_have_exactly_384_dimensions() {
 }
 
 #[tokio::test]
-async fn a_turn_may_depend_on_at_most_32_recalled_sources() {
+async fn a_turn_may_depend_on_at_most_40_recalled_sources() {
     let fixture = Fixture::open("dependency-boundary").await;
     let mut sources = Vec::new();
     for index in 0..=super::MAX_RECALLED_SOURCES {
@@ -583,7 +583,7 @@ async fn a_turn_may_depend_on_at_most_32_recalled_sources() {
                 .await,
         );
     }
-    assert_eq!(sources.len(), 33);
+    assert_eq!(sources.len(), 41);
 
     let at_limit = fixture
         .archive
@@ -591,7 +591,7 @@ async fn a_turn_may_depend_on_at_most_32_recalled_sources() {
             "q",
             ArchiveOutcome::Completed("a".to_owned()),
             MemoryEligibility::Eligible,
-            &sources[..32],
+            &sources[..40],
             None,
         )
         .await

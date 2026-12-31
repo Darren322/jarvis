@@ -931,7 +931,7 @@ async fn let_background_tasks_run() {
 #[tokio::test]
 async fn a_turn_that_trims_the_history_starts_a_warm_up_and_the_next_model_run_stops_it() {
     // `MAX_EXCHANGES` in `features/conversation/history.rs`.
-    const UPPER: usize = 12;
+    const UPPER: usize = 20;
     let trimming_turn = UPPER + 1;
     let model = WarmupCountingModel {
         answers: MockCompletionModel::from_stream_turns(

@@ -696,8 +696,8 @@ async fn only_a_search_that_cannot_run_warns_that_memory_is_unavailable() {
 #[tokio::test]
 async fn requests_between_trims_share_their_history_and_a_trim_hands_back_the_warm_up() {
     // `MAX_EXCHANGES` and `TRIMMED_EXCHANGES` in `history.rs`.
-    const UPPER: usize = 12;
-    const LOWER: usize = 6;
+    const UPPER: usize = 20;
+    const LOWER: usize = 10;
     let trimming_turn = UPPER + 1;
     // One scripted answer per turn, one for the warm-up, and one turn after it.
     let model = MockCompletionModel::from_stream_turns(
@@ -750,8 +750,8 @@ async fn requests_between_trims_share_their_history_and_a_trim_hands_back_the_wa
     let warm = &requests[trimming_turn].chat_history;
     let next = &requests[trimming_turn + 1].chat_history;
     assert_eq!(warm.len(), 2 * LOWER - 1);
-    assert_eq!(warm.first(), Some(&user_message("question 8")));
-    assert_eq!(warm.last(), Some(&user_message("question 13")));
+    assert_eq!(warm.first(), Some(&user_message("question 12")));
+    assert_eq!(warm.last(), Some(&user_message("question 21")));
     assert_eq!(next.len(), 2 * LOWER + 1);
     assert_eq!(next[..warm.len()], warm[..]);
     assert_eq!(next.last(), Some(&user_message("question after")));
@@ -873,7 +873,7 @@ async fn a_failed_facts_read_warns_and_the_turn_goes_out_without_facts() {
 
 #[tokio::test]
 async fn a_trim_warm_up_carries_the_facts_the_next_request_starts_with() {
-    const UPPER: usize = 12;
+    const UPPER: usize = 20;
     let trimming_turn = UPPER + 1;
     let (assistant, model) = mock_assistant(trimming_turn + 2);
     let path = archive_path();
@@ -1142,7 +1142,7 @@ async fn a_cloud_turn_that_trims_the_history_hands_back_the_warm_up() {
     // `MAX_EXCHANGES` in `history.rs`.
     let (mut session, path) = open_session().await;
 
-    for number in 1..=13 {
+    for number in 1..=21 {
         let turn = session
             .record_cloud_turn(
                 &format!("question {number}"),
@@ -1151,7 +1151,7 @@ async fn a_cloud_turn_that_trims_the_history_hands_back_the_warm_up() {
             )
             .await;
 
-        assert_eq!(turn.cache_warmup.is_some(), number == 13, "turn {number}");
+        assert_eq!(turn.cache_warmup.is_some(), number == 21, "turn {number}");
     }
     remove_archive(&path);
 }
@@ -1960,7 +1960,7 @@ async fn a_deleted_fact_is_out_of_the_next_request_and_a_restored_one_is_back() 
 #[tokio::test]
 async fn a_fact_deleted_while_a_turn_runs_is_not_sent_ahead_after_it() {
     // `MAX_EXCHANGES` in `history.rs`: one turn more trims.
-    let trimming_turn = 13;
+    let trimming_turn = 21;
     let (assistant, model) = mock_assistant(trimming_turn + 1);
     let path = archive_path();
     let mut session = ConversationSession::new(path.clone());
@@ -1990,7 +1990,7 @@ async fn a_fact_deleted_while_a_turn_runs_is_not_sent_ahead_after_it() {
             RecallMode::Skip,
             ToolUse::Offered,
             &panels,
-            "question 13",
+            "question 21",
             deltas
         ),
         delete
