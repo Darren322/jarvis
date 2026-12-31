@@ -1,6 +1,7 @@
 use orb_protocol::PanelName;
 
-use crate::storage::{FactId, MemoryId};
+use crate::features::conversation::WhichConversation;
+use crate::storage::{FactId, MemoryId, SessionId};
 
 use super::{
     CODE_USAGE, COMMANDS, Command, MemoryCommand, REMEMBER_USAGE, after_the_name, from_the_name,
@@ -702,6 +703,64 @@ fn only_a_whole_sentence_starts_a_new_conversation() {
         assert_eq!(
             parse(line.to_owned()),
             Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}
+
+/// Sessions 03.
+#[test]
+fn only_a_whole_sentence_goes_back_to_the_last_conversation() {
+    let last = Command::Continue(WhichConversation::Last);
+    for line in [
+        "/continue",
+        "go back to our last conversation",
+        "Continue our last conversation.",
+        "Go back to the last conversation!",
+        "Jarvis, go back to our last conversation.",
+        "Hey Jarvis, continue our last conversation, please.",
+        "Can you go back to our last conversation?",
+        "Let's go back to our last conversation.",
+        "Lets continue our previous conversation.",
+        "Resume the last conversation.",
+        "Return to my last conversation",
+        "Carry on with our last chat.",
+        "Go back to my last chat.",
+        "Continue my previous conversation.",
+        "Continue the previous chat.",
+        "Continue the previous conversation again.",
+    ] {
+        assert_eq!(parse(line.to_owned()), last, "{line}");
+    }
+    for line in [
+        "Go back to the last conversation about Korea",
+        "Continue our last conversation about the trip.",
+        "What was our last conversation about?",
+        "Don't go back to our last conversation.",
+        "Should we continue our last conversation?",
+        "continue",
+        "go back",
+        "our last conversation",
+        "Continue the conversation",
+        "Continued our last conversation",
+    ] {
+        assert_eq!(
+            parse(line.to_owned()),
+            Command::Prompt(line.to_owned()),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_conversation_is_chosen_by_its_number() {
+    assert_eq!(
+        parse("/continue 12".to_owned()),
+        Command::Continue(WhichConversation::Chosen(SessionId(12)))
+    );
+    for line in ["/continue twelve", "/continue 1 2"] {
+        assert!(
+            matches!(parse(line.to_owned()), Command::Usage(_)),
             "{line}"
         );
     }

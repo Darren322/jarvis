@@ -17,7 +17,7 @@ use super::{
 // and a cloned connection handle, while this module owns archive transactions.
 #[derive(Clone)]
 pub(crate) struct ConversationArchive {
-    connection: Connection,
+    pub(super) connection: Connection,
     session_id: i64,
     /// Shared by every facts repository, across sessions.
     facts_changed: watch::Sender<()>,
@@ -155,6 +155,19 @@ impl ConversationArchive {
             facts_changed: self.facts_changed.clone(),
             present: self.present.clone(),
         })
+    }
+
+    /// The same archive, appending to `session`, which
+    /// [`past_conversation`](Self::past_conversation) has found. It is the present
+    /// one from here on.
+    pub(crate) fn in_session(&self, session: SessionId) -> Self {
+        self.present.send_replace(Some(session));
+        Self {
+            connection: self.connection.clone(),
+            session_id: session.0,
+            facts_changed: self.facts_changed.clone(),
+            present: self.present.clone(),
+        }
     }
 
     /// Archives a successful turn and links it to the bounded, SQLite-hydrated

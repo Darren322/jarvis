@@ -35,9 +35,15 @@ use crate::{
     storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
 };
 
-use super::{ConversationSession, ConversationTurn, merge_source_dependencies};
+use super::{
+    ConversationSession, ConversationTurn, Resumed, WhichConversation, merge_source_dependencies,
+    without_searched_again,
+};
 use crate::features::assistant::ToolUse;
 use crate::features::conversation::ConversationTitler;
+use crate::storage::{EarlierExchange, SessionId, SourceId};
+use crate::tools::web_search::WebSearchTool;
+use rig_agent::tool::Tool;
 
 impl ConversationSession {
     /// Drives the production `respond_stream` path with no memory and no search,
@@ -2003,5 +2009,258 @@ async fn a_fact_deleted_while_a_turn_runs_is_not_sent_ahead_after_it() {
     assert!(!sent(trimming_turn).contains("weak"), "the warm-up");
 
     drop(session);
+    remove_archive(&path);
+}
+
+// ---- going back to a conversation (sessions 03) ----------------------------------------
+
+const OVER_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// A session with one earlier conversation of `said`, and a new one going on.
+async fn with_an_earlier_conversation(
+    assistant: &Assistant,
+    said: &[&str],
+) -> (ConversationSession, PathBuf, SessionId) {
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    session.reset().await.expect("the archive opens");
+    for prompt in said {
+        session.respond(assistant, prompt).await;
+    }
+    let earlier = session.archive.as_ref().expect("open").session_id();
+    session.reset().await.expect("a new session");
+    (session, path, earlier)
+}
+
+/// The words and the session of every archived turn.
+fn turns_of(path: &std::path::Path) -> Vec<(String, i64)> {
+    let connection = Connection::open(path).expect("the archive opens");
+    let mut statement = connection
+        .prepare("SELECT user_text, session_id FROM turns ORDER BY id")
+        .expect("prepared");
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("queried")
+        .collect::<rusqlite::Result<_>>()
+        .expect("read")
+}
+
+fn last_request(model: &MockCompletionModel) -> Vec<Message> {
+    let requests = model.requests();
+    let request = requests.last().expect("a request");
+    request.chat_history.to_vec()
+}
+
+#[tokio::test]
+async fn going_back_brings_the_old_exchanges_and_the_next_turn_lands_there() {
+    let (assistant, model) = mock_assistant(4);
+    let (mut session, path, earlier) =
+        with_an_earlier_conversation(&assistant, &["old question"]).await;
+
+    let back = session
+        .resume(WhichConversation::Last, OVER_AFTER)
+        .await
+        .expect("readable");
+    let Resumed::Back {
+        title,
+        cache_warmup,
+    } = back
+    else {
+        panic!("it went back");
+    };
+    assert_eq!(title, None);
+    assistant
+        .warm_cache(cache_warmup)
+        .await
+        .expect("the scripted warm-up succeeds");
+    let warmed = last_request(&model);
+    session.respond(&assistant, "new question").await;
+
+    assert_eq!(warmed, [user_message("old question")]);
+    assert_eq!(last_request(&model)[..warmed.len()], warmed[..]);
+    let sent = format!("{:?}", last_request(&model));
+    assert!(sent.contains("old question"), "{sent}");
+    assert!(sent.contains("answer 1"), "{sent}");
+    assert_eq!(last_request(&model).len(), 3);
+    assert_eq!(
+        turns_of(&path),
+        [
+            ("old question".to_owned(), earlier.0),
+            ("new question".to_owned(), earlier.0),
+        ]
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn going_back_to_the_one_going_on_changes_nothing() {
+    let (assistant, _model) = mock_assistant(2);
+    let (mut session, path, _earlier) =
+        with_an_earlier_conversation(&assistant, &["old question"]).await;
+    session.respond(&assistant, "present question").await;
+    let present = session.archive.as_ref().expect("open").session_id();
+    let before = session.history.stored_messages();
+
+    let back = session
+        .resume(WhichConversation::Chosen(present), OVER_AFTER)
+        .await
+        .expect("readable");
+
+    assert!(matches!(back, Resumed::AlreadyThere));
+    assert_eq!(session.history.stored_messages(), before);
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn an_unknown_conversation_and_an_unreadable_one_change_nothing() {
+    let (assistant, _model) = mock_assistant(3);
+    let (mut session, path, _earlier) =
+        with_an_earlier_conversation(&assistant, &["old question"]).await;
+    session.respond(&assistant, "present question").await;
+    let present = session.archive.as_ref().expect("open").session_id();
+    let before = session.history.stored_messages();
+
+    let unknown = WhichConversation::Chosen(SessionId(9_999));
+    let back = session.resume(unknown, OVER_AFTER).await;
+    assert!(matches!(back, Ok(Resumed::NotFound)));
+
+    Connection::open(&path)
+        .expect("the archive opens")
+        .execute_batch("ALTER TABLE turn_reports RENAME TO gone")
+        .expect("renamed");
+    let back = session.resume(WhichConversation::Last, OVER_AFTER).await;
+    assert!(back.is_err());
+
+    assert_eq!(session.history.stored_messages(), before);
+    assert_eq!(
+        session.archive.as_ref().expect("open").session_id(),
+        present
+    );
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn without_an_archive_there_is_nothing_to_read() {
+    let mut session = ConversationSession::new(archive_path());
+
+    let back = session.resume(WhichConversation::Last, OVER_AFTER).await;
+
+    assert!(matches!(back, Ok(Resumed::NoArchive)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_that_has_gone_quiet_is_the_last_one() {
+    for (quiet, expected) in [
+        (OVER_AFTER - std::time::Duration::from_millis(1), "old"),
+        (OVER_AFTER, "present"),
+    ] {
+        let (assistant, _model) = mock_assistant(2);
+        let (mut session, path, _earlier) =
+            with_an_earlier_conversation(&assistant, &["old"]).await;
+        session.respond(&assistant, "present").await;
+        tokio::time::advance(quiet).await;
+
+        let back = session.resume(WhichConversation::Last, OVER_AFTER).await;
+
+        assert!(matches!(back, Ok(Resumed::Back { .. })), "{quiet:?}");
+        assert_eq!(
+            session.history.stored_messages().first(),
+            Some(&Message::user(expected)),
+            "{quiet:?}"
+        );
+        assert!(session.quiet_for() < Some(OVER_AFTER), "it starts again");
+        remove_archive(&path);
+    }
+}
+
+#[tokio::test]
+async fn a_promise_that_a_search_answered_does_not_come_back() {
+    let searched = |name: &str, words: &str| EarlierExchange {
+        words: words.to_owned(),
+        answer: name.to_owned(),
+        source: None,
+        answer_is_a_memory: false,
+        tool_name: (name == "found").then(|| WebSearchTool::NAME.to_owned()),
+    };
+    let exchanges = vec![
+        searched("first", "tell me more"),
+        searched("second", "tell me more"),
+        searched("promise", "where is it"),
+        searched("found", "where is it"),
+        searched("found", "and there"),
+    ];
+
+    let kept: Vec<String> = without_searched_again(exchanges)
+        .into_iter()
+        .map(|exchange| exchange.answer)
+        .collect();
+
+    assert_eq!(kept, ["first", "second", "found", "found"]);
+}
+
+/// An earlier conversation of three answers, each built on twenty imported notes
+/// of its own, and a new one going on.
+async fn with_a_well_recalled_conversation() -> (ConversationSession, PathBuf, Vec<SourceId>) {
+    let path = archive_path();
+    let mut session = ConversationSession::new(path.clone());
+    session.reset().await.expect("the archive opens");
+    let archive = session.archive.as_ref().expect("open");
+    let repository = archive.memory_repository();
+    let mut notes = Vec::new();
+    for turn in 0..3 {
+        let mut built_on = Vec::new();
+        for number in 0..20 {
+            let name = format!("note-{turn}-{number}.txt");
+            let imported = repository
+                .import_source(format!("/notes/{name}"), name.clone(), name)
+                .await
+                .expect("imports");
+            built_on.push(imported.source_id);
+        }
+        archive
+            .append_turn(
+                &format!("old question {turn}"),
+                ArchiveOutcome::Completed("Noted.".to_owned()),
+                MemoryEligibility::Eligible,
+                &built_on,
+                None,
+            )
+            .await
+            .expect("archived");
+        notes.extend(built_on);
+    }
+    session.reset().await.expect("a new session");
+    (session, path, notes)
+}
+
+#[tokio::test]
+async fn what_the_old_turns_recalled_is_not_carried_along() {
+    let (assistant, model) = mock_assistant(2);
+    let (mut session, path, notes) = with_a_well_recalled_conversation().await;
+
+    let back = session.resume(WhichConversation::Last, OVER_AFTER).await;
+    assert!(matches!(back, Ok(Resumed::Back { .. })));
+    let first = session.respond(&assistant, "new question").await;
+    session.respond(&assistant, "and another").await;
+
+    assert_eq!(first.memory_state, Some(MemorySaveState::Saved));
+    let sent = format!("{:?}", last_request(&model));
+    assert!(sent.contains("old question 0"), "{sent}");
+
+    // Forgetting a note an old turn recalled still reaches what follows it.
+    let repository = session.memory_repository().expect("open");
+    repository.forget_source(notes[0]).await.expect("forgotten");
+    let exchanges: i64 = Connection::open(&path)
+        .expect("the archive opens")
+        .query_row(
+            "SELECT COUNT(*) FROM memories m
+             JOIN sources s ON s.id = m.source_id
+             JOIN turns t ON t.id = s.turn_id
+             WHERE m.conversation_text = 'exchange' AND t.user_text = 'new question'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("counted");
+    assert_eq!(exchanges, 0);
     remove_archive(&path);
 }

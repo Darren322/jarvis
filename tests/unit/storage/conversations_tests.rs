@@ -345,3 +345,23 @@ async fn an_old_reminder_without_a_report_is_not_his_sentence() {
         ]
     );
 }
+
+#[tokio::test]
+async fn one_gone_back_to_is_marked_and_comes_first_once_something_is_said_in_it() {
+    let mut fixture = Fixture::open().await;
+    fixture.said("what should i pack").await;
+    let packing = fixture.first_listed().await;
+    fixture.new_conversation().await;
+    fixture.said("set a timer").await;
+
+    fixture.archive = fixture.archive.in_session(packing);
+    assert_eq!(
+        fixture.listed().await,
+        [row("set a timer", false), row("what should i pack", true)]
+    );
+    fixture.said("and an umbrella").await;
+    assert_eq!(
+        fixture.listed().await,
+        [row("what should i pack", true), row("set a timer", false)]
+    );
+}

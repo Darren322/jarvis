@@ -10,7 +10,7 @@ const FACT: &str = "The user lives in Leeds.";
 /// Speech that plays each line at once and stays usable after a cancel, as the real
 /// one does.
 #[derive(Default)]
-struct HeardSpeech(Vec<String>);
+pub(super) struct HeardSpeech(pub(super) Vec<String>);
 
 impl SpeechControl for HeardSpeech {
     type Error = std::io::Error;

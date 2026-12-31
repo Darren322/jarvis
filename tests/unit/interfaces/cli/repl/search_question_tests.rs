@@ -174,6 +174,26 @@ async fn a_name_alone_asks_nothing_while_no_search_is_wanted() {
 }
 
 #[tokio::test]
+async fn going_back_to_a_conversation_drops_the_search() {
+    let (mut harness, server) = searching(vec![says("Very well."), says("Very well.")]).await;
+    super::continue_conversation::seed_conversation(&harness, "old question").await;
+
+    run_script(&mut harness, async |user| {
+        hears(user, FORCED, SEARCH_QUESTION).await;
+        hears(
+            user,
+            "go back to our last conversation",
+            "Back to our last conversation, sir.",
+        )
+        .await;
+        say(user, "yes").await;
+    })
+    .await;
+
+    assert_eq!(sent(&server).await, Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn anything_but_a_yes_drops_the_search() {
     // (lines after the question, model runs they make)
     let cases: [(&[&str], usize); 5] = [

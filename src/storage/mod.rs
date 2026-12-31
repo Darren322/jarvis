@@ -9,6 +9,7 @@ mod error;
 mod facts;
 mod memory_repository;
 mod noting;
+mod resume;
 mod schema;
 mod sqlite_vec;
 mod time;
@@ -37,6 +38,7 @@ pub(crate) use facts::{
 };
 pub(crate) use memory_repository::*;
 pub(crate) use noting::{Examination, TurnId};
+pub(crate) use resume::EarlierExchange;
 pub(crate) use timers::{Timer, TimerError, TimerId, TimerState, TimersRepository};
 pub(crate) use titles::TitlesRepository;
 pub(crate) use turn_reports::{

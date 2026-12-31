@@ -825,6 +825,33 @@ where
                         .await?;
                         idle_work_due = true;
                     }
+                    Command::Continue(which) => {
+                        if let Some(speech) = speech.as_mut() {
+                            let cleanup_ok = report_speech_cleanup(speech.cancel().await);
+                            if !cleanup_ok || speech.is_disabled() {
+                                speech_available = false;
+                            }
+                        }
+                        let over_after = QUIET_BEFORE_NEW_CONVERSATION;
+                        let back = control::continue_conversation(session, which, over_after).await;
+                        if let Some(warning) = &back.warning {
+                            eprintln!("Warning: {warning}");
+                        }
+                        if let Some(cache_warmup) = back.cache_warmup {
+                            warmup.start(assistant, cache_warmup);
+                            memory_control.clear();
+                        }
+                        tell(
+                            None,
+                            back.said.text(),
+                            panels,
+                            presenter,
+                            speech,
+                            &mut speech_available,
+                        )
+                        .await?;
+                        idle_work_due = true;
+                    }
                     Command::Memory(MemoryCommand::Facts) => {
                         let facts = session.facts_repository();
                         let notices = match control::show_memory(panels, facts.as_ref()).await {
@@ -1189,6 +1216,7 @@ fn recall_mode(command: &Command) -> RecallMode {
         | Command::Stop
         | Command::Listen
         | Command::Reset
+        | Command::Continue(_)
         | Command::Close
         | Command::Show(_)
         | Command::ShowBoard

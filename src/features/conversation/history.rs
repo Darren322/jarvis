@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use rig_core::message::Message;
 
-use crate::storage::SourceId;
+use crate::storage::{EarlierExchange, SourceId};
 
 /// The most exchanges the history holds. One more starts a trim.
 const MAX_EXCHANGES: usize = 12;
@@ -53,6 +53,33 @@ pub(super) enum Recorded {
 }
 
 impl History {
+    /// The history of a conversation gone back to (sessions 03): each exchange as
+    /// the prompt and the answer alone, cut by the same rule as a running one. An
+    /// exchange too large to keep is left out.
+    pub(super) fn resumed(exchanges: &[EarlierExchange]) -> Self {
+        let batches = exchanges
+            .iter()
+            .filter_map(|exchange| {
+                let messages = vec![
+                    Message::user(exchange.words.as_str()),
+                    Message::assistant(exchange.answer.as_str()),
+                ];
+                let fits =
+                    serialized_batch_bytes(&messages).is_ok_and(|bytes| bytes <= MAX_HISTORY_BYTES);
+                fits.then(|| HistoryBatch {
+                    messages,
+                    source_ids: exchange.source.into_iter().collect(),
+                    not_to_recall: !exchange.answer_is_a_memory,
+                })
+            })
+            .collect();
+        let mut history = Self { batches };
+        if history.trim_if_full().is_err() {
+            history.clear();
+        }
+        history
+    }
+
     pub(super) fn clear(&mut self) {
         self.batches.clear();
     }

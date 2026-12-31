@@ -1,7 +1,8 @@
 use orb_protocol::PanelName;
 
 use super::{fact_match::words, timer::TimerAnswer};
-use crate::storage::{FactId, MemoryId, WakeWordSwitch};
+use crate::features::conversation::WhichConversation;
+use crate::storage::{FactId, MemoryId, SessionId, WakeWordSwitch};
 
 /// What one line of user input asks for. Parsed the same way whether it was
 /// typed or (later) transcribed from speech.
@@ -15,6 +16,9 @@ pub(crate) enum Command {
     /// `/reset`, "new conversation", "start over" and their fixed variants: end the
     /// conversation; facts, memories and timers stay. No model call.
     Reset,
+    /// "go back to our last conversation", its fixed variants and `/continue
+    /// [number]`: carry on an earlier conversation (sessions 03). No model call.
+    Continue(WhichConversation),
     Help,
     /// `/report`: how the last answer went and the recent averages. Printed only.
     Report,
@@ -124,6 +128,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/memory rebuild",  "re-embed every memory while idle"),
     ("/report",          "show how long the last answer took, and the recent averages"),
     ("/reset",           "start a new conversation (\"new conversation\" and \"start over\" work too)"),
+    ("/continue [number]", "carry on an earlier conversation (\"go back to our last conversation\" works too)"),
     ("/listen",          "speak instead of typing; Enter sends what you said"),
     ("bring up the stats", "show the stats on the screen (\"show the stats\" works too)"),
     ("show the camera",  "put the camera's live picture on the screen (\"bring up the camera\" works too)"),
@@ -165,6 +170,7 @@ pub(crate) fn parse(input: String) -> Command {
         "/stop" => return Command::Stop,
         "/listen" => return Command::Listen,
         "/reset" => return Command::Reset,
+        "/continue" => return Command::Continue(WhichConversation::Last),
         "/help" => return Command::Help,
         "/report" => return Command::Report,
         "/activity" => return Command::ShowActivity,
@@ -228,6 +234,9 @@ pub(crate) fn parse(input: String) -> Command {
     if is_new_conversation_request(trimmed) {
         return Command::Reset;
     }
+    if is_last_conversation_request(trimmed) {
+        return Command::Continue(WhichConversation::Last);
+    }
     if let Some(switch) = switched_by_phrase(trimmed) {
         return Command::ListenForName(switch);
     }
@@ -253,6 +262,12 @@ pub(crate) fn parse(input: String) -> Command {
     }
     if let Some(question) = trimmed.strip_prefix("/code ") {
         return Command::Code(question.trim().to_owned());
+    }
+    if let Some(number) = trimmed.strip_prefix("/continue ") {
+        return match number.trim().parse::<i64>() {
+            Ok(id) => Command::Continue(WhichConversation::Chosen(SessionId(id))),
+            Err(_) => Command::Usage(CONTINUE_USAGE),
+        };
     }
     if trimmed.starts_with("/name ") {
         return Command::Usage(NAME_USAGE);
@@ -307,6 +322,8 @@ const FORGET_USAGE: &str = "Use /forget followed by a numeric memory ID.";
 /// `/forget <id>`; facts have their own numbers, from `/memory facts`.
 const FORGET_FACT_USAGE: &str =
     "Use /memory forget followed by a fact number from /memory facts. (Memories use /forget <id>.)";
+
+const CONTINUE_USAGE: &str = "Use /continue, alone or followed by a conversation's number.";
 
 const NAME_USAGE: &str = "Use /name on or /name off.";
 
@@ -852,6 +869,50 @@ fn is_new_conversation_request(trimmed: &str) -> bool {
     };
     let core = question_core(said);
     NEW_CONVERSATION_PHRASES.contains(&strip_request_prefixes(&core))
+}
+
+/// How a request to carry on the last conversation begins, before what it names.
+/// "Let's" reads as "let" here.
+const CONTINUE_LEADS: &[&str] = &[
+    "go back to",
+    "let go back to",
+    "lets go back to",
+    "continue",
+    "let continue",
+    "lets continue",
+    "resume",
+    "return to",
+    "carry on with",
+];
+
+/// What such a request names.
+const LAST_CONVERSATIONS: &[&str] = &[
+    "our last conversation",
+    "the last conversation",
+    "my last conversation",
+    "our previous conversation",
+    "the previous conversation",
+    "my previous conversation",
+    "our last chat",
+    "the last chat",
+    "my last chat",
+    "our previous chat",
+    "the previous chat",
+    "my previous chat",
+];
+
+/// Whether the whole line asks to carry on the last conversation. "Go back to
+/// our last conversation about Korea" is left to the model.
+fn is_last_conversation_request(trimmed: &str) -> bool {
+    let Some(said) = after_the_name(trimmed) else {
+        return false;
+    };
+    let core = question_core(said);
+    let request = strip_request_prefixes(&core);
+    CONTINUE_LEADS.iter().any(|lead| {
+        strip_whole_word(request, lead)
+            .is_some_and(|named| LAST_CONVERSATIONS.contains(&named.trim_start()))
+    })
 }
 
 /// The whole questions that ask whether the backup happened.

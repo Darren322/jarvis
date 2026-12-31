@@ -3900,6 +3900,11 @@ mod search_question;
 #[path = "new_conversation_tests.rs"]
 mod new_conversation;
 
+// ---- going back to a conversation (sessions 03) ----------------------------------------
+
+#[path = "continue_conversation_tests.rs"]
+mod continue_conversation;
+
 // ---- calls by name (wake-word 04) -------------------------------------------------------
 
 #[path = "call_tests.rs"]

@@ -14,10 +14,10 @@ use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_m
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
-    ConversationsRepository, FactsRepository, MemoryEligibility, MemoryRepository, MemorySaveState,
-    ModelStageReport, SourceId, StorageError, TimersRepository, TitlesRepository, ToolOutcome,
-    ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository, UnaskedRepository,
-    WakeWordRepository,
+    ConversationsRepository, EarlierExchange, FactsRepository, MemoryEligibility, MemoryRepository,
+    MemorySaveState, ModelStageReport, SessionId, SourceId, StorageError, TimersRepository,
+    TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport, TurnReportsRepository,
+    UnaskedRepository, WakeWordRepository,
 };
 use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
 
@@ -58,6 +58,32 @@ pub(crate) struct ConversationTurn {
     pub(crate) cache_warmup: Option<CacheWarmup>,
 }
 
+/// Which earlier conversation to go back to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WhichConversation {
+    /// The one talked in most recently, other than the one going on.
+    Last,
+    /// The one with this id.
+    Chosen(SessionId),
+}
+
+/// What going back to a conversation came to. Only `Back` changes anything.
+pub(crate) enum Resumed {
+    /// What is said next belongs to it.
+    Back {
+        /// As stored. Untrusted text.
+        title: Option<String>,
+        /// The start of the next request, to send ahead.
+        cache_warmup: CacheWarmup,
+    },
+    /// It is the one going on.
+    AlreadyThere,
+    /// There is none, or none by that id.
+    NotFound,
+    /// There is no archive to read.
+    NoArchive,
+}
+
 /// What recording a cloud model's turn came to.
 pub(crate) struct CloudTurn {
     pub(crate) archive_error: Option<StorageError>,
@@ -95,6 +121,47 @@ impl ConversationSession {
         };
         self.archive = Some(next?);
         Ok(())
+    }
+
+    /// Carries on an earlier conversation (sessions 03): later turns are archived
+    /// there, and the history is filled with its last exchanges. A conversation
+    /// quiet for `over_after` is over, though nothing has started a new one yet,
+    /// so it is one of those to go back to. On an error nothing has changed.
+    pub(crate) async fn resume(
+        &mut self,
+        which: WhichConversation,
+        over_after: Duration,
+    ) -> Result<Resumed, StorageError> {
+        let is_over = self.quiet_for().is_some_and(|quiet| quiet >= over_after);
+        let Some(archive) = self.archive.as_ref() else {
+            return Ok(Resumed::NoArchive);
+        };
+        let going_on = (!is_over).then(|| archive.session_id());
+        let found = match which {
+            WhichConversation::Chosen(id) if Some(id) == going_on => {
+                return Ok(Resumed::AlreadyThere);
+            }
+            WhichConversation::Chosen(id) => archive.past_conversation(id).await?,
+            WhichConversation::Last => archive.last_conversation(going_on).await?,
+        };
+        let Some(found) = found else {
+            return Ok(Resumed::NotFound);
+        };
+        let next = archive.in_session(found.id);
+        // Nothing can fail from here, so the three change together.
+        self.history = History::resumed(&without_searched_again(found.exchanges));
+        self.archive = Some(next);
+        self.last_answer_at = Some(Instant::now());
+
+        let (facts, _warning) = self.facts_for_request().await;
+        let cache_warmup = match self.cache_warmup(facts) {
+            Some(warmup) => warmup,
+            None => self.startup_warmup().await,
+        };
+        Ok(Resumed::Back {
+            title: found.title,
+            cache_warmup,
+        })
     }
 
     /// How long it has been since the last successful answer was recorded; `None`
@@ -500,6 +567,23 @@ impl ConversationSession {
         }
         Ok(())
     }
+}
+
+/// Leaves out an exchange that the next one asked again with a web search: it
+/// holds the promise, not the answer, as `drop_unsearched_exchange` has it.
+fn without_searched_again(mut exchanges: Vec<EarlierExchange>) -> Vec<EarlierExchange> {
+    let mut next_searched: Option<String> = None;
+    let mut kept = Vec::with_capacity(exchanges.len());
+    while let Some(exchange) = exchanges.pop() {
+        let was_searched_again = next_searched.as_deref() == Some(exchange.words.as_str());
+        next_searched = (exchange.tool_name.as_deref() == Some(WebSearchTool::NAME))
+            .then(|| exchange.words.clone());
+        if !was_searched_again {
+            kept.push(exchange);
+        }
+    }
+    kept.reverse();
+    kept
 }
 
 /// Whether the run called `tool`, however the call went.

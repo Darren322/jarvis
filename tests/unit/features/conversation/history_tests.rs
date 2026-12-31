@@ -4,6 +4,7 @@ use super::{
     History, MAX_EXCHANGES, MAX_HISTORY_BYTES, Recorded, TRIMMED_EXCHANGES, TRIMMED_HISTORY_BYTES,
     serialized_batch_bytes,
 };
+use crate::storage::{EarlierExchange, SourceId};
 
 impl History {
     /// Every stored message, oldest first.
@@ -317,4 +318,116 @@ fn only_the_last_exchange_is_dropped_for_its_search_and_only_if_it_asked_that() 
     assert!(history.drop_last_if_asked(&user_message("question 1")));
     assert!(!history.drop_last_if_asked(&user_message("question 1")));
     assert_eq!(history.stored_messages(), Vec::<Message>::new());
+}
+
+fn past(words: &str, answer: &str) -> EarlierExchange {
+    EarlierExchange {
+        words: words.to_owned(),
+        answer: answer.to_owned(),
+        source: None,
+        answer_is_a_memory: true,
+        tool_name: None,
+    }
+}
+
+/// An exchange gone back to that serializes, alone, to exactly `bytes`.
+fn past_of_bytes(bytes: usize) -> EarlierExchange {
+    let empty = [Message::user(""), Message::assistant("")];
+    let overhead = serialized_batch_bytes(&empty).expect("messages serialize");
+    let exchange = past(&"x".repeat(bytes - overhead), "");
+    let messages = History::resumed(std::slice::from_ref(&exchange)).stored_messages();
+    if bytes <= MAX_HISTORY_BYTES {
+        assert_eq!(
+            serialized_batch_bytes(&messages).expect("messages serialize"),
+            bytes
+        );
+    }
+    exchange
+}
+
+fn numbered(count: usize) -> Vec<EarlierExchange> {
+    (1..=count)
+        .map(|number| past(&format!("question {number}"), "answer"))
+        .collect()
+}
+
+/// The prompts of the stored exchanges, oldest first.
+fn prompts(history: &History) -> Vec<Message> {
+    history
+        .stored_messages()
+        .into_iter()
+        .filter(|message| matches!(message, Message::User { .. }))
+        .collect()
+}
+
+#[test]
+fn a_conversation_gone_back_to_comes_back_as_words_and_answers() {
+    let history = History::resumed(&[past("one", "first"), past("two", "second")]);
+
+    assert_eq!(
+        history.stored_messages(),
+        [
+            Message::user("one"),
+            Message::assistant("first"),
+            Message::user("two"),
+            Message::assistant("second"),
+        ]
+    );
+    assert!(!history.holds_answer_not_to_recall());
+}
+
+#[test]
+fn it_keeps_each_exchange_its_sources_and_what_must_not_be_recalled() {
+    let mut first = past("one", "first");
+    first.source = Some(SourceId(1));
+    let mut second = past("two", "second");
+    second.source = Some(SourceId(7));
+    second.answer_is_a_memory = false;
+
+    let history = History::resumed(&[first, second]);
+
+    assert_eq!(history.source_ids(), [SourceId(1), SourceId(7)]);
+    assert!(history.holds_answer_not_to_recall());
+}
+
+#[test]
+fn a_long_conversation_comes_back_cut_in_whole_exchanges() {
+    let all = History::resumed(&numbered(MAX_EXCHANGES));
+    assert_eq!(prompts(&all).len(), MAX_EXCHANGES);
+
+    let cut = History::resumed(&numbered(MAX_EXCHANGES + 1));
+
+    let kept = prompts(&cut);
+    assert_eq!(kept.len(), TRIMMED_EXCHANGES);
+    assert_eq!(kept.first(), Some(&Message::user("question 8")));
+    assert_eq!(kept.last(), Some(&Message::user("question 13")));
+    assert_eq!(cut.stored_messages().len(), 2 * TRIMMED_EXCHANGES);
+}
+
+#[test]
+fn a_conversation_one_byte_over_the_history_limit_comes_back_cut() {
+    let small = past("question", "answer");
+    let small_bytes = History::resumed(std::slice::from_ref(&small)).stored_bytes();
+    // Two lists become one: the `][` between them is a `,`.
+    let full = MAX_HISTORY_BYTES + 1 - small_bytes;
+
+    let exact = History::resumed(&[past_of_bytes(full), past("question", "answer")]);
+    assert_eq!(exact.stored_bytes(), MAX_HISTORY_BYTES);
+    assert_eq!(prompts(&exact).len(), 2);
+
+    let over = History::resumed(&[past_of_bytes(full + 1), past("question", "answer")]);
+    assert_eq!(prompts(&over), [Message::user("question")]);
+    assert!(over.stored_bytes() <= TRIMMED_HISTORY_BYTES);
+}
+
+#[test]
+fn an_exchange_too_large_to_keep_is_left_out() {
+    let largest = past_of_bytes(MAX_HISTORY_BYTES);
+    let too_large = past_of_bytes(MAX_HISTORY_BYTES + 1);
+
+    let kept = History::resumed(std::slice::from_ref(&largest));
+    assert_eq!(kept.stored_bytes(), MAX_HISTORY_BYTES);
+
+    let around = History::resumed(&[past("before", "it"), too_large]);
+    assert_eq!(prompts(&around), [Message::user("before")]);
 }
