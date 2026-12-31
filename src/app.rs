@@ -17,6 +17,7 @@ use crate::clients::{
     local_llm::LocalLlm,
     openrouter::OpenRouter,
     pictures::PictureClient,
+    prompt_store::PromptStore,
     remote_embeddings::RemoteEmbeddings,
     speech_to_text::SpeechToText,
     web_search::WebSearch,
@@ -174,7 +175,8 @@ impl App {
             }
             None => builder,
         };
-        let mut assistant = Assistant::new(builder.build()).with_stored_prompts(local_llm.model());
+        let mut assistant = Assistant::new(builder.build())
+            .with_saved_prompts(PromptStore::new(&config.local_llm.base_url)?);
         if calendar.is_some() {
             assistant = assistant.with_calendar();
         }

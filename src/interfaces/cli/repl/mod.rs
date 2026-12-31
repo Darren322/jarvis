@@ -514,7 +514,7 @@ where
             // Jarvis's own line is never parsed as a command.
             InputLine::Prompt(raw) if own.is_some() => {
                 // The 30-minute rule applies as for any prompt (timers D8).
-                reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                reset_after_quiet(session, assistant, &mut warmup, &mut memory_control).await;
                 let (tools, search) = match own {
                     Some(OwnLine::PromisedSearch) => {
                         session.drop_unsearched_exchange(&raw);
@@ -588,6 +588,8 @@ where
                                 .await;
                                 asked = settle_delete_all(
                                     reply,
+                                    session,
+                                    assistant,
                                     &mut warmup,
                                     &mut memory_control,
                                     panels,
@@ -859,6 +861,8 @@ where
                             control::ask_to_delete_all(conversations.as_ref(), panels).await;
                         asked = settle_delete_all(
                             reply,
+                            session,
+                            assistant,
                             &mut warmup,
                             &mut memory_control,
                             panels,
@@ -890,6 +894,7 @@ where
                                 if !leave_conversation(
                                     end,
                                     session,
+                                    assistant,
                                     &mut warmup,
                                     &mut memory_control,
                                 )
@@ -900,7 +905,13 @@ where
                                 }
                             }
                             Some(PageRequest::Continue(_)) | None => {
-                                reset_conversation(session, &mut warmup, &mut memory_control).await;
+                                reset_conversation(
+                                    session,
+                                    assistant,
+                                    &mut warmup,
+                                    &mut memory_control,
+                                )
+                                .await;
                             }
                         }
                         println!("Conversation context reset.");
@@ -1017,7 +1028,8 @@ where
                     }
                     Command::Code(question) => {
                         // It reports its own states, starting with `Thinking`.
-                        reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                        reset_after_quiet(session, assistant, &mut warmup, &mut memory_control)
+                            .await;
                         let end = run_code_question(
                             code,
                             &question,
@@ -1051,7 +1063,8 @@ where
                         idle_work_due = true;
                     }
                     Command::Prompt(prompt) | Command::Recall(prompt) => {
-                        reset_after_quiet(session, &mut warmup, &mut memory_control).await;
+                        reset_after_quiet(session, assistant, &mut warmup, &mut memory_control)
+                            .await;
                         let timers = timers.as_ref().map(|link| &link.handle);
                         let (tools, search) = if said_yes {
                             session.drop_unsearched_exchange(&prompt);
@@ -1184,6 +1197,7 @@ async fn consent_to_search(
 /// arrives after [`QUIET_BEFORE_NEW_CONVERSATION`] of quiet.
 async fn reset_after_quiet(
     session: &mut ConversationSession,
+    assistant: &Assistant,
     warmup: &mut WarmupTask,
     memory_control: &mut MemoryControl,
 ) {
@@ -1194,7 +1208,7 @@ async fn reset_after_quiet(
             "New conversation after {} minutes of quiet.",
             quiet.as_secs() / 60
         );
-        reset_conversation(session, warmup, memory_control).await;
+        reset_conversation(session, assistant, warmup, memory_control).await;
     }
 }
 
@@ -1277,19 +1291,26 @@ where
 /// conversation goes on without one.
 async fn reset_conversation(
     session: &mut ConversationSession,
+    assistant: &Assistant,
     warmup: &mut WarmupTask,
     memory_control: &mut MemoryControl,
 ) {
     if let Err(error) = session.reset().await {
         eprintln!("Warning: local archiving is unavailable: {error}");
     }
-    drop_what_was_kept(warmup, memory_control);
+    drop_what_was_kept(session, assistant, warmup, memory_control).await;
 }
 
 /// Says what came of a request to delete every conversation, and drops what was
 /// kept for the one it ended. Gives the question that now waits, if it asked one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop's speech, session and warm-up state move together"
+)]
 async fn settle_delete_all<S, P>(
     reply: DeleteAllReply,
+    session: &mut ConversationSession,
+    assistant: &Assistant,
     warmup: &mut WarmupTask,
     memory_control: &mut MemoryControl,
     panels: &PanelHandle,
@@ -1305,7 +1326,7 @@ where
         eprintln!("Warning: {warning}");
     }
     if reply.has_left {
-        drop_what_was_kept(warmup, memory_control);
+        drop_what_was_kept(session, assistant, warmup, memory_control).await;
     }
     tell(
         None,
@@ -1321,9 +1342,20 @@ where
 
 /// After a conversation has ended: the history the warm-up was sent for is gone,
 /// and so is what "forget that" pointed at.
-fn drop_what_was_kept(warmup: &mut WarmupTask, memory_control: &mut MemoryControl) {
+///
+/// The model server still holds that history, and a long one is no start for a new
+/// conversation. So the start it has saved is put in its place.
+async fn drop_what_was_kept(
+    session: &mut ConversationSession,
+    assistant: &Assistant,
+    warmup: &mut WarmupTask,
+    memory_control: &mut MemoryControl,
+) {
     warmup.cancel();
     memory_control.clear();
+    if assistant.can_read_ahead() {
+        warmup.start(assistant, session.present_warmup().await);
+    }
 }
 
 /// Starts a new conversation so that the page can delete the one there is, and
@@ -1331,6 +1363,7 @@ fn drop_what_was_kept(warmup: &mut WarmupTask, memory_control: &mut MemoryContro
 async fn leave_conversation(
     end: EndConversation,
     session: &mut ConversationSession,
+    assistant: &Assistant,
     warmup: &mut WarmupTask,
     memory_control: &mut MemoryControl,
 ) -> bool {
@@ -1341,7 +1374,7 @@ async fn leave_conversation(
             error_chain(error)
         );
     } else {
-        drop_what_was_kept(warmup, memory_control);
+        drop_what_was_kept(session, assistant, warmup, memory_control).await;
     }
     end.answer(left.is_ok());
     left.is_ok()

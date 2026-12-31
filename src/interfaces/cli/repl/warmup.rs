@@ -3,7 +3,7 @@ use std::time::Duration;
 use tokio::{task::JoinHandle, time::Instant};
 
 use crate::error_chain::error_chain;
-use crate::features::assistant::{Assistant, AssistantError, CacheWarmup};
+use crate::features::assistant::{Assistant, CacheWarmup, ReadAheadError};
 use crate::features::conversation::ConversationSession;
 use crate::storage::StorageError;
 
@@ -15,11 +15,11 @@ const READ_AHEAD_POLL: Duration = Duration::from_millis(500);
 
 /// Why no more conversations are read ahead. The messages hold nothing of one.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum ReadAheadError {
+pub(super) enum AheadError {
     #[error("the conversations could not be read")]
     Storage(#[from] StorageError),
-    #[error("the model server did not read one")]
-    Model(#[from] AssistantError),
+    #[error(transparent)]
+    Model(#[from] ReadAheadError),
 }
 
 /// The cache warm-up in flight, if any.
@@ -90,9 +90,12 @@ impl FactsWarmup<'_> {
     /// Has the last conversations read ahead, so that going back to one is fast
     /// (sessions 09). Waits while the server has something more urgent to read. Safe
     /// to drop at any `.await`: one that was not finished is read again later.
-    pub(super) async fn read_ahead(&mut self) -> Result<(), ReadAheadError> {
+    pub(super) async fn read_ahead(&mut self) -> Result<(), AheadError> {
         if !self.assistant.can_read_ahead() {
             return Ok(());
+        }
+        if self.session.has_saved_prompts() && !self.assistant.has_saved_prompts().await {
+            self.session.forget_saved_prompts();
         }
         loop {
             while self.task.is_running() || self.session.waits_for_a_limit_note().await {
@@ -101,8 +104,9 @@ impl FactsWarmup<'_> {
             let Some(next) = self.session.next_to_read_ahead().await? else {
                 return Ok(());
             };
-            self.assistant.read_ahead(next.warmup).await?;
-            self.session.has_read_ahead(next.id, next.fingerprint);
+            let reading = self.assistant.read_ahead(next.warmup, next.saving.save_as);
+            reading.await?;
+            self.session.has_read_ahead(next.saving);
         }
     }
 

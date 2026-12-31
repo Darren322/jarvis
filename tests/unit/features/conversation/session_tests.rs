@@ -3093,95 +3093,66 @@ async fn the_warning_is_said_before_a_wrong_answer_and_archived_with_it() {
     remove_archive(&path);
 }
 
-/// Which slot each request went to, and the last thing it asks.
-fn slots(model: &MockCompletionModel) -> Vec<(serde_json::Value, String)> {
-    model
-        .requests()
-        .iter()
-        .map(|request| {
-            let slot = request.additional_params.clone().unwrap_or_default();
-            let asked = request.chat_history.last().and_then(Message::rag_text);
-            (slot["id_slot"].clone(), asked.unwrap_or_default())
-        })
-        .collect()
+/// What the model server at home was asked: each load and save with its slot, and each
+/// request with its slot and the last thing it asks.
+async fn asked_of(server: &MockServer) -> Vec<String> {
+    let requests = server.received_requests().await.expect("recorded");
+    let asked = requests.iter().map(|request| {
+        let body: serde_json::Value = request.body_json().expect("JSON");
+        match body["filename"].as_str() {
+            Some(name) => {
+                let action = request.url.query().unwrap_or_default();
+                format!("{} {action} {name}", request.url.path())
+            }
+            None => {
+                let messages = body["messages"].as_array().expect("messages");
+                let last = messages.last().expect("one")["content"].to_string();
+                format!("{} {last}", body["id_slot"])
+            }
+        }
+    });
+    asked.collect()
 }
 
 #[tokio::test]
-async fn a_conversation_is_read_ahead_beside_the_one_going_on_and_going_back_looks_for_it() {
-    let model = MockCompletionModel::from_stream_turns((0..6).map(|_| answer("Fine.")));
-    let assistant = scripted_assistant(model.clone()).with_stored_prompts(model.clone());
-    let (mut session, path, earlier) =
+async fn a_conversation_is_read_ahead_beside_the_one_going_on_and_loaded_on_going_back() {
+    let (assistant, server) = wire_assistant().await;
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::path_regex("^/slots/"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let store = crate::clients::prompt_store::PromptStore::new(&server.uri());
+    let assistant = assistant.with_saved_prompts(store.expect("a local URL"));
+    let (mut session, path, _earlier) =
         with_an_earlier_conversation(&assistant, &["old question"]).await;
-
-    let next = session.next_to_read_ahead().await.expect("readable");
-    let next = next.expect("the earlier one");
-    assert_eq!(next.id, earlier);
-    assistant.read_ahead(next.warmup).await.expect("read");
-    session.has_read_ahead(next.id, next.fingerprint);
-    let again = session.next_to_read_ahead().await.expect("readable");
-    assert!(again.is_none(), "once");
-    let read = last_requests(&model, 2).remove(0);
-
+    for _ in 0..2 {
+        let next = session.next_to_read_ahead().await.expect("readable");
+        let next = next.expect("the start, then the earlier one");
+        let saving = next.saving;
+        let reading = assistant.read_ahead(next.warmup, saving.save_as);
+        reading.await.expect("read");
+        session.has_read_ahead(saving);
+    }
     let back = session.resume(WhichConversation::Last, OVER_AFTER).await;
     let Ok(Resumed::Back { cache_warmup, .. }) = back else {
         panic!("it went back");
     };
     assistant.warm_cache(cache_warmup).await.expect("read");
-    session.respond(&assistant, "new question").await;
 
-    let expected = [
-        (0, "old question"),
-        (1, "old question"),
-        (1, "Hi"),
-        (0, "Hi"),
-        (0, "old question"),
-        (0, "new question"),
-    ];
+    let asked = asked_of(&server).await;
     assert_eq!(
-        slots(&model),
-        expected.map(|(slot, asked)| (json!(slot), asked.to_owned()))
+        asked[1..],
+        [
+            "/slots/1 action=restore start.bin",
+            "1 \"Hello.\"",
+            "/slots/1 action=save start.bin",
+            "/slots/1 action=restore start.bin",
+            "1 \"old question\"",
+            "/slots/1 action=save conversation-0.bin",
+            "/slots/0 action=restore conversation-0.bin",
+            "0 \"old question\"",
+        ]
     );
-    assert_eq!(read, last_requests(&model, 2)[0], "the same text");
-    remove_archive(&path);
-}
-
-fn last_requests(model: &MockCompletionModel, count: usize) -> Vec<Vec<Message>> {
-    let requests = model.requests();
-    requests[requests.len() - count..]
-        .iter()
-        .map(|request| request.chat_history.to_vec())
-        .collect()
-}
-
-#[tokio::test]
-async fn a_conversation_is_read_ahead_again_when_a_fact_changes_or_it_was_gone_back_to() {
-    let (assistant, _model) = mock_assistant(1);
-    let (mut session, path, earlier) =
-        with_an_earlier_conversation(&assistant, &["old question"]).await;
-    let mut read = async |session: &mut ConversationSession| {
-        let next = session.next_to_read_ahead().await.expect("readable");
-        next.map(|next| {
-            session.has_read_ahead(next.id, next.fingerprint);
-            next.id
-        })
-    };
-    assert_eq!(read(&mut session).await, Some(earlier));
-    assert_eq!(read(&mut session).await, None);
-
-    let facts = session.facts_repository().expect("archive is open");
-    facts
-        .insert("My bike is green", FactOrigin::Stated)
-        .await
-        .expect("fact is saved");
-    assert_eq!(read(&mut session).await, Some(earlier), "a new fact");
-    assert_eq!(read(&mut session).await, None);
-
-    session
-        .resume(WhichConversation::Last, OVER_AFTER)
-        .await
-        .expect("readable");
-    assert_eq!(read(&mut session).await, None, "he is in it");
-    session.reset().await.expect("a new session");
-    assert_eq!(read(&mut session).await, Some(earlier), "used up");
     remove_archive(&path);
 }

@@ -1,19 +1,20 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rig_agent::tool::Tool;
 use rig_core::{completion::Document, message::Message};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::history::{History, Recorded, merge_source_dependencies};
+use super::read_ahead::{READ_AHEAD, ReadAhead, SavedPrompts, Saving};
 use super::titles::{ConversationTitler, Titling};
 use crate::features::assistant::{
     Assistant, AssistantError, AssistantRun, AssistantRunError, AssistantTextDelta, CacheWarmup,
-    CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
+    CallUsage, ModelStage, RunReport, SavedPrompt, ToolStageOutcome, ToolUse,
 };
 use crate::features::control;
 use crate::features::memory::{
-    MemoryService, RecallMode, RecallSnapshot, START_FIELD, has_new_limit_waiting, limits_for,
-    with_limits,
+    MemoryService, RecallMode, RecallSnapshot, START_FIELD, facts_message, has_new_limit_waiting,
+    limits_for, with_limits,
 };
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
@@ -73,9 +74,8 @@ pub(crate) struct ConversationSession {
     /// When the last successful answer was recorded, on Tokio's monotonic clock so a
     /// wall-clock change cannot move it. `None` until the first one and after a reset.
     last_answer_at: Option<Instant>,
-    /// The fingerprint of what the model server read ahead of each conversation. It
-    /// goes when he goes back to one: what was stored is then used up.
-    read_ahead: HashMap<SessionId, u64>,
+    /// What the model server read ahead and saved.
+    saved_prompts: SavedPrompts,
     /// Titles ended conversations while idle (sessions 04); it outlives a reset.
     titler: Option<Arc<ConversationTitler>>,
 }
@@ -96,18 +96,6 @@ pub(crate) struct ConversationTurn {
     /// Set when this turn trimmed the history: the start of the next request, for
     /// the caller to send ahead with `Assistant::warm_cache`.
     pub(crate) cache_warmup: Option<CacheWarmup>,
-}
-
-/// How many of the last conversations are read ahead. Reading a full one takes the
-/// model server about 20 s, and all of them are read again when a fact changes.
-const READ_AHEAD: usize = 5;
-
-/// A conversation to be read ahead, as going back to it would send it.
-#[derive(Debug)]
-pub(crate) struct ReadAhead {
-    pub(crate) id: SessionId,
-    pub(crate) fingerprint: u64,
-    pub(crate) warmup: CacheWarmup,
 }
 
 /// Which earlier conversation to go back to.
@@ -154,7 +142,7 @@ impl ConversationSession {
             history: History::default(),
             archive: None,
             last_answer_at: None,
-            read_ahead: HashMap::new(),
+            saved_prompts: SavedPrompts::default(),
             titler: None,
         }
     }
@@ -223,41 +211,56 @@ impl ConversationSession {
         self.history = History::resumed(&without_searched_again(found.exchanges));
         self.archive = Some(next);
         self.last_answer_at = Some(Instant::now());
-        self.read_ahead.remove(&found.id);
+        // Without the conversation, at least how every request begins.
+        let warmup = self.present_warmup().await;
+        let saved = warmup
+            .fingerprint()
+            .ok()
+            .and_then(|fingerprint| self.saved_prompts.find(found.id, fingerprint));
 
         Ok(Resumed::Back {
             title: found.title,
-            cache_warmup: self.present_warmup().await.going_back(),
+            cache_warmup: warmup.beginning_with(saved.unwrap_or(SavedPrompt::Start)),
         })
     }
 
-    /// The newest conversation the model server has not read as going back to it now
-    /// would send it, among the last [`READ_AHEAD`]; `None` when it has read them all.
+    /// What the model server is to read and save next, `None` when it has saved the last
+    /// conversations as going back to one now would send it.
     pub(crate) async fn next_to_read_ahead(&self) -> Result<Option<ReadAhead>, StorageError> {
         let Some(archive) = self.archive.as_ref() else {
             return Ok(None);
         };
         let facts = archive.facts_repository().list().await?;
-        let latest = archive.latest(Some(archive.session_id()), READ_AHEAD);
-        for found in latest.await? {
+        let latest = archive
+            .latest(Some(archive.session_id()), READ_AHEAD)
+            .await?;
+        let warmups = latest.into_iter().filter_map(|found| {
             let mut history = History::resumed(&without_searched_again(found.exchanges));
             history.tell_facts(facts.clone());
-            let Some(warmup) = cache_warmup(&history) else {
-                continue;
-            };
             // One that cannot be written cannot be sent either.
-            let Ok(fingerprint) = warmup.fingerprint() else {
-                continue;
-            };
-            if self.read_ahead.get(&found.id) != Some(&fingerprint) {
-                return Ok(Some(ReadAhead {
-                    id: found.id,
-                    fingerprint,
-                    warmup,
-                }));
-            }
-        }
-        Ok(None)
+            let warmup = cache_warmup(&history)?;
+            let fingerprint = warmup.fingerprint().ok()?;
+            Some((found.id, warmup, fingerprint))
+        });
+        let warmups = warmups.collect();
+        let start = start_warmup(facts_message(&facts));
+        let Ok(fingerprint) = start.fingerprint() else {
+            return Ok(None);
+        };
+        Ok(self.saved_prompts.next((start, fingerprint), warmups))
+    }
+
+    pub(crate) fn has_read_ahead(&mut self, saving: Saving) {
+        self.saved_prompts.saved(saving);
+    }
+
+    pub(crate) fn has_saved_prompts(&self) -> bool {
+        self.saved_prompts.is_start_saved()
+    }
+
+    /// After the model server lost them.
+    pub(crate) fn forget_saved_prompts(&mut self) {
+        self.saved_prompts = SavedPrompts::default();
     }
 
     /// Whether a fact he has just told still waits for its limit note. The model at
@@ -269,10 +272,6 @@ impl ConversationSession {
                 .unwrap_or(false),
             None => false,
         }
-    }
-
-    pub(crate) fn has_read_ahead(&mut self, id: SessionId, fingerprint: u64) {
-        self.read_ahead.insert(id, fingerprint);
     }
 
     /// How long it has been since the last successful answer was recorded; `None`
@@ -651,10 +650,8 @@ impl ConversationSession {
     /// tools and facts before it, which a cold read takes about 30 s to reach.
     pub(crate) async fn present_warmup(&mut self) -> CacheWarmup {
         let _ = self.tell_facts().await;
-        self.cache_warmup().unwrap_or_else(|| {
-            CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT))
-                .with_facts(self.history.first_facts())
-        })
+        self.cache_warmup()
+            .unwrap_or_else(|| start_warmup(self.history.first_facts()))
     }
 
     /// What to send ahead after the facts may have changed, or `None` when the
@@ -792,6 +789,13 @@ fn without_searched_again(mut exchanges: Vec<EarlierExchange>) -> Vec<EarlierExc
     }
     kept.reverse();
     kept
+}
+
+/// How every request begins, whatever is said next.
+fn start_warmup(facts: Option<Message>) -> CacheWarmup {
+    CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT))
+        .with_facts(facts)
+        .beginning_with(SavedPrompt::Start)
 }
 
 fn cache_warmup(history: &History) -> Option<CacheWarmup> {

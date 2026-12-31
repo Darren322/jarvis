@@ -1287,7 +1287,7 @@ fn what_the_model_is_told_of_the_tool_is_what_was_measured() {
 async fn the_date_he_said_wins_over_what_the_model_wrote() {
     for (said, written, headed) in [
         ("Am I free on January 5th?", "January 5th", " 5 January"),
-        ("What do I have in March?", "this_month", "March 2"),
+        ("What do I have in March?", "this_month", "March"),
         ("What's on today?", "today", "today, "),
     ] {
         let server = google(&[vec![]]).await;

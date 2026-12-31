@@ -18,17 +18,18 @@ use std::{
 
 use futures_util::StreamExt;
 use rig_agent::{
-    Agent, AgentBuilder,
+    Agent,
     agent::{AgentRunner, MultiTurnStreamItem, PromptResponse, StreamingResult},
     streaming::StreamedAssistantContent,
     tool::ToolContext,
 };
 use rig_core::{
-    completion::{CompletionModel, Document},
+    completion::Document,
     message::{DocumentMediaType, Message, UserContent},
 };
 use tokio::sync::mpsc;
 
+use crate::clients::prompt_store::{PromptStore, PromptStoreError};
 use crate::features::panel::ShownPanel;
 use crate::tools::{
     OptionalTools,
@@ -114,14 +115,26 @@ const MAX_RESPONSE_TOKENS: u64 = 1024;
 /// read of the request's start (system prompt, tools and facts, about 1,600
 /// tokens at about 58 a second) is close to 30 s on its own (fast-memory 13).
 const WARMUP_DEADLINE: Duration = Duration::from_secs(60);
-/// llama-server stores what a slot holds, and looks for something better it stored
-/// before, only when the slot's text and the request differ by more than half. Two
-/// conversations share the long system prompt and tools, so it never does. This tiny
-/// request is unlike both: it makes the server store the slot, and look at the next
-/// request (sessions 09: 15 s to 0.4 s).
-const NUDGE: &str = "Hi";
 /// A warm-up needs the model server to read the prompt, not to answer it.
 const WARMUP_RESPONSE_TOKENS: u64 = 1;
+
+/// A name the model server saves what it read under.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SavedPrompt {
+    /// How every request begins: the system prompt, the tools and the facts.
+    Start,
+    /// One of the places for a conversation.
+    Conversation(usize),
+}
+
+impl SavedPrompt {
+    fn file_name(self) -> String {
+        match self {
+            Self::Start => "start.bin".to_owned(),
+            Self::Conversation(place) => format!("conversation-{place}.bin"),
+        }
+    }
+}
 
 /// The start of the next request, sent ahead of it so the model server reads it
 /// while nobody is waiting.
@@ -138,8 +151,8 @@ pub(crate) struct CacheWarmup {
     facts: Option<Message>,
     history: Vec<Message>,
     prompt: Message,
-    /// Whether the server is to look for it among what it read before.
-    goes_back: bool,
+    /// What the server loads first, because it saved the text or the start of it.
+    begins_with: Option<SavedPrompt>,
 }
 
 impl CacheWarmup {
@@ -148,14 +161,13 @@ impl CacheWarmup {
             facts: None,
             history,
             prompt,
-            goes_back: false,
+            begins_with: None,
         }
     }
 
-    /// For a conversation gone back to, which may have been read ahead (see
-    /// [`Assistant::read_ahead`]).
-    pub(crate) fn going_back(mut self) -> Self {
-        self.goes_back = true;
+    /// For a request the server does not hold the start of, but has saved.
+    pub(crate) fn beginning_with(mut self, saved: SavedPrompt) -> Self {
+        self.begins_with = Some(saved);
         self
     }
 
@@ -238,9 +250,8 @@ enum Memories {
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
     agent: Agent,
-    /// Sends [`NUDGE`], with no system prompt and no tools. `None` when the server
-    /// stores nothing to go back to.
-    nudge: Option<Agent>,
+    /// Where the server saves what it read. `None` when it saves nothing.
+    saved: Option<PromptStore>,
     /// Which of the optional tools `agent` has.
     optional: OptionalTools,
     /// Set only on a copy made for one run (see [`Self::for_search`]), so two
@@ -255,21 +266,21 @@ impl Assistant {
     pub(crate) fn new(agent: Agent) -> Self {
         Self {
             agent,
-            nudge: None,
+            saved: None,
             optional: OptionalTools::default(),
             search: None,
             memories: Memories::Asked,
         }
     }
 
-    /// Says that `model`, the agent's own, is on a server that stores what it read.
-    pub(crate) fn with_stored_prompts<M: CompletionModel + 'static>(mut self, model: M) -> Self {
-        self.nudge = Some(AgentBuilder::new(model).build());
+    /// Says that the agent's model server saves what it read in `store`.
+    pub(crate) fn with_saved_prompts(mut self, store: PromptStore) -> Self {
+        self.saved = Some(store);
         self
     }
 
     pub(crate) fn can_read_ahead(&self) -> bool {
-        self.nudge.is_some()
+        self.saved.is_some()
     }
 
     /// Says that the agent also has the `calendar` tool
@@ -310,7 +321,7 @@ impl Assistant {
     fn for_run(&self, search: RunSearch) -> Option<Self> {
         self.optional.web_search.then(|| Self {
             agent: self.agent.clone(),
-            nudge: self.nudge.clone(),
+            saved: self.saved.clone(),
             optional: self.optional,
             search: Some(search),
             memories: self.memories.clone(),
@@ -334,7 +345,7 @@ impl Assistant {
     fn with_memories(&self, memories: Memories) -> Self {
         Self {
             agent: self.agent.clone(),
-            nudge: self.nudge.clone(),
+            saved: self.saved.clone(),
             optional: self.optional,
             search: None,
             memories,
@@ -430,41 +441,56 @@ impl Assistant {
         &self,
         warmup: CacheWarmup,
     ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
-        let slot = ServerSlot::Conversation;
-        let nudge = warmup.goes_back.then(|| self.nudge(slot)).flatten();
-        let warming = self.reading(warmup, slot);
+        let loading = self.loading(warmup.begins_with, ServerSlot::Conversation);
+        let reading = self.reading(warmup, ServerSlot::Conversation);
         async move {
-            // Without it the conversation is read from the start, as it always was.
-            if let Some(nudge) = nudge {
-                let _ = nudge.await;
-            }
-            warming.await
+            // Without it the request is read from the start, as it always was.
+            let _ = loading.await;
+            reading.await
         }
     }
 
-    /// Has the model server read a conversation nobody is in and store it, so that
-    /// going back to it is fast. As [`Self::warm_cache`], but beside the conversation.
+    /// Has the model server read what `warmup` holds and save it as `save_as`. As
+    /// [`Self::warm_cache`], but beside the conversation.
     pub(crate) fn read_ahead(
         &self,
         warmup: CacheWarmup,
-    ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
-        let nudge = self.nudge(ServerSlot::Side);
+        save_as: SavedPrompt,
+    ) -> impl Future<Output = Result<(), ReadAheadError>> + Send + 'static {
+        // All of them begin alike, and a chore has pushed that out of this slot.
+        let loading = self.loading(Some(SavedPrompt::Start), ServerSlot::Side);
         let reading = self.reading(warmup, ServerSlot::Side);
+        let store = self.saved.clone();
         async move {
+            let _ = loading.await;
             reading.await?;
-            match nudge {
-                Some(nudge) => nudge.await,
-                None => Ok(()),
+            if let Some(store) = store {
+                let slot = ServerSlot::Side.id();
+                store.save(slot, &save_as.file_name()).await?;
             }
+            Ok(())
         }
     }
 
-    fn nudge(
+    /// Whether the server still has what was saved: a restart of its Pi loses it.
+    pub(crate) async fn has_saved_prompts(&self) -> bool {
+        self.loading(Some(SavedPrompt::Start), ServerSlot::Side)
+            .await
+            .is_ok()
+    }
+
+    fn loading(
         &self,
+        saved: Option<SavedPrompt>,
         slot: ServerSlot,
-    ) -> Option<impl Future<Output = Result<(), AssistantError>> + Send + 'static> {
-        let agent = self.nudge.as_ref()?;
-        Some(read_only(agent.runner(NUDGE), slot))
+    ) -> impl Future<Output = Result<(), PromptStoreError>> + Send + 'static {
+        let store = self.saved.clone();
+        async move {
+            match (store, saved) {
+                (Some(store), Some(saved)) => store.load(slot.id(), &saved.file_name()).await,
+                (None, _) | (_, None) => Ok(()),
+            }
+        }
     }
 
     fn reading(
@@ -568,6 +594,15 @@ impl Assistant {
             .max_invalid_tool_call_retries(0)
             .without_memory()
     }
+}
+
+/// Why a conversation was not read ahead. The messages hold nothing of it.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReadAheadError {
+    #[error("the model server did not read it")]
+    Model(#[from] AssistantError),
+    #[error(transparent)]
+    Store(#[from] PromptStoreError),
 }
 
 /// Has the model server read a request and discards what comes back.

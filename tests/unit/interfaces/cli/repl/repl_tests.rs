@@ -2762,7 +2762,7 @@ async fn ending_the_conversation_stops_a_warm_up_that_is_still_running() {
     assert_eq!(started.load(Ordering::SeqCst), 1);
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
 
-    reset_conversation(&mut session, &mut warmup, &mut memory_control).await;
+    reset_conversation(&mut session, &assistant, &mut warmup, &mut memory_control).await;
     for _ in 0..16 {
         tokio::task::yield_now().await;
     }

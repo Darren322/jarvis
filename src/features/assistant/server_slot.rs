@@ -14,10 +14,13 @@ pub(super) enum ServerSlot {
 impl ServerSlot {
     /// What llama-server reads it from.
     pub(super) fn params(self) -> Value {
-        let id = match self {
+        json!({ "id_slot": self.id() })
+    }
+
+    pub(super) fn id(self) -> u8 {
+        match self {
             Self::Conversation => 0,
             Self::Side => 1,
-        };
-        json!({ "id_slot": id })
+        }
     }
 }
