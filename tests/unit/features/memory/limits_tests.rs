@@ -111,7 +111,7 @@ fn a_limit_goes_only_with_a_question_it_matters_to() {
         ("What time is it?", [false, false, false]),
         ("Set a timer for ten minutes.", [false, false, false]),
     ] {
-        let sent = with_limits(prompt, &limits).unwrap_or_default();
+        let sent = with_limits(prompt, &limits).map_or_else(String::new, |limited| limited.prompt);
         let told = ["Eggs make", "bad knees", "peanuts"].map(|fact| sent.contains(fact));
         assert_eq!(told, expected, "{prompt}");
     }
@@ -125,7 +125,9 @@ fn a_question_that_names_a_thing_to_avoid_is_told_that_very_thing() {
         &["mayonnaise", "satay sauce", "cakes"],
         &["eat"],
     )];
-    let told = |prompt: &str| with_limits(prompt, &limits).unwrap_or_default();
+    let told = |prompt: &str| {
+        with_limits(prompt, &limits).map_or_else(String::new, |limited| limited.prompt)
+    };
     for (prompt, named) in [
         ("Is mayonnaise okay for me?", "mayonnaise is"),
         ("Is mayo okay for me?", "mayonnaise is"),
@@ -144,6 +146,32 @@ fn a_question_that_names_a_thing_to_avoid_is_told_that_very_thing() {
         told("Can I have kaya toast?"),
         "(Saved fact: eggs make me sick. Avoid: mayonnaise, satay sauce, cakes. Answer with it in mind.)\nCan I have kaya toast?"
     );
+}
+
+#[test]
+fn he_warns_himself_only_of_what_the_question_names() {
+    let limits = [
+        limit("Eggs make me sick.", &["mayonnaise", "cakes"], &["eat"]),
+        limit("I'm vegan", &["mayonnaise"], &["food"]),
+        limit("I have bad knees", &["running"], &["exercise"]),
+    ];
+    for (prompt, named) in [
+        ("Is mayo okay for me?", Some("mayonnaise is")),
+        ("Is mayonnaise bad?", Some("mayonnaise is")),
+        ("Mayonnaise or a cake?", Some("mayonnaise and cakes are")),
+        ("Is running good for me?", Some("running is")),
+        ("Is the timer still running?", None),
+        ("What should I eat tonight?", None),
+        ("What time is it?", None),
+    ] {
+        assert_eq!(
+            with_limits(prompt, &limits).and_then(|limited| limited.warning),
+            named.map(|named| format!(
+                "Careful, sir, {named} on the list of things you should avoid."
+            )),
+            "{prompt}"
+        );
+    }
 }
 
 fn answers(texts: &[&str]) -> MockCompletionModel {

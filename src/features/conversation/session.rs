@@ -405,7 +405,18 @@ impl ConversationSession {
                 .await
                 .unwrap_or_default(),
         };
-        let with_limits = with_limits(prompt, &limits);
+        let limited = with_limits(prompt, &limits);
+        let warning = limited
+            .as_ref()
+            .and_then(|limited| limited.warning.as_ref());
+        if let Some(warning) = warning {
+            // Nobody listens any more when this fails, and the run finds that out too.
+            let _ = deltas
+                .send(AssistantTextDelta {
+                    text: format!("{warning} "),
+                })
+                .await;
+        }
         // Read last, after the slow reads, so that it is true when it is sent.
         let screen = panels.on_screen().filter(ShownPanel::is_told_to_the_model);
 
@@ -417,7 +428,7 @@ impl ConversationSession {
         // while native IDs/correlation are retained.
         let mut run = assistant
             .respond_stream(
-                with_limits.as_deref().unwrap_or(prompt),
+                limited.as_ref().map_or(prompt, |limited| &limited.prompt),
                 tools,
                 screen.as_ref(),
                 facts.as_ref(),
@@ -433,7 +444,13 @@ impl ConversationSession {
         }
 
         match &mut run {
-            Ok(run) => run.report.look_back = look_back,
+            Ok(run) => {
+                run.report.look_back = look_back;
+                // The answer is what he heard. The conversation keeps what Gemma said.
+                if let Some(warning) = warning {
+                    run.response.output = format!("{warning} {}", run.response.output);
+                }
+            }
             Err(error) => error.report.look_back = look_back,
         }
         let report = match &run {

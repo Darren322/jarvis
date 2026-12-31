@@ -128,6 +128,8 @@ const ASKS_TO_HAVE: &[&str] = &[
     "should i get",
     "for me",
 ];
+/// Questions about whether something is good for him.
+const ASKS_ABOUT_HIMSELF: &[&str] = &["for me", "can i", "may i", "could i", "should i", "shall i"];
 /// A note that lists one of these is about food.
 const FOOD_WORDS: &[&str] = &["eat", "food"];
 /// What he may say for a thing a list has by its whole name.
@@ -207,42 +209,94 @@ fn entries(list: &str) -> Vec<String> {
         .collect()
 }
 
+/// A question that touches a limit of his.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LimitedPrompt {
+    /// The question as Gemma gets it, with the limits before it.
+    pub(crate) prompt: String,
+    /// What Jarvis says himself before her answer, when the question names something
+    /// to avoid: her answer alone can be wrong about it.
+    pub(crate) warning: Option<String>,
+}
+
 /// `prompt` with the limits it touches before it, or `None` when it touches none.
 /// Beside the question Gemma uses a fact; at the start of the request she often did
 /// not. What the question names from a list is told outright: handed the list, she
 /// said that the first thing on it was not there.
-pub(crate) fn with_limits(prompt: &str, limits: &[(String, LimitNote)]) -> Option<String> {
+pub(crate) fn with_limits(prompt: &str, limits: &[(String, LimitNote)]) -> Option<LimitedPrompt> {
     let asked = format!(" {} ", words(prompt).join(" "));
     let told: Vec<String> = limits
         .iter()
         .filter_map(|(fact, note)| told(&asked, fact.trim_end_matches('.'), note))
         .collect();
-    (!told.is_empty()).then(|| format!("({})\n{prompt}", told.join(" ")))
+    (!told.is_empty()).then(|| LimitedPrompt {
+        prompt: format!("({})\n{prompt}", told.join(" ")),
+        warning: warning(&asked, limits),
+    })
+}
+
+/// The sentence for what the question names, each thing once. "Is the timer running?"
+/// is no question about bad knees, so what is not food needs a question about him.
+fn warning(asked: &str, limits: &[(String, LimitNote)]) -> Option<String> {
+    let mut avoid: Vec<&str> = Vec::new();
+    for (_, note) in limits {
+        if is_food(note) || asks_about_himself(asked) {
+            for thing in named(asked, note) {
+                if !avoid.contains(&thing) {
+                    avoid.push(thing);
+                }
+            }
+        }
+    }
+    (!avoid.is_empty()).then(|| {
+        format!(
+            "Careful, sir, {} {} on the list of things you should avoid.",
+            avoid.join(" and "),
+            is_or_are(&avoid)
+        )
+    })
+}
+
+/// What the question names from the list of one limit.
+fn named<'a>(asked: &str, note: &'a LimitNote) -> Vec<&'a str> {
+    note.avoid
+        .iter()
+        .filter(|thing| names(asked, thing))
+        .map(String::as_str)
+        .collect()
+}
+
+fn is_or_are(things: &[&str]) -> &'static str {
+    if things.len() == 1 { "is" } else { "are" }
+}
+
+fn is_food(note: &LimitNote) -> bool {
+    note.remind
+        .iter()
+        .any(|word| FOOD_WORDS.contains(&word.as_str()))
+}
+
+fn asks_about_himself(asked: &str) -> bool {
+    ASKS_ABOUT_HIMSELF
+        .iter()
+        .any(|question| asked.contains(&format!(" {question} ")))
 }
 
 /// What one limit has to say to a question, if anything.
 fn told(asked: &str, fact: &str, note: &LimitNote) -> Option<String> {
-    let named: Vec<&str> = note
-        .avoid
-        .iter()
-        .filter(|thing| names(asked, thing))
-        .map(String::as_str)
-        .collect();
+    let named = named(asked, note);
     if !named.is_empty() {
-        let are = if named.len() == 1 { "is" } else { "are" };
         return Some(format!(
-            "The user told you: {fact}. So {} {are} not okay for the user. Say so.",
-            named.join(" and ")
+            "The user told you: {fact}. So {} {} not okay for the user. Say so.",
+            named.join(" and "),
+            is_or_are(&named)
         ));
     }
-    let is_food = note
-        .remind
-        .iter()
-        .any(|word| FOOD_WORDS.contains(&word.as_str()));
     let asks_to_have = ASKS_TO_HAVE
         .iter()
         .any(|question| asked.contains(&format!(" {question} ")));
-    let matters = (asks_to_have && is_food) || note.remind.iter().any(|word| names(asked, word));
+    let matters =
+        (asks_to_have && is_food(note)) || note.remind.iter().any(|word| names(asked, word));
     matters.then(|| {
         format!(
             "Saved fact: {fact}. {AVOID_LEAD} {}. Answer with it in mind.",

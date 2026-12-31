@@ -3039,3 +3039,56 @@ async fn a_calendar_that_needs_signing_in_is_said_and_then_what_he_told() {
     drop((memory, session));
     remove_archive(&path);
 }
+
+/// Gemma called mayonnaise fine though it was on his list (2026-12-31).
+#[tokio::test]
+async fn the_warning_is_said_before_a_wrong_answer_and_archived_with_it() {
+    const WARNING: &str = "Careful, sir, mayonnaise is on the list of things you should avoid.";
+    let (mut session, path) = open_session().await;
+    let facts = session.facts_repository().expect("archive is open");
+    facts
+        .insert("Eggs make me sick", FactOrigin::Stated)
+        .await
+        .expect("fact is saved");
+    let fact = facts.list().await.expect("facts are read").remove(0);
+    let note = crate::storage::LimitNote {
+        avoid: vec!["mayonnaise".to_owned()],
+        remind: vec!["eat".to_owned()],
+    };
+    facts
+        .save_limit_note(fact.id, &note)
+        .await
+        .expect("note is saved");
+    let model = MockCompletionModel::from_stream_turns([answer("It is fine.")]);
+    let assistant = scripted_assistant(model);
+
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let panels = crate::features::panel::channel().0;
+    let (turn, heard) = tokio::join!(
+        session.respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Offered,
+            &panels,
+            "Is mayonnaise okay for me?",
+            deltas
+        ),
+        async {
+            let mut heard = String::new();
+            while let Some(delta) = receiver.recv().await {
+                heard.push_str(&delta.text);
+            }
+            heard
+        }
+    );
+
+    let said = format!("{WARNING} It is fine.");
+    assert_eq!(heard, said);
+    let run = turn.run.expect("the run succeeds");
+    assert_eq!(run.response.output(), said);
+    let archived = saved_rows(&path, "SELECT assistant_text FROM turns");
+    assert!(archived[0][0].contains(&said), "{archived:?}");
+    drop(session);
+    remove_archive(&path);
+}
