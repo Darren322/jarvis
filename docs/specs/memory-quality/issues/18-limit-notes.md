@@ -45,3 +45,10 @@ Status: in-progress (live since 2026-12-31 22:46, `b3da1d9`; left: the Memory pa
 - **Checked** in the real program in fresh chats, with a wrong fact "I am okay with mayonnaise" beside it as he had: the old one called mayonnaise fine or okay in all three of the questions, the new one in none. Two answers stay weak with that wrong fact there: "I do not know that mayonnaise is okay for you", and "I understand your assurance, sir" to "I assure mayonnaise is okay for me". Model check 82 of 82; the 51 calendar and web questions were not run again.
 - **Open.** A thing that is not on the list is still for Gemma to judge. A sentence said by the program itself would make a listed one certain.
 - A misheard sentence became the fact "The user is okay with mayonnaise".
+
+2026-12-31 (Claude), after Darren's second try by voice: 8 s after his allergy was saved, "Is mayonnaise good for me?" got "I do not know if mayonnaise is good for you". Live since 23:40 (`cca7a0d`), with his yes to the first point:
+- **He says it himself** (`b7eb353`). When a question names something on the list, "Careful, sir, mayonnaise is on the list of things you should avoid." comes before Gemma's answer. It is shown, spoken and archived with the answer; the conversation she reads back holds only her own words. For what is not food the question must be about him ("can I", "for me"), so "is a timer running?" gets none.
+- **A question about himself waits** up to 8 s for the note of a fact less than 30 s old (`bc2516b`). On the Pi, asked 1 s after "remember that", the old order answered without the note (after 3.9 and 5.1 s), the new one with it (after 8.5 and 8.8 s).
+- "Pad thai" no longer names "Thai curry" (`cca7a0d`).
+- **Open.** A fact he only mentions is saved some 9 s later, while idle; a question before that knows nothing of it. Once the note was not there 25 s after the fact, and the cause was not found: four others took 3.1 to 5.7 s. What is not on the list is still for Gemma to judge.
+- Going back: `~/jarvis-72a47d3.bak`, same database.
