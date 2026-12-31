@@ -32,6 +32,7 @@ He asked for "multiple chat sessions" as in ChatGPT and Claude, and said yes to 
 | C6 | **Titles:** Gemma writes them while idle. Until hers is ready the title is his first sentence. |
 | C7 | **After 30 minutes of quiet** a new conversation still starts by itself (fast-memory 09): he can now go back. |
 | C8 | **He can delete a conversation on the page, with an undo.** The facts learned from it stay; those he deletes on the Memory page. |
+| C9 | **Deleted means erased:** once the undo has passed, what was said in it is removed from the database, not only hidden. Copies in the nightly backups stay until those are replaced; he was told. |
 
 Proposed by Claude, told to him in the same message: one conversation is open at a time; continuing loads only the last exchanges, as Gemma reads about 58 tokens a second; facts are shared by all conversations.
 
