@@ -98,5 +98,6 @@ Darren: "maybe the jarvis remmbering way is not too reliable?" and "so how to ma
 | 13 | [Look back without the word "remember"](issues/13-look-back-without-remember.md) | A grilling on when he may be wrong |
 | 14 | [A score for what he notes](issues/14-a-score-for-noting.md) | 12 |
 | 15 | [A cloud model that notes facts](issues/15-a-cloud-model-notes.md) | 14 |
+| 16 | [The calendar before an old chat](issues/16-the-calendar-before-an-old-chat.md) | 13 live |
 
 A fact that contradicts another (R6) and "Shall I remember that?" (R4) get their ticket once 14 shows how often they matter.

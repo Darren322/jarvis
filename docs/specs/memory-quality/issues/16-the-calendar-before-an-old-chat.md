@@ -1,0 +1,30 @@
+# 16: The calendar before an old chat
+
+Status: ready-for-agent
+Stories: US as 13
+Blocked by: 13 live
+Traces to: 13, calendar Q3 (an event by its name)
+
+**Why:** once he looks back unasked (13), "When is my flight to Osaka?" can be answered from "I'm flying to Osaka in April", said weeks ago, while the calendar holds the exact time. Agreed with Darren on 2026-12-31: check both, and the calendar wins.
+
+## What he says
+
+| The calendar | Jarvis |
+| --- | --- |
+| Has it | "Your flight to Osaka is on 14 April at 9:40 AM, sir." The old chat is not mentioned |
+| Does not have it | "It is not in your calendar for the next year, sir, but on 19 December you told me you are flying in April." |
+| Cannot be reached | "I cannot check your calendar now, sir, but on 19 December you told me ..." |
+
+## Rules
+- The program decides, not Gemma: only when a look back found a strong match and the question asks when something is ("when", "what day", "what time"). "Which ramen place was it?" never reads the calendar.
+- The calendar is searched by the event's name, for these questions a year ahead instead of 60 days (`DAYS_AHEAD`), and the answer names the range that was searched.
+- One tool call and two model turns at most, as everywhere. Nothing found goes to the web (W4).
+- Without a calendar set up it is as in 13.
+- An answer that read the calendar is not kept as a memory (calendar 05).
+
+## Acceptance criteria
+- [ ] Each row of the table, with the real Gemma on the Pi and the fake Google of `model_check.py`.
+- [ ] A question that is not about when is byte for byte as in 13.
+- [ ] The wait for the first word, against 13.
+
+## Comments
