@@ -1,6 +1,6 @@
 # 13: Look back without the word "remember"
 
-Status: in-progress (joined, not installed: the bar is not chosen yet)
+Status: ready-for-human (live since 2026-12-31 19:19, `31243e7`; Darren tries it)
 Assignee: Claude (Sonnet agent for the code and the scorer; the coordinator measures on the Pi)
 Blocked by: None (settled with Darren on 2026-12-31)
 Traces to: D20; R5
@@ -39,3 +39,4 @@ Traces to: D20; R5
 - Told to use a memory "only if it answers", Gemma denied 8 of 12 that did. Five wordings were tried on her. Now each memory carries how the answer starts ("On Monday you told me"): 9 of 9 answered with the right day, and 3 of 3 that the memory does not answer got what is known and "I do not know". One answer repeats his words with "I" ("On Monday you told me I liked that ramen place").
 - The first word took about 3 to 4 s with a memory (one 7.5 s right after a pause), against 0.8 s for "Hello there".
 - A greeting before the question ("Good morning Jarvis. Where did I park?") is not looked back on.
+- 2026-12-31: the model check passed on the Pi, 82 of 82. The calendar and web questions were not run: without a strong match the request is the same as before, and ten questions about the calendar brought up nothing but the two that name an event he had told (16).

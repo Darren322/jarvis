@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: 12 (no facts from questions) is live and 14 (the score) is built, both 2026-12-31: Gemma notes 20 of 22 made-up facts with 1 too many. Next is a short grilling for 13, then 15 after Darren has seen Gemma and a cloud model compared (D23). 01 to 11 are built and live; 05 waits for his voice check, 10 for him to hear "sir".
+Resume here: 01 to 14 are built and live (13 since 2026-12-31 19:19, `31243e7`). 16 (the calendar before an old chat) is being built. 15 waits for Darren (Claude recommends no cloud model). 05 waits for his voice check, 10 for him to hear "sir".
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 

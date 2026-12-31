@@ -1,6 +1,6 @@
 # 08: Delete all conversations
 
-Status: in-progress
+Status: ready-for-human (live since 2026-12-31 19:19, `31243e7`; Darren tries it)
 Assignee: Claude (Sonnet high: the program; Opus high: the page)
 Stories: US2
 Blocked by: 05
@@ -47,3 +47,4 @@ Traces to: C8, C9, C11
 - A yes goes to this question before a waiting timer, which then goes on waiting.
 - When the screen has gone between the question and the yes, nothing is deleted and he is asked again, "for good".
 - The program and the page change together: install and go back with both.
+- 2026-12-31, on the Pi, with typed sentences, real taps and made-up conversations: the question, no, yes, one undo for all, the button with its second tap, and a turn said after it was kept. After closing, the old words were gone from the file in 0.06 s. A question about WhatsApp went to Gemma. Not heard by voice.
