@@ -33,6 +33,7 @@ He asked for "multiple chat sessions" as in ChatGPT and Claude, and said yes to 
 | C7 | **After 30 minutes of quiet** a new conversation still starts by itself (fast-memory 09): he can now go back. |
 | C8 | **He can delete a conversation on the page, with an undo.** The facts learned from it stay; those he deletes on the Memory page. |
 | C9 | **Deleted means erased:** once the undo has passed, what was said in it is removed from the database, not only hidden. Copies in the nightly backups stay until those are replaced; he was told. |
+| C11 | **He can delete all of them at once,** by voice with a yes or no, or on the page with a second tap. One undo for all (08, 2026-12-31). |
 | C10 | **A long conversation keeps more:** first more exchanges in the same size, then a summary by Gemma of what is dropped. He said yes to the ticket (07) on 2026-12-31. |
 
 Proposed by Claude, told to him in the same message: one conversation is open at a time; continuing loads only the last exchanges, as Gemma reads about 58 tokens a second; facts are shared by all conversations.
@@ -48,3 +49,4 @@ Proposed by Claude, told to him in the same message: one conversation is open at
 | 05 | [Delete a conversation](issues/05-delete-a-conversation.md) | 02 |
 | 06 | Named sessions. With `planners` 03 | 03 |
 | 07 | [Remember more of a long conversation](issues/07-long-conversations.md) | 03, 05 live |
+| 08 | [Delete all conversations](issues/08-delete-all-conversations.md) | 05 |
