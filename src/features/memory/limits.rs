@@ -19,8 +19,11 @@ const MAX_ENTRIES: usize = 16;
 const MAX_ENTRY_BYTES: usize = 40;
 const AVOID_LEAD: &str = "Avoid:";
 const REMIND_LEAD: &str = "Remind:";
-/// From a pass that failed to the next one, unless the facts change before.
+/// From a pass that had no internet to the next one, unless the facts change before.
 const RETRY_AFTER: Duration = Duration::from_secs(300);
+/// From a pass that failed to the next one. It doubles with each failure in a row, up
+/// to [`RETRY_AFTER`]: until the note is there, an allergy is not warned about.
+const RETRY_FAILED_AFTER: Duration = Duration::from_secs(5);
 /// How long a question about himself waits for the note of a fact he has just told.
 /// Sorting the fact and the cloud model take up to about this long together.
 const NOTE_WAIT: Duration = Duration::from_secs(8);
@@ -408,16 +411,22 @@ impl LimitNotes {
     /// Runs until dropped, which is safe: a note is stored whole or not at all.
     pub(crate) async fn run(self, warn: impl Fn(String)) -> Infallible {
         let mut changes = self.facts.changes();
+        let mut after_failure = RETRY_FAILED_AFTER;
         loop {
             changes.borrow_and_update();
-            let is_done = match self.write_all().await {
-                Ok(is_done) => is_done,
+            let retry = match self.write_all().await {
+                Ok(is_done) => {
+                    after_failure = RETRY_FAILED_AFTER;
+                    (!is_done).then_some(RETRY_AFTER)
+                }
                 Err(error) => {
                     warn(format!(
                         "Warning: a fact has no limit note yet: {}",
                         error_chain(&error)
                     ));
-                    false
+                    let after = after_failure;
+                    after_failure = (after * 2).min(RETRY_AFTER);
+                    Some(after)
                 }
             };
             let changed = async {
@@ -425,11 +434,12 @@ impl LimitNotes {
                     std::future::pending::<()>().await;
                 }
             };
-            if is_done {
-                changed.await;
-            } else {
+            match retry {
+                None => changed.await,
                 // The return of the internet is seen at the next retry at the latest.
-                let _ = tokio::time::timeout(RETRY_AFTER, changed).await;
+                Some(after) => {
+                    let _ = tokio::time::timeout(after, changed).await;
+                }
             }
         }
     }

@@ -282,3 +282,45 @@ async fn a_question_about_himself_waits_for_the_note_of_a_fact_just_told() {
     });
     assert_eq!(found, 1);
 }
+
+/// One failure left an allergy without its note for five minutes.
+#[tokio::test(start_paused = true)]
+async fn a_failed_note_is_tried_again_within_seconds() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let archive = ConversationArchive::open(directory.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let facts = archive.facts_repository();
+    facts
+        .insert("I'm allergic to eggs", FactOrigin::Stated)
+        .await
+        .expect("added");
+    let reach = Arc::new(Mutex::new(Reach::Answered));
+    let (internet, _monitor) = internet::channel(Scripted(reach));
+    let cloud = MockCompletionModel::from_stream_turns([
+        vec![MockStreamEvent::error("the model is busy")],
+        vec![
+            MockStreamEvent::text(EGGS),
+            MockStreamEvent::final_response_with_default_usage(),
+        ],
+    ]);
+    let notes = LimitNotes {
+        facts: facts.clone(),
+        sorter: FactSorter::new(answers(&[])),
+        explainer: LimitExplainer::new(cloud),
+        internet,
+    };
+    let warnings = Arc::new(Mutex::new(0));
+    let counted = Arc::clone(&warnings);
+    let started = tokio::time::Instant::now();
+    tokio::select! {
+        never = notes.run(move |_| *counted.lock().expect("no test panicked") += 1) => match never {},
+        () = async {
+            while facts.limits().await.expect("read").is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        } => {}
+    }
+    assert_eq!(*warnings.lock().expect("no test panicked"), 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+}
