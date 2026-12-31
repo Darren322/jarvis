@@ -315,6 +315,82 @@ async fn a_promised_search_is_made_and_the_promise_leaves_the_conversation() {
     assert!(holds(&harness, 3, FOUND));
 }
 
+/// What he once said was brought up, so nothing of that run may reach the web (W4).
+#[tokio::test]
+async fn a_search_promised_beside_something_he_once_said_is_not_made() {
+    let embedder = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&embedder)
+        .await;
+    let mut vector = vec![0.0_f32; 384];
+    vector[0] = 1.0;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"data": [{"embedding": vector}]})),
+        )
+        .mount(&embedder)
+        .await;
+    let embeddings = RemoteEmbeddings::new(&EmbeddingConfig {
+        base_url: format!("{}/v1", embedder.uri()),
+        model: "bge-test".to_owned(),
+    })
+    .expect("a localhost URL is allowed");
+    let (harness, server) = searching(vec![says(PROMISE)]).await;
+    let directory = tempfile::tempdir().expect("a temporary directory opens");
+    let database = directory.path().join("jarvis.sqlite3");
+    let seed = crate::storage::ConversationArchive::open(&database)
+        .await
+        .expect("archive opens");
+    seed.append_turn(
+        "I liked that ramen place in Hapjeong.",
+        ArchiveOutcome::Completed("Noted, sir.".to_owned()),
+        MemoryEligibility::Eligible,
+        &[],
+        None,
+    )
+    .await
+    .expect("the turn archives");
+    drop(seed);
+    let mut session = ConversationSession::new(database);
+    session.reset().await.expect("the archive opens");
+    let memory = MemoryService::open(
+        session.memory_repository().expect("archive is open"),
+        embeddings,
+    );
+    memory.wait_until_embedder_idle().await;
+    memory.run_idle_pass().await.expect("the memory embeds");
+
+    run_input_loop(
+        &harness.assistant,
+        &mut session,
+        Some(&memory),
+        &mut None::<FailingSpeech>,
+        &mut BufReader::new(std::io::Cursor::new(b"Which ramen place was it?\n/exit\n")),
+        Taps::none(),
+        no_announcements(),
+        None,
+        &mut TerminalPresenter::with_writer(Vec::new()),
+        None,
+        Calls::none(),
+        &harness.panels,
+        &NO_BOARD,
+        None,
+        None,
+        &NO_CODE,
+        None,
+        None,
+    )
+    .await
+    .expect("piped input completes");
+
+    assert!(holds(&harness, 0, "Hapjeong"), "it was brought up");
+    assert_eq!(harness.model.requests().len(), 1);
+    assert_eq!(sent(&server).await, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn a_search_promised_twice_is_not_tried_a_third_time() {
     let (mut harness, server) = searching(vec![says(PROMISE), says(PROMISE)]).await;

@@ -75,14 +75,17 @@ const RECALL_NOTE: &str = "\n\n(The files above are what you remember, oldest fi
 /// The same for a single memory: told that two may disagree, Gemma denied the one.
 const RECALL_NOTE_FOR_ONE: &str = "\n\n(The file above is what you remember. Answer from it.)";
 
-/// As [`RECALL_NOTE`], for memories he did not ask for (memory-quality 13): what
-/// was found may not answer, and then it must stay unsaid.
-const UNASKED_NOTE: &str = "\n\n(The files above are things the user told you before, oldest first. Use them only if \
-     they answer this; if two disagree, give only the last one. Otherwise do not mention them.)";
+/// As [`RECALL_NOTE`], for memories he did not ask for (memory-quality 13). Each
+/// says in its `start` field when he told it. Tried on Gemma on 2026-12-31: told to
+/// use a memory only if it answers, she denied 8 of 12 that did; told to say the day
+/// without where, she put it last, where it reads as the day of what happened.
+const UNASKED_NOTE: &str = "\n\n(The files above are what the user told you before, oldest first. Answer from them, and start with the \
+     words in the start field of the one you use. If two disagree, give only the last one. If they do not say, tell the \
+     user you do not know that.)";
 
 /// The same for a single memory.
-const UNASKED_NOTE_FOR_ONE: &str = "\n\n(The file above is something the user told you before. Use it only if it \
-     answers this; otherwise do not mention it.)";
+const UNASKED_NOTE_FOR_ONE: &str = "\n\n(The file above is what the user told you before. Answer from it, and start with the words in its \
+     start field. If it does not say, tell the user you do not know that.)";
 
 /// Follows a prompt while a Panel is on the screen, so that "close that" and
 /// "what am I looking at?" make sense. It goes on the first request of the run

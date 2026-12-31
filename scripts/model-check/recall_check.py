@@ -19,7 +19,8 @@ with their cosine, `w` for every subject word and `*` for strong.
 
 The bar is chosen on the `choose` questions and checked on the `check` ones: the
 last lines say which bars do best on the first, and what that bar does on the
-second. The bar itself is `UNASKED_BAR` in src/features/memory/look_back.rs.
+second. `final` was written after both had been seen, for the bar as it now is; once a
+bar has been changed because of it, it needs new questions too. The bar itself is `UNASKED_BAR` in src/features/memory/look_back.rs.
 """
 
 import argparse
@@ -44,7 +45,7 @@ from model_check import REPO, CheckError, read_settings
 from note_check import stop, wait_until
 
 DATA = Path(__file__).resolve().parent / "recall.json"
-SETS = ("choose", "check")
+SETS = ("choose", "check", "final")
 WORKERS = 4
 SEED_PORT = 8770
 READY_SECONDS = 30

@@ -74,14 +74,14 @@ const RAMEN: &str = "I liked that ramen place in Hapjeong.";
 const ASKED: &str = "Which ramen place was it?";
 
 #[test]
-fn a_match_is_strong_only_with_every_word_and_the_cosine_floor() {
+fn a_match_is_strong_from_the_cosine_floor_with_or_without_the_words() {
     let floor = UNASKED_BAR.cosine_with_words;
     // (cosine, every word of the prompt is in it, brought up)
     let cases = [
         (floor, true, true),
         (floor - 0.0001, true, false),
-        (0.99, false, false),
-        (floor, false, false),
+        (floor, false, true),
+        (floor - 0.0001, false, false),
     ];
     for (cosine, has_words, is_brought_up) in cases {
         let looked = judged(ASKED, vec![(told(1, RAMEN), cosine, has_words)], &[]);
@@ -200,8 +200,8 @@ fn what_is_brought_up_says_when_he_told_it() {
     let looked = judged(ASKED, vec![(told(7, RAMEN), 0.9, true)], &[]);
     assert_eq!(
         looked.documents[0].to_string(),
-        "<file id: 7>\n<metadata note: \"the user told you this; if you use it, say You told \
-         me, and when\" when: \"on Monday\" />\nI liked that ramen place in Hapjeong.\n</file>\n"
+        "<file id: 7>\n<metadata note: \"the user told you this\" start: \"On Monday you told \
+         me\" />\nI liked that ramen place in Hapjeong.\n</file>\n"
     );
 }
 
@@ -222,16 +222,16 @@ fn a_memory_that_does_not_fit_1024_bytes_is_left_out() {
 fn the_day_is_worded_from_the_stored_time() {
     // Now is Thursday, 31 December 2026.
     let cases = [
-        ("2026-12-31T00:00:00Z", "today"),
-        ("2026-12-30T23:59:59Z", "yesterday"),
-        ("2026-12-30T00:00:00Z", "yesterday"),
-        ("2026-12-29T23:59:59Z", "on Tuesday"),
-        ("2026-12-25T00:00:00Z", "on Friday"),
-        ("2026-12-24T23:59:59Z", "on 24 December"),
-        ("2026-01-02T12:00:00Z", "on 2 January"),
-        ("2025-12-31T12:00:00Z", "on 31 December 2025"),
+        ("2026-12-31T00:00:00Z", "Today"),
+        ("2026-12-30T23:59:59Z", "Yesterday"),
+        ("2026-12-30T00:00:00Z", "Yesterday"),
+        ("2026-12-29T23:59:59Z", "On Tuesday"),
+        ("2026-12-25T00:00:00Z", "On Friday"),
+        ("2026-12-24T23:59:59Z", "On 24 December"),
+        ("2026-01-02T12:00:00Z", "On 2 January"),
+        ("2025-12-31T12:00:00Z", "On 31 December 2025"),
         // The Pi has no battery clock: a time ahead of now is still worded.
-        ("2027-01-01T12:00:00Z", "on 1 January 2027"),
+        ("2027-01-01T12:00:00Z", "On 1 January 2027"),
     ];
     for (said_at, expected) in cases {
         assert_eq!(day_said(at(said_at), now(), &UTC), expected, "{said_at}");
@@ -244,12 +244,12 @@ fn the_day_is_the_day_where_darren_is() {
     // 17:00 UTC on Wednesday is already Thursday there, which is today.
     assert_eq!(
         day_said(at("2026-12-30T17:00:00Z"), now(), &singapore),
-        "today"
+        "Today"
     );
 }
 
 #[test]
-fn a_look_back_leaves_the_weather_to_the_web_and_needs_a_word() {
+fn only_a_question_is_looked_back_on_and_the_weather_is_the_webs() {
     let cases = [
         (ASKED, true),
         ("Where does my sister live?", true),
@@ -260,6 +260,9 @@ fn a_look_back_leaves_the_weather_to_the_web_and_needs_a_word() {
         // "train" and "Rainer" are not rain.
         ("When is my train?", true),
         ("Where does Rainer live?", true),
+        // Told or ordered, not asked.
+        ("I parked on level 2 today.", false),
+        ("Tell me a joke about plumbers", false),
         // No word to look for.
         ("What is it?", false),
         ("Jarvis, again please", false),

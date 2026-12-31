@@ -8,6 +8,7 @@ use wiremock::{
 
 use crate::clients::remote_embeddings::RemoteEmbeddings;
 use crate::config::EmbeddingConfig;
+use crate::features::assistant::LookBackReport;
 use crate::storage::{
     ArchiveOutcome, ConversationArchive, FactOrigin, MemoryEligibility, SourceId, Speaker,
 };
@@ -479,9 +480,9 @@ async fn filler_around_the_subject_is_not_required_of_jarviss_reply() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// Every vector is the same, so only the words and what may be read decide.
+/// Every vector is the same, so only what is asked and what may be read decide.
 #[tokio::test]
-async fn a_look_back_finds_a_statement_by_its_words_and_never_a_forgotten_one() {
+async fn a_look_back_answers_a_question_and_never_with_a_forgotten_statement() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/health"))
@@ -501,13 +502,12 @@ async fn a_look_back_finds_a_statement_by_its_words_and_never_a_forgotten_one() 
         open_with_statement("look-back", &server.uri(), "I parked on level 4.").await;
     memory.run_idle_pass().await.expect("memories embed");
 
-    // The keyword search stems, so "park" finds "parked".
     let (found, _) = memory.look_back("Where did I park?", &[]).await;
     assert_eq!(found.source_ids, vec![parked]);
     assert_eq!(found.documents[0].text, "I parked on level 4.");
-    // A word the memory lacks, and no cosine alone is enough.
-    let (other, _) = memory.look_back("Where did I park the bike?", &[]).await;
-    assert!(other.documents.is_empty());
+    let (told, report) = memory.look_back("I parked on level 2 today.", &[]).await;
+    assert!(told.documents.is_empty());
+    assert_eq!(report, LookBackReport::NotSearched);
 
     memory.forget_source(parked).await.expect("forgets");
     let (forgotten, _) = memory.look_back("Where did I park?", &[]).await;

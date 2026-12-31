@@ -2459,7 +2459,7 @@ async fn request_bodies(server: &MockServer) -> Vec<String> {
 #[tokio::test]
 async fn without_a_strong_match_the_request_is_byte_for_byte_the_one_with_no_memory() {
     let cases = [
-        ("a match just under the bar", Looking::scoring(0.7499)),
+        ("a match just under the bar", Looking::scoring(0.7199)),
         (
             "an embedder that fails",
             Looking {
@@ -2588,9 +2588,12 @@ async fn a_strong_match_is_brought_up_with_its_day_and_only_then_stays_off_the_w
             assert_eq!(conversation.len(), 2);
             let brought_up = format!("{:?}", conversation[0]);
             assert!(brought_up.contains(RAMEN), "{brought_up}");
-            assert!(brought_up.contains("today"), "{brought_up}");
+            assert!(brought_up.contains("Today you told me"), "{brought_up}");
             let asked = format!("{:?}", conversation[1]);
-            assert!(asked.contains("Use it only if it answers this"), "{asked}");
+            assert!(
+                asked.contains("start with the words in its start field"),
+                "{asked}"
+            );
         }
         // Neither the memory nor the note stays in the conversation, and what it
         // holds is not brought up again.
@@ -2602,7 +2605,7 @@ async fn a_strong_match_is_brought_up_with_its_day_and_only_then_stays_off_the_w
             requests.requests().last().expect("asked").chat_history
         );
         assert!(!history.contains(RAMEN), "{history}");
-        assert!(!history.contains("Use it only"), "{history}");
+        assert!(!history.contains("start field"), "{history}");
         drop((memory, session));
         assert_eq!(
             saved_rows(

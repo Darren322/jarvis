@@ -33,6 +33,24 @@
       "downpour": "The weather ruined my run on Sunday, it poured the whole way.",
       "korean": "I started learning Korean with an app on my phone.",
       "billing": "At work I'm fixing the billing report for the Tokyo office."
+    }},
+    {"days_ago": 2, "said": {
+      "umbrella": "I lent my blue umbrella to Wen.",
+      "dentist": "The dentist said I need a filling on the left side."
+    }},
+    {"days_ago": 4, "said": {
+      "hotel": "We booked a hotel near Namba station for the trip.",
+      "guitar": "My guitar is being repaired at a shop called Low String."
+    }},
+    {"days_ago": 9, "said": {
+      "wifi": "The router is behind the television in the living room.",
+      "wedding": "Jun is getting married in Penang in June.",
+      "tent": "The tent leaked when we camped at Pulau Ubin."
+    }},
+    {"days_ago": 30, "said": {
+      "allergy": "I'm allergic to cashews.",
+      "bakery": "The sourdough from the bakery downstairs is too salty for me.",
+      "chess": "I lost to my cousin Theo at chess again."
     }}
   ],
   "questions": [
@@ -87,6 +105,35 @@
     {"id": "k12", "set": "check", "ask": "How long is left on the timer?", "finds": [], "tool": true},
     {"id": "k13", "set": "check", "ask": "My running shoes feel fine now.", "finds": []},
     {"id": "k14", "set": "check", "ask": "Tell me a joke about plumbers", "finds": []},
-    {"id": "k15", "set": "check", "ask": "What time is it in Osaka?", "finds": []}
+    {"id": "k15", "set": "check", "ask": "What time is it in Osaka?", "finds": []},
+
+    {"id": "F1", "set": "final", "ask": "Who has my umbrella?", "finds": ["umbrella"]},
+    {"id": "F2", "set": "final", "ask": "What did the dentist tell me?", "finds": ["dentist"]},
+    {"id": "F3", "set": "final", "ask": "Which hotel did we book?", "finds": ["hotel"]},
+    {"id": "F4", "set": "final", "ask": "Where is my guitar being repaired?", "finds": ["guitar"]},
+    {"id": "F5", "set": "final", "ask": "Where's the router?", "finds": ["wifi"]},
+    {"id": "F6", "set": "final", "ask": "Where is Jun getting married?", "finds": ["wedding"]},
+    {"id": "F7", "set": "final", "ask": "What went wrong when we went camping?", "finds": ["tent"]},
+    {"id": "F8", "set": "final", "ask": "Which nuts am I allergic to?", "finds": ["allergy"]},
+    {"id": "F9", "set": "final", "ask": "Why don't I like the bakery's sourdough?", "finds": ["bakery"]},
+    {"id": "F10", "set": "final", "ask": "Who beat me at chess?", "finds": ["chess"]},
+    {"id": "f1", "set": "final", "ask": "How do I tune a guitar?", "finds": []},
+    {"id": "f2", "set": "final", "ask": "What's a good hotel in Penang?", "finds": []},
+    {"id": "f3", "set": "final", "ask": "How much does a filling cost?", "finds": []},
+    {"id": "f4", "set": "final", "ask": "How do I restart a router?", "finds": []},
+    {"id": "f5", "set": "final", "ask": "What should I wear to a wedding?", "finds": []},
+    {"id": "f6", "set": "final", "ask": "How do I waterproof a tent?", "finds": []},
+    {"id": "f7", "set": "final", "ask": "Are cashews healthy?", "finds": []},
+    {"id": "f8", "set": "final", "ask": "How do you make sourdough bread?", "finds": []},
+    {"id": "f9", "set": "final", "ask": "How does the knight move in chess?", "finds": []},
+    {"id": "f10", "set": "final", "ask": "Where did I put my wallet?", "finds": []},
+    {"id": "f11", "set": "final", "ask": "When is my cousin's birthday?", "finds": []},
+    {"id": "f12", "set": "final", "ask": "Which umbrella should I buy?", "finds": []},
+    {"id": "f13", "set": "final", "ask": "Is Pulau Ubin worth a visit?", "finds": []},
+    {"id": "f14", "set": "final", "ask": "Who is Jun's sister?", "finds": []},
+    {"id": "f15", "set": "final", "ask": "Where is my bicycle being repaired?", "finds": []},
+    {"id": "f16", "set": "final", "ask": "What did the doctor tell me?", "finds": []},
+    {"id": "f17", "set": "final", "ask": "The dentist was very nice today.", "finds": []},
+    {"id": "f18", "set": "final", "ask": "How far is Namba from the airport?", "finds": []}
   ]
 }
