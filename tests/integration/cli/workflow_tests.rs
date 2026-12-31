@@ -85,6 +85,8 @@ async fn binary_runs_help_reset_exit_with_local_health_and_no_model_request() {
     let completions: Vec<serde_json::Value> = requests
         .iter()
         .filter(|request| request.method.as_str() == "POST")
+        // Loading or saving what the server has read asks the model nothing.
+        .filter(|request| !request.url.path().starts_with("/slots/"))
         .map(|request| serde_json::from_slice(&request.body).expect("a JSON request body"))
         .collect();
     let (warmups, answers): (Vec<_>, Vec<_>) = completions

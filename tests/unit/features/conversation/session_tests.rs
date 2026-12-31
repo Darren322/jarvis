@@ -3156,3 +3156,35 @@ async fn a_conversation_is_read_ahead_beside_the_one_going_on_and_loaded_on_goin
     );
     remove_archive(&path);
 }
+
+/// A load that fails empties the slot, and an empty start was once loaded over a
+/// conversation the server still held (2027-01-01).
+#[tokio::test]
+async fn a_start_that_was_not_there_is_loaded_again_only_after_it_was_saved() {
+    let (assistant, server) = wire_assistant().await;
+    let store = crate::clients::prompt_store::PromptStore::new(&server.uri());
+    let assistant = assistant.with_saved_prompts(store.expect("a local URL"));
+    let mut session = ConversationSession::new(archive_path());
+    session.reset().await.expect("the archive opens");
+    let warm = async |session: &mut ConversationSession| {
+        let warmup = session.present_warmup().await;
+        assistant.warm_cache(warmup).await.expect("read");
+    };
+
+    warm(&mut session).await;
+    warm(&mut session).await;
+    let load = "/slots/0 action=restore start.bin";
+    let save = "/slots/0 action=save start.bin";
+    let read = "0 \"Hello.\"";
+    // The server has no such path yet: the load and the saves fail.
+    assert_eq!(asked_of(&server).await, [load, read, save, read, save]);
+
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::path_regex("^/slots/"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    warm(&mut session).await;
+    warm(&mut session).await;
+    assert_eq!(asked_of(&server).await[5..], [read, save, load, read, save]);
+}

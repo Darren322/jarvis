@@ -15,6 +15,8 @@ const STORE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) enum PromptStoreError {
     #[error("prompt store URL is not allowed")]
     InvalidEndpoint(#[from] LocalEndpointError),
+    #[error("the model server has not saved it")]
+    NotSaved,
     #[error("the model server could not save or load what it read")]
     Http(#[source] reqwest::Error),
 }

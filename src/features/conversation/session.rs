@@ -795,7 +795,7 @@ fn without_searched_again(mut exchanges: Vec<EarlierExchange>) -> Vec<EarlierExc
 fn start_warmup(facts: Option<Message>) -> CacheWarmup {
     CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT))
         .with_facts(facts)
-        .beginning_with(SavedPrompt::Start)
+        .into_start()
 }
 
 fn cache_warmup(history: &History) -> Option<CacheWarmup> {

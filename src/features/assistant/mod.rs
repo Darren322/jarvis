@@ -13,6 +13,10 @@ mod title_conversation;
 use std::{
     future::Future,
     hash::{DefaultHasher, Hash, Hasher},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -153,6 +157,8 @@ pub(crate) struct CacheWarmup {
     prompt: Message,
     /// What the server loads first, because it saved the text or the start of it.
     begins_with: Option<SavedPrompt>,
+    /// Whether this is [`SavedPrompt::Start`] itself, to be saved once it is read.
+    is_start: bool,
 }
 
 impl CacheWarmup {
@@ -162,6 +168,7 @@ impl CacheWarmup {
             history,
             prompt,
             begins_with: None,
+            is_start: false,
         }
     }
 
@@ -169,6 +176,12 @@ impl CacheWarmup {
     pub(crate) fn beginning_with(mut self, saved: SavedPrompt) -> Self {
         self.begins_with = Some(saved);
         self
+    }
+
+    /// Says that this is how every request begins, with no conversation in it.
+    pub(crate) fn into_start(mut self) -> Self {
+        self.is_start = true;
+        self.beginning_with(SavedPrompt::Start)
     }
 
     /// Two warm-ups with the same one send the same text.
@@ -252,6 +265,10 @@ pub(crate) struct Assistant {
     agent: Agent,
     /// Where the server saves what it read. `None` when it saves nothing.
     saved: Option<PromptStore>,
+    /// Whether [`SavedPrompt::Start`] can be loaded. Taken to be so at first, as an
+    /// earlier run may have saved it. A load that fails empties the slot, so it is
+    /// not tried again before the next save.
+    start_is_saved: Arc<AtomicBool>,
     /// Which of the optional tools `agent` has.
     optional: OptionalTools,
     /// Set only on a copy made for one run (see [`Self::for_search`]), so two
@@ -267,6 +284,7 @@ impl Assistant {
         Self {
             agent,
             saved: None,
+            start_is_saved: Arc::new(AtomicBool::new(true)),
             optional: OptionalTools::default(),
             search: None,
             memories: Memories::Asked,
@@ -322,6 +340,7 @@ impl Assistant {
         self.optional.web_search.then(|| Self {
             agent: self.agent.clone(),
             saved: self.saved.clone(),
+            start_is_saved: Arc::clone(&self.start_is_saved),
             optional: self.optional,
             search: Some(search),
             memories: self.memories.clone(),
@@ -346,6 +365,7 @@ impl Assistant {
         Self {
             agent: self.agent.clone(),
             saved: self.saved.clone(),
+            start_is_saved: Arc::clone(&self.start_is_saved),
             optional: self.optional,
             search: None,
             memories,
@@ -442,11 +462,17 @@ impl Assistant {
         warmup: CacheWarmup,
     ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
         let loading = self.loading(warmup.begins_with, ServerSlot::Conversation);
+        let is_start = warmup.is_start;
         let reading = self.reading(warmup, ServerSlot::Conversation);
+        let saving = self.saving(SavedPrompt::Start, ServerSlot::Conversation);
         async move {
             // Without it the request is read from the start, as it always was.
             let _ = loading.await;
-            reading.await
+            reading.await?;
+            if is_start {
+                let _ = saving.await;
+            }
+            Ok(())
         }
     }
 
@@ -460,15 +486,11 @@ impl Assistant {
         // All of them begin alike, and a chore has pushed that out of this slot.
         let loading = self.loading(Some(SavedPrompt::Start), ServerSlot::Side);
         let reading = self.reading(warmup, ServerSlot::Side);
-        let store = self.saved.clone();
+        let saving = self.saving(save_as, ServerSlot::Side);
         async move {
             let _ = loading.await;
             reading.await?;
-            if let Some(store) = store {
-                let slot = ServerSlot::Side.id();
-                store.save(slot, &save_as.file_name()).await?;
-            }
-            Ok(())
+            Ok(saving.await?)
         }
     }
 
@@ -485,11 +507,39 @@ impl Assistant {
         slot: ServerSlot,
     ) -> impl Future<Output = Result<(), PromptStoreError>> + Send + 'static {
         let store = self.saved.clone();
+        let start_is_saved = Arc::clone(&self.start_is_saved);
         async move {
-            match (store, saved) {
-                (Some(store), Some(saved)) => store.load(slot.id(), &saved.file_name()).await,
-                (None, _) | (_, None) => Ok(()),
+            let (Some(store), Some(saved)) = (store, saved) else {
+                return Ok(());
+            };
+            if saved != SavedPrompt::Start {
+                return store.load(slot.id(), &saved.file_name()).await;
             }
+            if !start_is_saved.load(Ordering::Relaxed) {
+                return Err(PromptStoreError::NotSaved);
+            }
+            let loaded = store.load(slot.id(), &saved.file_name()).await;
+            start_is_saved.store(loaded.is_ok(), Ordering::Relaxed);
+            loaded
+        }
+    }
+
+    fn saving(
+        &self,
+        save_as: SavedPrompt,
+        slot: ServerSlot,
+    ) -> impl Future<Output = Result<(), PromptStoreError>> + Send + 'static {
+        let store = self.saved.clone();
+        let start_is_saved = Arc::clone(&self.start_is_saved);
+        async move {
+            let Some(store) = store else {
+                return Ok(());
+            };
+            store.save(slot.id(), &save_as.file_name()).await?;
+            if save_as == SavedPrompt::Start {
+                start_is_saved.store(true, Ordering::Relaxed);
+            }
+            Ok(())
         }
     }
 
