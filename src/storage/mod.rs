@@ -5,6 +5,7 @@ mod board;
 mod chunking;
 mod code_runs;
 mod conversations;
+mod deleted_conversations;
 mod error;
 mod facts;
 mod memory_repository;

@@ -2,8 +2,9 @@
 //! across `turns`, their reports, their code runs and their memory sources.
 //!
 //! This reads what was said back out of the archive, so the words of a forgotten
-//! conversation are left out by the query itself. Only a turn that is a memory
-//! has a source, so only such a turn can have been forgotten.
+//! turn, and of a conversation marked as deleted, are left out by the query
+//! itself. Only a turn that is a memory has a source, so only such a turn can
+//! have been forgotten.
 
 use std::time::Duration;
 
@@ -21,10 +22,13 @@ use super::turn_reports::{self, TurnReport, duration};
 const ANSWERS: &str = "WITH answers AS (
     SELECT t.id AS turn_id, c.id AS run_id, t.created_at_unix_ms AS at, t.outcome,
            r.kind, r.total_ms,
-           CASE WHEN r.kind IS 'reminder' OR s.state IS 'forgotten' THEN NULL
+           CASE WHEN r.kind IS 'reminder' OR s.state IS 'forgotten'
+                     OR d.deleted_at_unix_ms IS NOT NULL THEN NULL
                 ELSE t.user_text END AS asked,
-           CASE WHEN s.state IS 'forgotten' THEN NULL ELSE t.assistant_text END AS replied
+           CASE WHEN s.state IS 'forgotten' OR d.deleted_at_unix_ms IS NOT NULL THEN NULL
+                ELSE t.assistant_text END AS replied
     FROM turns t
+    JOIN sessions d ON d.id = t.session_id
     LEFT JOIN turn_reports r ON r.turn_id = t.id
     LEFT JOIN code_runs c ON c.turn_id = t.id
     LEFT JOIN sources s ON s.turn_id = t.id
@@ -73,8 +77,8 @@ pub(crate) struct PastAnswer {
     pub(crate) at_unix_ms: i64,
     pub(crate) ending: Ending,
     /// What was said, for this Pi's screen only: never logged, traced or sent on.
-    /// `None` for a reminder, a stopped code question and a forgotten
-    /// conversation.
+    /// `None` for a reminder, a stopped code question, a forgotten turn and a
+    /// deleted conversation.
     pub(crate) asked: Option<String>,
     /// As `asked`; `None` also when there was no answer.
     pub(crate) replied: Option<String>,

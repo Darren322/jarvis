@@ -249,6 +249,15 @@ impl App {
             let writer = TitleWriter::new(self.local_llm.model());
             session.set_titler(ConversationTitler::new(writer, titles));
         }
+        // What was deleted just before a stop is erased now.
+        if let Some(memory) = session.memory_repository()
+            && let Err(error) = memory.erase_deleted_conversations().await
+        {
+            eprintln!(
+                "Warning: deleted conversations are not erased yet: {}",
+                error_chain(&error)
+            );
+        }
         if let Some(reports) = session.turn_reports_repository() {
             // `run` is called once, so the cell is still empty.
             let _ = self.answer_reports.set(reports);

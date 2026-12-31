@@ -37,8 +37,11 @@ pub(crate) struct Examination {
 /// partial index `turns_awaiting_facts`. A turn qualifies only while its conversation
 /// source is active: a turn Darren made Jarvis forget is never mined for facts again.
 /// One whose answer was built on something forgotten still is, for Darren's words.
+/// No turn of a conversation marked as deleted is.
 const OPEN_TURN: &str = "t.facts_examined = 0 AND t.outcome = 'completed'
-     AND EXISTS (SELECT 1 FROM sources s WHERE s.turn_id = t.id AND s.state = 'active')";
+     AND EXISTS (SELECT 1 FROM sources s WHERE s.turn_id = t.id AND s.state = 'active')
+     AND NOT EXISTS (SELECT 1 FROM sessions d
+                     WHERE d.id = t.session_id AND d.deleted_at_unix_ms IS NOT NULL)";
 
 impl FactsRepository {
     /// The oldest completed turn not yet examined, leaving out `skipped` (turns the

@@ -1,6 +1,7 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 
 use crate::storage::chunking::conversation_text;
+use crate::storage::deleted_conversations::HIDDEN_SOURCES;
 use crate::storage::sqlite_vec::{EMBEDDING_DIMENSIONS, vector_blob};
 use crate::storage::{
     MemoryId, MemoryKind, MemoryRepository, MemoryStats, MemorySummary, RecalledMemory, SourceId,
@@ -9,6 +10,8 @@ use crate::storage::{
 
 const MAX_LIST_ITEMS: usize = 50;
 const MAX_SEARCH_RESULTS: usize = 50;
+/// The largest `k` sqlite-vec 0.1.6 takes.
+const MAX_VECTOR_NEIGHBOURS: i64 = 4096;
 const MAX_EMBEDDING_PAGE: usize = 32;
 
 /// How many memories the selected rows are to Darren: the two sides of an
@@ -30,7 +33,7 @@ impl MemoryRepository {
         let memories = self
             .connection
             .call(move |connection| {
-                let mut statement = connection.prepare(
+                let mut statement = connection.prepare(&format!(
                     "SELECT id, source_id, kind, text FROM (
                          SELECT id, source_id, kind, text, created_at_unix_ms,
                                 ROW_NUMBER() OVER (
@@ -39,11 +42,12 @@ impl MemoryRepository {
                                     ORDER BY conversation_text IS 'exchange' DESC, id
                                 ) AS place
                          FROM memories
-                         WHERE ?1 IS NULL OR instr(lower(text), lower(?1)) > 0
+                         WHERE (?1 IS NULL OR instr(lower(text), lower(?1)) > 0)
+                           AND source_id NOT IN {HIDDEN_SOURCES}
                      )
                      WHERE place = 1
-                     ORDER BY created_at_unix_ms DESC, id DESC LIMIT ?2",
-                )?;
+                     ORDER BY created_at_unix_ms DESC, id DESC LIMIT ?2"
+                ))?;
                 statement
                     .query_map(params![query, limit], |row| {
                         Ok(MemorySummary {
@@ -72,15 +76,27 @@ impl MemoryRepository {
                         .map(|count| count.max(0) as usize)
                 };
                 Ok(MemoryStats {
-                    memories: count(&format!("SELECT {LISTED_MEMORIES} FROM memories"), &[])?,
+                    memories: count(
+                        &format!(
+                            "SELECT {LISTED_MEMORIES} FROM memories
+                             WHERE source_id NOT IN {HIDDEN_SOURCES}"
+                        ),
+                        &[],
+                    )?,
                     pending_embeddings: count(
-                        "SELECT COUNT(*) FROM memories WHERE embedding_model IS NOT ?1",
+                        &format!(
+                            "SELECT COUNT(*) FROM memories
+                             WHERE embedding_model IS NOT ?1 AND source_id NOT IN {HIDDEN_SOURCES}"
+                        ),
                         &[&embedding_model],
                     )?,
                     conversation_sources: count(
-                        "SELECT COUNT(*) FROM sources s
-                         WHERE s.kind = 'conversation' AND s.state = 'active'
-                           AND EXISTS (SELECT 1 FROM memories m WHERE m.source_id = s.id)",
+                        &format!(
+                            "SELECT COUNT(*) FROM sources s
+                             WHERE s.kind = 'conversation' AND s.state = 'active'
+                               AND s.id NOT IN {HIDDEN_SOURCES}
+                               AND EXISTS (SELECT 1 FROM memories m WHERE m.source_id = s.id)"
+                        ),
                         &[],
                     )?,
                     import_sources: count(
@@ -103,10 +119,11 @@ impl MemoryRepository {
         let pending = self
             .connection
             .call(move |connection| {
-                let mut statement = connection.prepare(
-                    "SELECT id, text FROM memories WHERE embedding_model IS NOT ?1
-                     ORDER BY id LIMIT ?2",
-                )?;
+                let mut statement = connection.prepare(&format!(
+                    "SELECT id, text FROM memories
+                     WHERE embedding_model IS NOT ?1 AND source_id NOT IN {HIDDEN_SOURCES}
+                     ORDER BY id LIMIT ?2"
+                ))?;
                 statement
                     .query_map(params![embedding_model, limit], |row| {
                         Ok((MemoryId(row.get(0)?), row.get(1)?))
@@ -117,8 +134,8 @@ impl MemoryRepository {
         Ok(pending)
     }
 
-    /// Stores one vector. Returns `false` when the memory was deleted while it
-    /// was being embedded, in which case nothing is written.
+    /// Stores one vector. Returns `false` when the memory, or its conversation,
+    /// was deleted while it was being embedded, in which case nothing is written.
     pub(crate) async fn store_embedding(
         &self,
         id: MemoryId,
@@ -138,8 +155,11 @@ impl MemoryRepository {
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let is_exchange: Option<bool> = transaction
                     .query_row(
-                        "UPDATE memories SET embedding_model = ?2 WHERE id = ?1
-                         RETURNING conversation_text IS 'exchange'",
+                        &format!(
+                            "UPDATE memories SET embedding_model = ?2
+                             WHERE id = ?1 AND source_id NOT IN {HIDDEN_SOURCES}
+                             RETURNING conversation_text IS 'exchange'"
+                        ),
                         params![id.0, embedding_model],
                         |row| row.get(0),
                     )
@@ -192,12 +212,13 @@ impl MemoryRepository {
         let ids = self
             .connection
             .call(move |connection| {
-                let mut statement = connection.prepare(
+                let mut statement = connection.prepare(&format!(
                     "SELECT m.id FROM memories_fts
                      JOIN memories m ON m.id = memories_fts.rowid
                      WHERE memories_fts MATCH ?1 AND (m.conversation_text IS 'exchange') = ?3
-                     ORDER BY memories_fts.rank LIMIT ?2",
-                )?;
+                       AND m.source_id NOT IN {HIDDEN_SOURCES}
+                     ORDER BY memories_fts.rank LIMIT ?2"
+                ))?;
                 statement
                     .query_map(params![fts_query, limit, exchanges], |row| {
                         Ok(MemoryId(row.get(0)?))
@@ -212,6 +233,9 @@ impl MemoryRepository {
     /// not as in [`Self::search_keyword`]. The others are left out inside the KNN,
     /// so they take none of its `limit` places. Vectors from another embedding
     /// model are ignored until they are re-embedded.
+    ///
+    /// The memories of a deleted conversation that is not yet erased are still in
+    /// the vector table, so the KNN asks for that many more.
     pub(crate) async fn search_vector(
         &self,
         vector: Vec<f32>,
@@ -230,17 +254,25 @@ impl MemoryRepository {
         let hits = self
             .connection
             .call(move |connection| {
-                let mut statement = connection.prepare(
+                let hidden: i64 = connection.query_row(
+                    &format!("SELECT COUNT(*) FROM memories WHERE source_id IN {HIDDEN_SOURCES}"),
+                    [],
+                    |row| row.get(0),
+                )?;
+                let nearest = limit.saturating_add(hidden).min(MAX_VECTOR_NEIGHBOURS);
+                let mut statement = connection.prepare(&format!(
                     "WITH nearest AS (
                         SELECT rowid, distance FROM memory_vectors
                         WHERE embedding MATCH ?1 AND k = ?2 AND is_exchange = ?4
                      )
                      SELECT n.rowid, n.distance FROM nearest n
                      JOIN memories m ON m.id = n.rowid AND m.embedding_model = ?3
-                     ORDER BY n.distance",
-                )?;
+                     WHERE m.source_id NOT IN {HIDDEN_SOURCES}
+                     ORDER BY n.distance LIMIT ?5"
+                ))?;
+                let values = params![blob, nearest, embedding_model, exchanges, limit];
                 statement
-                    .query_map(params![blob, limit, embedding_model, exchanges], |row| {
+                    .query_map(values, |row| {
                         let distance: f64 = row.get(1)?;
                         // Vectors are L2-normalized, so cosine = 1 - d^2 / 2.
                         Ok((
@@ -274,7 +306,8 @@ impl MemoryRepository {
                      FROM memories m JOIN sources s ON s.id = m.source_id
                      LEFT JOIN turns t
                        ON t.id = s.turn_id AND m.conversation_text = 'exchange'
-                     WHERE m.id IN ({placeholders}) AND s.state = 'active'"
+                     WHERE m.id IN ({placeholders}) AND s.state = 'active'
+                       AND s.id NOT IN {HIDDEN_SOURCES}"
                 ))?;
                 statement
                     .query_map(params_from_iter(ids.iter().map(|id| id.0)), |row| {

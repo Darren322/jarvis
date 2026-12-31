@@ -260,6 +260,16 @@ impl ConversationArchive {
                 };
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // A deleted conversation takes no more turns, marked or erased.
+                let is_open: bool = transaction.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sessions
+                     WHERE id = ?1 AND deleted_at_unix_ms IS NULL)",
+                    [session_id],
+                    |row| row.get(0),
+                )?;
+                if !is_open {
+                    return Ok(None);
+                }
                 transaction.execute(
                     "INSERT INTO turns (
                         session_id, created_at_unix_ms, user_text, assistant_text, outcome,
@@ -300,14 +310,14 @@ impl ConversationArchive {
                     }
                 }
                 transaction.commit()?;
-                Ok(ArchiveReceipt {
+                Ok(Some(ArchiveReceipt {
                     turn_id: TurnId(turn_id),
                     source_id,
                     memory,
-                })
+                }))
             })
             .await?;
-        Ok(receipt)
+        receipt.ok_or(StorageError::ConversationDeleted)
     }
 }
 

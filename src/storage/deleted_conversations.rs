@@ -1,0 +1,189 @@
+//! Deleting a past conversation (sessions 05): a mark that hides it at once and
+//! can be taken away again, and the erase that removes its words for good.
+//!
+//! The mark changes nothing else: the reads leave a marked conversation out, so
+//! taking the mark away puts everything back. The erase deletes the rows in one
+//! transaction and then rewrites the file, since SQLite, FTS5 and sqlite-vec all
+//! leave deleted text or vectors behind. The marked `sessions` row goes last, so
+//! an erase that was stopped is finished by the next one.
+
+use rusqlite::{Connection as SqliteConnection, Transaction, TransactionBehavior, params};
+
+use super::SessionId;
+use super::error::StorageError;
+use super::memory_repository::MemoryRepository;
+use super::time::unix_time_ms;
+
+/// The sources of the conversations marked as deleted, as a subquery for
+/// `source_id NOT IN`. `CROSS JOIN` keeps SQLite starting at the few marked
+/// sessions.
+pub(super) const HIDDEN_SOURCES: &str = "(SELECT s.id FROM sessions d
+    CROSS JOIN turns t ON t.session_id = d.id
+    CROSS JOIN sources s ON s.turn_id = t.id
+    WHERE d.deleted_at_unix_ms IS NOT NULL)";
+
+/// The turns of the conversations marked as deleted, as a subquery.
+const MARKED_TURNS: &str = "(SELECT t.id FROM sessions d
+    CROSS JOIN turns t ON t.session_id = d.id
+    WHERE d.deleted_at_unix_ms IS NOT NULL)";
+
+impl MemoryRepository {
+    /// Marks a conversation as deleted: from now on no search, list, count,
+    /// embedding or noting pass reads it, and nothing can be added to it. An
+    /// unknown or already marked one changes nothing. The caller ends the
+    /// conversation that is going on before marking it.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the bin of sessions 05 calls it")
+    )]
+    pub(crate) async fn mark_conversation_deleted(
+        &self,
+        id: SessionId,
+    ) -> Result<(), StorageError> {
+        let now = unix_time_ms()?;
+        self.connection
+            .call(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                transaction.execute(
+                    "UPDATE sessions SET deleted_at_unix_ms = ?2
+                     WHERE id = ?1 AND deleted_at_unix_ms IS NULL",
+                    params![id.0, now],
+                )?;
+                transaction.commit()
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Takes the mark away: the undo. Once the erase has removed the turns there
+    /// is nothing to put back, and the mark stays so that the erase is finished.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the undo of sessions 05 calls it")
+    )]
+    pub(crate) async fn restore_conversation(&self, id: SessionId) -> Result<(), StorageError> {
+        self.connection
+            .call(move |connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                transaction.execute(
+                    "UPDATE sessions SET deleted_at_unix_ms = NULL
+                     WHERE id = ?1 AND EXISTS (SELECT 1 FROM turns WHERE session_id = ?1)",
+                    [id.0],
+                )?;
+                transaction.commit()
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Erases every marked conversation: its turns, their reports, code runs,
+    /// sources, links and memories. Facts stay. A conversation that recalled an
+    /// erased one keeps its turns and Darren's words, and loses the link and its
+    /// exchange memories, as when a source is forgotten. Safe to repeat, and
+    /// nothing marked costs one query.
+    ///
+    /// It rewrites the whole database file, so it holds the SQLite worker for a
+    /// time that grows with the archive.
+    pub(crate) async fn erase_deleted_conversations(&self) -> Result<(), StorageError> {
+        self.connection
+            .call(|connection| {
+                let has_marked: bool = connection.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sessions WHERE deleted_at_unix_ms IS NOT NULL)",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if !has_marked {
+                    return Ok(());
+                }
+                erase_rows(connection)?;
+                rewrite_file(connection)?;
+                connection.execute(
+                    "DELETE FROM sessions
+                     WHERE deleted_at_unix_ms IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id)",
+                    [],
+                )?;
+                Ok::<_, rusqlite::Error>(())
+            })
+            .await?;
+        Ok(())
+    }
+}
+
+/// Deletes, in one immediate transaction, everything of the marked conversations
+/// but their `sessions` rows, which lose their titles.
+fn erase_rows(connection: &mut SqliteConnection) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Memories go first, while the links still say who recalled them. Their
+    // delete trigger removes the keyword and vector rows.
+    transaction.execute_batch(&format!(
+        "WITH RECURSIVE affected(id) AS (
+             SELECT id FROM {HIDDEN_SOURCES}
+             UNION
+             SELECT l.source_id FROM source_links l
+             JOIN affected a ON l.depends_on_source_id = a.id
+         )
+         DELETE FROM memories
+         WHERE source_id IN {HIDDEN_SOURCES}
+            OR (conversation_text = 'exchange' AND source_id IN (SELECT id FROM affected));
+         DELETE FROM source_links
+         WHERE source_id IN {HIDDEN_SOURCES} OR depends_on_source_id IN {HIDDEN_SOURCES};
+         DELETE FROM sources WHERE turn_id IN {MARKED_TURNS};
+         DELETE FROM turn_report_stages WHERE turn_id IN {MARKED_TURNS};
+         DELETE FROM turn_reports WHERE turn_id IN {MARKED_TURNS};
+         DELETE FROM code_run_files
+         WHERE run_id IN (SELECT id FROM code_runs WHERE turn_id IN {MARKED_TURNS});
+         DELETE FROM code_runs WHERE turn_id IN {MARKED_TURNS};
+         DELETE FROM turns WHERE id IN {MARKED_TURNS};
+         UPDATE sessions SET title = NULL WHERE deleted_at_unix_ms IS NOT NULL;
+         -- An FTS5 delete only adds a marker: the old words stay in its segments.
+         INSERT INTO memories_fts(memories_fts) VALUES ('rebuild');"
+    ))?;
+    rebuild_vectors(&transaction)?;
+    transaction.commit()
+}
+
+/// Builds the vector table anew around the vectors it holds: sqlite-vec 0.1.6
+/// leaves a deleted vector's bytes in its chunk (its issue 54), also those of
+/// vectors that were replaced long ago.
+fn rebuild_vectors(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    // The table's own definition, so that no later migration is undone here.
+    let create_table: String = transaction.query_row(
+        "SELECT sql FROM sqlite_master WHERE name = 'memory_vectors'",
+        [],
+        |row| row.get(0),
+    )?;
+    transaction.execute_batch(
+        "CREATE TEMP TABLE kept_vectors AS
+             SELECT rowid AS memory_id, embedding, is_exchange FROM memory_vectors;
+         DROP TABLE memory_vectors;",
+    )?;
+    transaction.execute_batch(&create_table)?;
+    transaction.execute_batch(
+        "INSERT INTO memory_vectors (rowid, embedding, is_exchange)
+             SELECT memory_id, embedding, is_exchange FROM kept_vectors;
+         DROP TABLE kept_vectors;",
+    )
+}
+
+/// Rewrites the database so that only what is live is in it. Deleted rows leave
+/// their bytes in free pages and in the free space of pages still used.
+fn rewrite_file(connection: &SqliteConnection) -> rusqlite::Result<()> {
+    connection.execute_batch("VACUUM")?;
+    // A write-ahead log, if the database has one, still holds the old pages.
+    let is_busy: bool =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    if is_busy {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("the write-ahead log is still being read".to_owned()),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/storage/deleted_conversations_tests.rs"]
+mod tests;
