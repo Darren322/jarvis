@@ -569,6 +569,22 @@ impl ConversationSession {
         }
     }
 
+    /// The facts message as it is now, for [`Self::warmup_after_facts`].
+    pub(crate) async fn present_facts(&self) -> Option<Message> {
+        self.facts_for_request().await.0
+    }
+
+    /// What to send ahead when a command changed the facts since `before`: they
+    /// stand before the conversation, so all of it is read again. `None` when they
+    /// are the same or there is no conversation to read.
+    pub(crate) async fn warmup_after_facts(&self, before: Option<Message>) -> Option<CacheWarmup> {
+        let facts = self.present_facts().await;
+        if facts == before {
+            return None;
+        }
+        self.cache_warmup(facts)
+    }
+
     /// How the next request begins: the facts message, then every stored message up
     /// to and including the last exchange's prompt. The answer after it cannot be
     /// sent ahead, because a request has to end with a prompt. `facts` is what the

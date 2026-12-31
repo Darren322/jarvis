@@ -3009,6 +3009,45 @@ fn first_request_mentions(harness: &Harness, text: &str) -> bool {
     format!("{:?}", harness.model.requests()[0].chat_history).contains(text)
 }
 
+/// One is due after the save and one after the removal, and none for a list or for
+/// a removal that finds nothing.
+#[tokio::test]
+async fn a_fact_he_states_or_forgets_sends_the_conversation_ahead_with_the_new_facts() {
+    let mut harness = harness_answering(vec![answer(), answer(), answer()]).await;
+    let model = harness.model.clone();
+    let requests = async |count: usize| {
+        for _ in 0..500 {
+            if model.requests().len() >= count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+
+    run_script(&mut harness, async |user| {
+        user.type_(b"hello there\n").await;
+        user.wait_for(AssistantState::Idle).await;
+        user.type_(b"remember that my cat is Miso\n").await;
+        requests(2).await;
+        user.type_(b"/memories\n/memory forget 99\n").await;
+        user.type_(b"/memory forget 1\n").await;
+        requests(3).await;
+    })
+    .await;
+
+    let sent = harness.model.requests();
+    assert_eq!(sent.len(), 3, "the answer and two warm-ups");
+    for (warmup, has_fact) in [(&sent[1], true), (&sent[2], false)] {
+        assert_eq!(warmup.max_tokens, Some(1), "a warm-up only reads");
+        assert_eq!(
+            warmup.chat_history.last(),
+            Some(&user_message("hello there"))
+        );
+        let text = format!("{:?}", warmup.chat_history);
+        assert_eq!(text.contains("my cat is Miso"), has_fact);
+    }
+}
+
 #[tokio::test]
 async fn a_fact_removed_by_number_is_absent_from_the_next_model_request() {
     let mut harness = harness().await;
