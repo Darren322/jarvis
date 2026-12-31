@@ -29,4 +29,5 @@ Traces to: C10
 - **Built.** 20 exchanges instead of 12, cut back to 10 instead of 6, in the same 6 KiB. A turn may rest on 40 sources instead of 32, so `MAX_SOURCES_TO_LOOK_BACK` stays 18. The largest request does not grow: the byte limits are as they were.
 - **Pi, real Gemma, one made-up conversation of 24 messages, 6 s apart.** Asked twice each for a name given at the start and a budget: with 12 the name was lost both times and the budget came from a look back; with 20 all four were right. First words together 56 s with 12, 53 s with 20.
 - **The slow answers in it** (7 to 11 s, both versions) came after a noted fact: fast-memory 11, now built.
-- **Not measured:** going back to a conversation of nearly 6 KiB; anything by voice.
+- **Going back to a conversation of nearly 6 KiB** (`64eaed3`): a question right after "continue" is answered after 24 s, 5 s later after 20 s. No time-out.
+- **Not measured:** anything by voice.

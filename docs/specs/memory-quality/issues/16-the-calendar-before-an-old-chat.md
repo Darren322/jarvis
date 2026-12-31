@@ -25,7 +25,7 @@ Traces to: 13, calendar Q3 (an event by its name)
 ## Acceptance criteria
 - [x] Each row of the table, with the real Gemma on the Pi and the fake Google of `model_check.py` (O1 to O4; "cannot be reached" by a build pointed at a fake Google that was not running).
 - [x] A question that is not about when is byte for byte as in 13.
-- [ ] The wait for the first word, against 13.
+- [x] The wait for the first word, against 13.
 
 ## Comments
 
@@ -37,3 +37,5 @@ Traces to: 13, calendar Q3 (an event by its name)
 - **Not heard by voice.**
 - **Model check.** Web questions 24 of 24 (X22 is known wrong). The other 82: 80 right in the first run ("Who are you?" and "Make me a list" failed), then both right three times of three on this build and on the one before, so chance is likely; the cause was not found.
 - **Live** on the 8 GB Pi, no schema change. Going back: `~/jarvis-31243e7.bak`.
+- **First word**, calendar that refuses the connection at once, old chat told: 4.4 to 5.0 s, against 1.8 to 3.8 s with 13. A calendar that does not answer can add up to its 12 s limit (not measured).
+- **Fixed the same evening** (`48f83d4`, live in `64eaed3`): the first version did not look in the last list that was read (offline 01) when Google cannot be reached, so an old chat was told before an event of today or tomorrow that he holds. Checked by unit tests, not on the Pi.
