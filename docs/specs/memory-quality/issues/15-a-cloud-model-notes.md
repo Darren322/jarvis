@@ -14,3 +14,15 @@ Traces to: D21, D22, D23; R7
 - The Stats or Activity page says how many conversations left, and how many stayed.
 
 ## Comments
+
+- 2026-12-31: the made-up list of 14, through a temporary relay to OpenRouter with ZDR and no data collection. Nothing of Darren's was sent. Same program and filter (12) for all.
+
+| Model | Facts noted | Too many | Cost of the list | Remarks |
+| --- | --- | --- | --- | --- |
+| Gemma, at home | 20 of 22, twice | 1 | none | misses "spicy" and that Noor lives in Oslo |
+| Claude Haiku 5.5 | 20 and 21 of 22 | 0 | $0.0016 | misses the job at the lighthouse twice, Penang once |
+| Gemini 4 Hydrogen | 20 of 22 | 0 | $0.035 | the same two as Gemma; one run |
+| Claude Sonnet 5.6 | 17 of 18 | 0 | $0.024 for 20 of the 28 requests | stopped at 36 of 44 by the 20-a-minute limit of a new account |
+
+- GPT-6 Luna has no host that OpenRouter allows under "ZDR only", so it was not run.
+- On this list a cloud model gains one wrong fact fewer and at most one fact more. The list is short and made up, so a difference of one is no proof.
