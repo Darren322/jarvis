@@ -66,7 +66,9 @@ pub(crate) use timer::{
     AnswerOutcome, TimerAnswer, TimerReaction, TimerTap, alert_of_timer, answer_tap, answer_timer,
     proposal_line, react_to,
 };
-pub(crate) use tool_request::{asks_the_calendar, is_time_remark, must_call_tool};
+pub(crate) use tool_request::{
+    asked_when, asks_the_calendar, is_a_kind_of_event, is_time_remark, must_call_tool,
+};
 
 /// One user-facing line produced by a command.
 #[derive(Clone, Debug, Eq, PartialEq)]

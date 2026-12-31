@@ -26,6 +26,7 @@ pub(crate) use recall::{MAX_CONTEXT_DOCUMENTS, RecallMode};
 pub(crate) use types::{IdlePass, MemoryError, MemoryStatus, RecallSnapshot};
 
 use embedder::{EmbedKind, Embedder};
+pub(crate) use look_back::START_FIELD;
 use look_back::{LOOK_BACK_DEADLINE, Looked, Query, UNASKED_BAR};
 
 /// How long a foreground recall waits for an in-flight idle embedding.

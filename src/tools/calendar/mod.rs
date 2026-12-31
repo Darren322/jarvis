@@ -3,6 +3,7 @@
 
 mod answer;
 mod dates;
+mod first;
 mod last_read;
 mod said_date;
 mod screen;
@@ -19,9 +20,12 @@ use crate::clients::google_calendar::{CalendarError, CalendarEvents, GoogleCalen
 use crate::error_chain::error_chain;
 use crate::features::event_warnings::LastRead;
 use crate::features::panel::{PanelHandle, Showing};
+pub(crate) use answer::About;
 pub(crate) use answer::one_line;
-use answer::{About, Found, MAX_ABOUT_CHARS, Scope};
+use answer::{Found, MAX_ABOUT_CHARS, Scope};
 use dates::{Asked, DayPart, When};
+use first::Missing;
+pub(crate) use first::{CalendarFirst, Told};
 pub(crate) use said_date::SaidDate;
 use screen::Screen;
 
@@ -132,6 +136,13 @@ pub(crate) enum CalendarToolError {
     Unusable(CalendarFailure),
     #[error("{}", CalendarFailure::Unreachable.to_say())]
     TimedOut,
+    /// A failed read in a run that asks the calendar first: the model reads what
+    /// Darren said in its place.
+    #[error("{feedback}")]
+    ToldInstead {
+        failure: CalendarFailure,
+        feedback: String,
+    },
 }
 
 /// The line printed for a failed read, with the reason the model is not told.
@@ -143,7 +154,8 @@ fn warning(error: &CalendarToolError) -> Option<String> {
         CalendarToolError::TimedOut => {
             format!("no answer within {} s", CALL_DEADLINE.as_secs())
         }
-        CalendarToolError::Unusable(_) => return None,
+        // Printed where the read failed.
+        CalendarToolError::Unusable(_) | CalendarToolError::ToldInstead { .. } => return None,
     };
     Some(format!("Warning: the calendar could not be read: {cause}"))
 }
@@ -154,6 +166,7 @@ impl From<&CalendarToolError> for CalendarFailure {
             CalendarToolError::Client(source) => Self::from(source),
             CalendarToolError::Unusable(failure) => *failure,
             CalendarToolError::TimedOut => Self::Unreachable,
+            CalendarToolError::ToldInstead { failure, .. } => *failure,
         }
     }
 }
@@ -324,6 +337,61 @@ impl CalendarTool {
         }
         self.answer_from_last_read(&error, args.about.as_deref(), &asked, now)
             .ok_or(error)
+    }
+
+    /// The answer for a question that an old chat answers too (memory-quality
+    /// 16): the event named by the words of the question, in the coming year.
+    /// The model's arguments are not read.
+    async fn answer_first_at(
+        &self,
+        now: &Zoned,
+        first: &CalendarFirst,
+    ) -> Result<String, CalendarToolError> {
+        let answer = match self.access.client() {
+            Ok(client) => within_call_deadline(self.search_year(client, first, now)).await,
+            Err(error) => Err(error),
+        };
+        answer.map_err(|error| {
+            if let Some(warning) = warning(&error) {
+                eprintln!("{warning}");
+            }
+            let failure = CalendarFailure::from(&error);
+            CalendarToolError::ToldInstead {
+                failure,
+                feedback: first.instead(Missing::Failed(failure)),
+            }
+        })
+    }
+
+    async fn search_year(
+        &self,
+        client: &GoogleCalendar,
+        first: &CalendarFirst,
+        now: &Zoned,
+    ) -> Result<String, CalendarToolError> {
+        let about = first.event();
+        let asked = dates::year_ahead(now);
+        let read = client
+            .events_to_search(asked.range.from, asked.range.to)
+            .await?;
+        let events = answer::named_in_part(&read.events, about);
+        if events.is_empty() {
+            let missing = match read.events.last() {
+                _ if !read.has_more => Missing::InTheNextYear,
+                // In order of start, so all that starts before it was read.
+                Some(last) => Missing::Before(answer::first_day(last.when, now.time_zone())),
+                None => Missing::Unread,
+            };
+            return Ok(first.instead(missing));
+        }
+        // The next one, as `next_event` answers: one event opens no Panel.
+        let found = Found {
+            scope: Scope::NextEvent,
+            about: Some(about),
+            events: events.into_iter().take(1).collect(),
+            has_more: read.has_more,
+        };
+        Ok(Answer::new(&asked, &found, None, now).text)
     }
 
     /// The answer from the last list read, for a calendar that cannot be
@@ -526,6 +594,9 @@ impl Tool for CalendarTool {
         context: &mut ToolContext,
         mut args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        if let Some(first) = context.get::<CalendarFirst>() {
+            return self.answer_first_at(&Zoned::now(), first).await;
+        }
         if let Some(date) = context.get::<SaidDate>() {
             date.put_in(&mut args);
         }

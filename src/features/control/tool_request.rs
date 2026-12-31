@@ -239,6 +239,40 @@ const BEFORE_AN_EVENT: &[&str] = &[
     "what my next",
 ];
 
+/// How a question about when something is starts.
+const ASKS_WHEN: &[&str] = &[
+    "when",
+    "what day",
+    "what time",
+    "what date",
+    "which day",
+    "which date",
+];
+
+/// Words of such a question that name no event.
+#[rustfmt::skip]
+const NAMES_NO_EVENT: &[&str] = &[
+    "a", "an", "the", "my", "our", "your", "his", "her", "their", "its", "i", "we", "you", "he",
+    "she", "they", "it", "that", "this", "there", "one", "some", "any", "all",
+    "is", "are", "am", "be", "being", "do", "does", "will", "would", "can", "could", "shall",
+    "should", "may", "might", "must", "have", "has", "need", "supposed",
+    "to", "at", "in", "on", "of", "for", "with", "from", "by", "and", "or", "so", "about", "up",
+    "off", "out", "over",
+    "next", "again", "first", "then", "now", "please", "jarvis", "sir", "actually", "exactly",
+    "time", "day", "date",
+    "go", "goes", "going", "come", "comes", "coming", "get", "gets", "getting", "see", "seeing",
+    "leave", "leaves", "leaving", "arrive", "arrives", "arriving", "start", "starts",
+    "starting", "begin", "begins", "beginning", "end", "ends", "ending", "finish", "finishes",
+    "land", "lands", "landing", "depart", "departs", "departing", "board", "boards",
+    "boarding", "happen", "happens", "happening", "take", "takes", "taking", "due", "booked",
+    "scheduled", "planned", "pick", "picking", "drop", "meet", "visit", "visiting",
+];
+
+/// Beside [`EVENT_NOUNS`] and [`MEALS`], what else is only a kind of event.
+const OTHER_KINDS: &[&str] = &[
+    "birthday", "call", "trip", "train", "bus", "car", "hotel", "drinks", "coffee",
+];
+
 /// The months that are only ever months. See [`BEFORE_MAY`] for the other one.
 const MONTHS: &[&str] = &[
     "january",
@@ -363,7 +397,57 @@ pub(crate) fn asks_the_calendar(prompt: &str) -> bool {
     !mentions_timer(prompt) && prompt.split(['.', '?', '!']).any(is_a_calendar_question)
 }
 
-fn is_a_calendar_question(sentence: &str) -> bool {
+/// The words that name the event in a prompt that asks when something to come is,
+/// for `calendar` to search by (memory-quality 16). `None` for any other prompt.
+/// Empty when it asks when and names nothing.
+///
+/// They are Darren's own words, not the model's `about`: left to it, "when am I
+/// flying to Osaka?" may be searched as "flying", which no title holds.
+pub(crate) fn asked_when(prompt: &str) -> Option<Vec<String>> {
+    if must_call_tool(prompt) {
+        return None;
+    }
+    let sentences = prompt.split(['.', '?', '!']).map(question_of);
+    let (asked, rest) = sentences
+        .filter_map(|question| {
+            let rest = ASKS_WHEN
+                .iter()
+                .find_map(|opening| after(&question, opening))?
+                .to_vec();
+            Some((question, rest))
+        })
+        .next()?;
+    if asks_about_the_past(&asked) || names_a_year(&asked) {
+        return None;
+    }
+    Some(
+        (0..rest.len())
+            .filter(|&at| !is_time_word(&rest, at))
+            .map(|at| event_word(&rest[at]))
+            .filter(|word| !NAMES_NO_EVENT.contains(word))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// The word a calendar title has for what `word` says is done.
+fn event_word(word: &str) -> &str {
+    match word {
+        "fly" | "flies" | "flying" => "flight",
+        "marry" | "marries" | "married" | "marrying" => "wedding",
+        _ => word,
+    }
+}
+
+/// Whether `word` only says what kind of event one is, as "flight" does.
+pub(crate) fn is_a_kind_of_event(word: &str) -> bool {
+    [EVENT_NOUNS, MEALS, OTHER_KINDS]
+        .iter()
+        .any(|kinds| kinds.contains(&word))
+}
+
+/// A sentence as [`words`], from where the question in it starts.
+fn question_of(sentence: &str) -> Vec<String> {
     let words: Vec<String> = words(sentence)
         .into_iter()
         .map(|word| match word.as_str() {
@@ -385,6 +469,12 @@ fn is_a_calendar_question(sentence: &str) -> bool {
             break;
         }
     }
+    question.to_vec()
+}
+
+fn is_a_calendar_question(sentence: &str) -> bool {
+    let question = question_of(sentence);
+    let question = question.as_slice();
     if asks_about_the_past(question) || names_a_year(question) {
         return false;
     }

@@ -12,7 +12,7 @@ use jiff::{
 
 use super::dates::{Asked, DAY_FORMAT, DAYS_AHEAD, Range, at};
 use crate::clients::google_calendar::{CalendarEvent, CalendarEvents, EventTime};
-use crate::features::control::words;
+use crate::features::control::{is_a_kind_of_event, words};
 
 /// A longer `about` is cut here.
 pub(super) const MAX_ABOUT_CHARS: usize = 40;
@@ -46,25 +46,56 @@ const GENERAL_WORDS: &[&str] = &[
 const CLOCK_FORMAT: &str = "%-I:%M %P";
 
 /// The words of one named event, which its title must hold.
-pub(super) struct About(Vec<String>);
+pub(crate) struct About(Vec<String>);
 
 impl About {
     /// `None` when `raw` names nothing in particular ("my next meeting").
     pub(super) fn new(raw: &str) -> Option<Self> {
-        let named: Vec<String> = words(cut(raw, MAX_ABOUT_CHARS))
-            .into_iter()
+        Self::of(&words(cut(raw, MAX_ABOUT_CHARS)))
+    }
+
+    /// As [`Self::new`], from words as [`words`] leaves them.
+    pub(crate) fn of(words: &[String]) -> Option<Self> {
+        let named: Vec<String> = words
+            .iter()
             .filter(|word| !GENERAL_WORDS.contains(&word.as_str()))
+            .cloned()
             .collect();
         (!named.is_empty()).then_some(Self(named))
     }
 
+    /// The name as the model reads it.
+    pub(super) fn said(&self) -> String {
+        self.0.join(" ")
+    }
+
     /// Whether the title holds every word, in any order and case, singular or plural.
     fn matches(&self, event: &CalendarEvent) -> bool {
-        let title = words(event.title.as_deref().unwrap_or_default());
-        self.0
-            .iter()
-            .all(|word| title.iter().any(|held| same_word(word, held)))
+        let title = title_words(event);
+        self.0.iter().all(|word| holds(&title, word))
     }
+
+    /// Whether the title holds one word that says more than what kind of event
+    /// it is, and names no other kind.
+    fn matches_in_part(&self, event: &CalendarEvent) -> bool {
+        let title = title_words(event);
+        let is_another_kind = |held: &String| {
+            is_a_kind_of_event(held) && !self.0.iter().any(|word| same_word(word, held))
+        };
+        !title.iter().any(is_another_kind)
+            && self
+                .0
+                .iter()
+                .any(|word| !is_a_kind_of_event(word) && holds(&title, word))
+    }
+}
+
+fn title_words(event: &CalendarEvent) -> Vec<String> {
+    words(event.title.as_deref().unwrap_or_default())
+}
+
+fn holds(title: &[String], word: &str) -> bool {
+    title.iter().any(|held| same_word(word, held))
 }
 
 /// Whether two whole words are one, as it is or in the plural: "art" is not "party".
@@ -87,6 +118,31 @@ fn is_plural_of(plural: &str, one: &str) -> bool {
 /// The events whose title holds `about`.
 pub(super) fn named<'a>(events: &'a [CalendarEvent], about: &About) -> Vec<&'a CalendarEvent> {
     events.iter().filter(|event| about.matches(event)).collect()
+}
+
+/// As [`named`]; when no title holds every word, those that hold part of the
+/// name (see [`About::matches_in_part`]): "SQ618 to Osaka" for "flight Osaka",
+/// but not "Flight to Oslo" or "Osaka team call".
+pub(super) fn named_in_part<'a>(
+    events: &'a [CalendarEvent],
+    about: &About,
+) -> Vec<&'a CalendarEvent> {
+    let all = named(events, about);
+    if !all.is_empty() {
+        return all;
+    }
+    events
+        .iter()
+        .filter(|event| about.matches_in_part(event))
+        .collect()
+}
+
+/// The day an event starts on.
+pub(super) fn first_day(when: EventTime, zone: &TimeZone) -> Date {
+    match when {
+        EventTime::Timed { start, .. } => start.to_zoned(zone.clone()).date(),
+        EventTime::WholeDays { first, .. } => first,
+    }
 }
 
 /// Whether any of an event is in `range`, as Google lists them.
@@ -263,7 +319,7 @@ fn header(asked: &Asked, found: &Found<'_>) -> String {
     let Some(about) = found.about else {
         return format!("Calendar, {words}:");
     };
-    let about = about.0.join(" ");
+    let about = about.said();
     match found.scope {
         Scope::Range | Scope::NextEvent => format!("Calendar, \"{about}\", {words}:"),
         Scope::SearchedAhead if found.events.is_empty() => {

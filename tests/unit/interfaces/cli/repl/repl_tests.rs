@@ -3836,6 +3836,31 @@ fn a_calendar_question_forces_a_call_only_with_the_tool_and_without_a_search() {
     );
 }
 
+/// memory-quality 16 holds on both routes: only a question with an event noun
+/// forces the calendar by itself, the other three are looked back on first.
+#[test]
+fn only_a_when_question_with_an_event_noun_forces_the_calendar_by_itself() {
+    for (prompt, with_calendar) in [
+        ("When is my flight to Osaka?", ToolUse::Required),
+        ("When am I flying to Osaka?", ToolUse::Offered),
+        ("What day is the plumber coming?", ToolUse::Offered),
+        ("When is Jun getting married?", ToolUse::Offered),
+    ] {
+        let recall = RecallMode::for_prompt(prompt);
+        assert_eq!(recall, RecallMode::Skip, "{prompt}");
+        assert_eq!(
+            tool_use(prompt, recall, calendar_only(true)),
+            with_calendar,
+            "{prompt}"
+        );
+        assert_eq!(
+            tool_use(prompt, recall, calendar_only(false)),
+            ToolUse::Offered,
+            "{prompt}"
+        );
+    }
+}
+
 fn calendar_only(calendar: bool) -> OptionalTools {
     OptionalTools {
         calendar,

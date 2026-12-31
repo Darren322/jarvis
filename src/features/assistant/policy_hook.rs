@@ -1,9 +1,15 @@
 use crate::features::assistant::ToolUse;
 use crate::features::assistant::policy::{PolicyTurn, validate_turn};
-use crate::tools::{OptionalTools, offered_tools};
-use rig_agent::agent::{
-    CompletionCallAction, InvalidToolCallAction, ModelTurnAction, RequestPatch, hook::AgentHook,
+use crate::tools::{
+    OptionalTools,
+    calendar::{CalendarFirst, CalendarTool},
+    offered_tools,
 };
+use rig_agent::agent::{
+    CompletionCallAction, InvalidToolCallAction, ModelTurnAction, RequestPatch, ToolResultAction,
+    ToolResultEvent, hook::AgentHook,
+};
+use rig_agent::tool::Tool;
 use rig_core::message::{Message, ToolChoice};
 
 pub(super) struct JarvisPolicyHook {
@@ -14,6 +20,8 @@ pub(super) struct JarvisPolicyHook {
     /// request sends it instead, and its place in that request's history. The
     /// run may have closed or replaced the Panel by then.
     pub(super) later_prompt: Option<(usize, Message)>,
+    /// Set in a run that asks the calendar first (memory-quality 16).
+    pub(super) calendar_first: Option<CalendarFirst>,
 }
 
 impl AgentHook for JarvisPolicyHook {
@@ -86,6 +94,26 @@ impl AgentHook for JarvisPolicyHook {
         match validate_turn(policy_turn, event.content, event.finish_reason) {
             Ok(()) => ModelTurnAction::Continue,
             Err(reason) => ModelTurnAction::stop(format!("Jarvis policy: {reason:?}")),
+        }
+    }
+
+    /// A forced call cannot name its tool. When the model picked another than
+    /// `calendar`, what Darren said goes with that tool's result, as nothing
+    /// else would give it to the model.
+    async fn on_tool_result(
+        &self,
+        _ctx: &rig_agent::prelude::HookContext,
+        event: ToolResultEvent<'_>,
+    ) -> ToolResultAction {
+        match &self.calendar_first {
+            Some(first) if event.tool_name != CalendarTool::NAME => {
+                ToolResultAction::rewrite(format!(
+                    "{}\n{}",
+                    event.presentation.render(),
+                    first.beside_another_tool()
+                ))
+            }
+            Some(_) | None => ToolResultAction::Keep,
         }
     }
 

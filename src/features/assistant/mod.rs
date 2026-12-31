@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 use crate::features::panel::ShownPanel;
 use crate::tools::{
     OptionalTools,
-    calendar::SaidDate,
+    calendar::{CalendarFirst, SaidDate},
     web_search::{HeldSearch, SearchSentence},
 };
 
@@ -86,6 +86,10 @@ const UNASKED_NOTE: &str = "\n\n(The files above are what the user told you befo
 /// The same for a single memory.
 const UNASKED_NOTE_FOR_ONE: &str = "\n\n(The file above is what the user told you before. Answer from it, and start with the words in its \
      start field. If it does not say, tell the user you do not know that.)";
+
+/// Follows a question about when something is that an old chat answers too
+/// (memory-quality 16). The forced call cannot name the tool, see [`SEARCH_NOTE`].
+const CALENDAR_NOTE: &str = "\n\n(Call calendar for this.)";
 
 /// Follows a prompt while a Panel is on the screen, so that "close that" and
 /// "what am I looking at?" make sense. It goes on the first request of the run
@@ -188,13 +192,16 @@ enum RunSearch {
     Hold(HeldSearch),
 }
 
-/// Why a run's memories are with it, which decides the note after the prompt.
-#[derive(Clone, Copy)]
+/// Why a run has memories, which decides the note after the prompt.
+#[derive(Clone)]
 enum Memories {
     /// He asked for a search.
     Asked,
     /// A look back found them by itself.
     Unasked,
+    /// As `Unasked`, for a question about when: they are not sent with the
+    /// request. `calendar` is called first and holds them back (memory-quality 16).
+    CalendarFirst(CalendarFirst),
 }
 
 // LEARNING: `Assistant` keeps a reusable Rig `Agent`; each `respond` call
@@ -261,7 +268,7 @@ impl Assistant {
             agent: self.agent.clone(),
             optional: self.optional,
             search: Some(search),
-            memories: self.memories,
+            memories: self.memories.clone(),
         })
     }
 
@@ -269,11 +276,22 @@ impl Assistant {
     /// `web_search` sends nothing, as in every run that reads his memory
     /// (web-search W4), and the tool list stays as it is.
     pub(crate) fn bringing_up(&self) -> Self {
+        self.with_memories(Memories::Unasked)
+    }
+
+    /// As [`Self::bringing_up`], for one run that asks the calendar first
+    /// (memory-quality 16): it must call a tool, and what Darren said goes to
+    /// `calendar`, not into the request. The run is given no documents.
+    pub(crate) fn asking_the_calendar_first(&self, first: CalendarFirst) -> Self {
+        self.with_memories(Memories::CalendarFirst(first))
+    }
+
+    fn with_memories(&self, memories: Memories) -> Self {
         Self {
             agent: self.agent.clone(),
             optional: self.optional,
             search: None,
-            memories: Memories::Unasked,
+            memories,
         }
     }
 
@@ -432,9 +450,21 @@ impl Assistant {
         if let Some(date) = SaidDate::in_prompt(prompt) {
             context.insert(date);
         }
-        // The notes, in order: the remark's or the search's, the screen's, the recall's.
+        let calendar_first = match &self.memories {
+            Memories::CalendarFirst(first) => Some(first.clone()),
+            Memories::Asked | Memories::Unasked => None,
+        };
+        let tools = if let Some(first) = &calendar_first {
+            context.insert(first.clone());
+            ToolUse::Required
+        } else {
+            tools
+        };
+        // The notes, in order: the remark's or the search's, the screen's, the
+        // recall's or the calendar's.
         let asked = tools.prompt_for_model(prompt);
-        let recall_note = match (self.memories, documents.len()) {
+        let recall_note = match (&self.memories, documents.len()) {
+            (Memories::CalendarFirst(_), _) => CALENDAR_NOTE,
             (_, 0) => "",
             (Memories::Asked, 1) => RECALL_NOTE_FOR_ONE,
             (Memories::Asked, _) => RECALL_NOTE,
@@ -461,6 +491,7 @@ impl Assistant {
                 tools,
                 optional: self.optional,
                 later_prompt,
+                calendar_first,
             })
             .max_turns(2)
             .tool_concurrency(1)

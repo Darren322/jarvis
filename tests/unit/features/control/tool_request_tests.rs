@@ -1,4 +1,7 @@
-use super::{asks_the_calendar, is_time_remark, mentions_timer, must_call_tool};
+use super::{
+    asked_when, asks_the_calendar, is_a_kind_of_event, is_time_remark, mentions_timer,
+    must_call_tool,
+};
 
 /// Prompts whose answer Gemma made up while facts were saved, and their variants.
 #[test]
@@ -464,5 +467,72 @@ fn a_prompt_that_only_sounds_like_one_is_not_a_calendar_question() {
         "Do I have the first one?",
     ] {
         assert!(!asks_the_calendar(prompt), "{prompt}");
+    }
+}
+
+/// memory-quality 16: the program, not Gemma, says whether a prompt asks when
+/// something is, and which of its words name the event.
+#[test]
+fn a_question_about_when_names_its_event_with_its_own_words() {
+    for (prompt, event) in [
+        ("When is my flight to Osaka?", &["flight", "osaka"][..]),
+        ("When am I flying to Osaka?", &["flight", "osaka"]),
+        ("What day is the plumber coming?", &["plumber"]),
+        ("When is Jun getting married?", &["jun", "wedding"]),
+        // A time is no part of a name, nor is what an event does.
+        ("What time is my meeting on Friday?", &["meeting"]),
+        ("When's my flight tomorrow?", &["flight"]),
+        ("What time is dinner tonight?", &["dinner"]),
+        ("Can you tell me what time my flight leaves?", &["flight"]),
+        ("When does my flight land?", &["flight"]),
+        (
+            "What day is the boiler check booked for?",
+            &["boiler", "check"],
+        ),
+        ("When's Jun's wedding?", &["jun", "wedding"]),
+        ("Jarvis, what time is my flight?", &["flight"]),
+        (
+            "Can you tell me when the boiler check is?",
+            &["boiler", "check"],
+        ),
+        ("Which day do I see the dentist?", &["dentist"]),
+        // It asks when, but names nothing to search for.
+        ("When is the next one?", &[]),
+    ] {
+        let event: Vec<String> = event.iter().map(|&word| word.to_owned()).collect();
+        assert_eq!(asked_when(prompt), Some(event), "{prompt}");
+    }
+}
+
+#[test]
+fn what_does_not_ask_when_something_to_come_is_has_no_event() {
+    for prompt in [
+        "Which ramen place was it?",
+        "Where is my flight from?",
+        "Who is coming to the wedding?",
+        // About the past, or a year the calendar is not searched to.
+        "When did I fly to Osaka?",
+        "When was the wedding?",
+        "When is the flight in 2028?",
+        // Only a tool can answer these.
+        "What time is it?",
+        "What day is it today?",
+        "When does my timer end?",
+        "How long is left?",
+        // It only mentions a time.
+        "I was there when it rained",
+    ] {
+        assert_eq!(asked_when(prompt), None, "{prompt}");
+    }
+}
+
+/// A word for a kind of event is not enough to say that an event is the one.
+#[test]
+fn a_kind_of_event_is_not_what_names_one() {
+    for word in ["flight", "wedding", "dinner", "meeting", "birthday", "trip"] {
+        assert!(is_a_kind_of_event(word), "{word}");
+    }
+    for word in ["osaka", "jun", "plumber", "dentist"] {
+        assert!(!is_a_kind_of_event(word), "{word}");
     }
 }

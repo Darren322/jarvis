@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rig_agent::tool::Tool;
-use rig_core::message::Message;
+use rig_core::{completion::Document, message::Message};
 use tokio::{sync::mpsc, time::Instant};
 
 use super::history::{History, Recorded, merge_source_dependencies};
@@ -10,7 +10,10 @@ use crate::features::assistant::{
     Assistant, AssistantError, AssistantRun, AssistantRunError, AssistantTextDelta, CacheWarmup,
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
-use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, facts_message};
+use crate::features::control;
+use crate::features::memory::{
+    MemoryService, RecallMode, RecallSnapshot, START_FIELD, facts_message,
+};
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
@@ -19,7 +22,10 @@ use crate::storage::{
     TimersRepository, TitlesRepository, ToolOutcome, ToolReport, TurnId, TurnKind, TurnReport,
     TurnReportsRepository, UnaskedRepository, WakeWordRepository,
 };
-use crate::tools::{calendar::CalendarTool, web_search::WebSearchTool};
+use crate::tools::{
+    calendar::{About, CalendarFirst, CalendarTool, Told},
+    web_search::WebSearchTool,
+};
 
 /// Stands in for the first prompt in the start-up warm-up: the server caches the
 /// request up to where this differs from what Darren will say.
@@ -40,11 +46,14 @@ enum MemorySearch {
 impl MemorySearch {
     /// A prompt that asks for no search is looked back on, unless only a tool can
     /// answer it, it is for the web, or Jarvis gave it to himself: none of those
-    /// waits for a search or loses its tool to one.
-    fn for_run(recall: RecallMode, tools: ToolUse) -> Self {
+    /// waits for a search or loses its tool to one. One that asks the calendar
+    /// when something is loses nothing to it, as the calendar is still asked
+    /// first (memory-quality 16).
+    fn for_run(recall: RecallMode, tools: ToolUse, asks_the_calendar_when: bool) -> Self {
         match (recall, tools) {
             (RecallMode::Search(speaker), _) => Self::Asked(speaker),
             (RecallMode::Skip, ToolUse::Offered) => Self::Unasked,
+            (RecallMode::Skip, ToolUse::Required) if asks_the_calendar_when => Self::Unasked,
             (
                 RecallMode::Skip,
                 ToolUse::Remark | ToolUse::Required | ToolUse::Search | ToolUse::Forbidden,
@@ -339,12 +348,19 @@ impl ConversationSession {
         deltas: mpsc::Sender<AssistantTextDelta>,
     ) -> ConversationTurn {
         let excluded = self.history.source_ids();
-        let search = MemorySearch::for_run(recall_mode, tools);
+        // The event the prompt asks the time of, when there is a calendar that
+        // could be asked for it by name.
+        let event = assistant
+            .has_calendar()
+            .then(|| control::asked_when(prompt))
+            .flatten()
+            .and_then(|words| About::of(&words));
+        let search = MemorySearch::for_run(recall_mode, tools, event.is_some());
         // A turn report's "searched memory" is a search he asked for: it says the
         // first sound was the filler line's.
         let searched_memory = matches!((search, memory), (MemorySearch::Asked(_), Some(_)));
         let mut look_back = None;
-        let recall = match (search, memory) {
+        let mut recall = match (search, memory) {
             (MemorySearch::Asked(speaker), Some(memory)) => {
                 memory.recall(prompt, speaker, &excluded).await
             }
@@ -358,9 +374,26 @@ impl ConversationSession {
             }
             (MemorySearch::Unasked | MemorySearch::None, _) => RecallSnapshot::default(),
         };
-        let bringing_up = (search == MemorySearch::Unasked && !recall.documents.is_empty())
-            .then(|| assistant.bringing_up());
-        let assistant = bringing_up.as_ref().unwrap_or(assistant);
+        // The program chooses between the calendar and what a look back found
+        // (memory-quality 16).
+        let calendar_first = match (search, event) {
+            (MemorySearch::Unasked, Some(event)) => {
+                CalendarFirst::new(event, told(&recall.documents))
+            }
+            _ => None,
+        };
+        let (own, documents) = match &calendar_first {
+            Some(first) => (
+                Some(assistant.asking_the_calendar_first(first.clone())),
+                &[][..],
+            ),
+            None => (
+                (search == MemorySearch::Unasked && !recall.documents.is_empty())
+                    .then(|| assistant.bringing_up()),
+                &recall.documents[..],
+            ),
+        };
+        let assistant = own.as_ref().unwrap_or(assistant);
         let (facts, facts_warning) = self.facts_for_request().await;
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
@@ -381,10 +414,14 @@ impl ConversationSession {
                 facts.as_ref(),
                 &earlier_history,
                 &latest_exchange,
-                &recall.documents,
+                documents,
                 deltas,
             )
             .await;
+        // What the calendar made unneeded was never sent, so nothing rests on it.
+        if calendar_first.is_some_and(|first| !first.was_told()) {
+            recall.source_ids.clear();
+        }
 
         match &mut run {
             Ok(run) => run.report.look_back = look_back,
@@ -629,6 +666,17 @@ impl ConversationSession {
         }
         Ok(())
     }
+}
+
+/// What a look back brought up, as the calendar tool is handed it.
+fn told(documents: &[Document]) -> Vec<Told> {
+    documents
+        .iter()
+        .map(|document| Told {
+            start: document.additional_props.get(START_FIELD).cloned(),
+            words: document.text.clone(),
+        })
+        .collect()
 }
 
 /// Leaves out an exchange that the next one asked again with a web search: it

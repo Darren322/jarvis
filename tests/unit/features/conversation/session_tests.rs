@@ -29,7 +29,7 @@ use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
-        assistant::{Assistant, GaveUp, LookBackReport, TitleWriter},
+        assistant::{Assistant, GaveUp, LookBackReport, TitleWriter, ToolStageOutcome},
         memory::{MemoryService, RecallMode, facts_message},
     },
     storage::{ArchiveOutcome, FactOrigin, MemoryEligibility, MemorySaveState, TurnId},
@@ -2656,4 +2656,385 @@ async fn a_run_only_a_tool_or_the_web_can_answer_does_not_look_back() {
         drop((memory, session));
         remove_archive(&path);
     }
+}
+
+// The calendar before an old chat (memory-quality 16).
+
+const FLYING: &str = "I'm flying to Osaka in April.";
+const WHEN_FLIGHT: &str = "When is my flight to Osaka?";
+/// As the REPL gives it: an event noun forces the call by itself, the other not.
+const WHEN_ROUTES: [(ToolUse, &str); 2] = [
+    (ToolUse::Required, WHEN_FLIGHT),
+    (ToolUse::Offered, "When am I flying to Osaka?"),
+];
+const CALENDAR_NOTE: &str = "(Call calendar for this.)";
+
+/// A Google whose one list of events is `titles`, each a year's read away.
+async fn calendar_holding(titles: &[&str]) -> (CalendarAccess, MockServer) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "token", "expires_in": 3600})),
+        )
+        .mount(&server)
+        .await;
+    let items: Vec<_> = titles
+        .iter()
+        .map(|title| {
+            json!({"summary": title, "start": {"dateTime": "2027-04-14T09:40:00+08:00"},
+                "end": {"dateTime": "2027-04-14T16:00:00+08:00"}})
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": items})))
+        .mount(&server)
+        .await;
+    let access = CalendarAccess::Ready(std::sync::Arc::new(GoogleCalendar::against(&server)));
+    (access, server)
+}
+
+fn calendar_assistant<M>(model: M, access: CalendarAccess) -> Assistant
+where
+    M: CompletionModel + 'static,
+{
+    let builder = crate::tools::register(
+        AgentBuilder::new(model),
+        crate::features::panel::channel().0,
+        crate::features::timers::channel().0,
+        Default::default(),
+    );
+    let builder = crate::tools::register_calendar(
+        builder,
+        access,
+        crate::features::panel::channel().0,
+        tokio::sync::watch::channel(None).1,
+    );
+    Assistant::new(builder.build()).with_calendar()
+}
+
+/// A model that calls `tool` and then answers.
+fn calling(tool: &str, arguments: serde_json::Value) -> MockCompletionModel {
+    MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call("call-1", tool, arguments),
+            MockStreamEvent::final_response(Usage::new()),
+        ],
+        answer("Done, sir."),
+        answer("It was, sir."),
+    ])
+}
+
+async fn respond_as(
+    session: &mut ConversationSession,
+    assistant: &Assistant,
+    memory: &MemoryService,
+    tools: ToolUse,
+    prompt: &str,
+) -> ConversationTurn {
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let drain = async { while receiver.recv().await.is_some() {} };
+    let panels = crate::features::panel::channel().0;
+    let (turn, ()) = tokio::join!(
+        session.respond_stream(
+            assistant,
+            Some(memory),
+            RecallMode::Skip,
+            tools,
+            &panels,
+            prompt,
+            deltas,
+        ),
+        drain
+    );
+    turn
+}
+
+/// Each request's conversation, as text.
+fn conversations(model: &MockCompletionModel) -> Vec<String> {
+    model
+        .requests()
+        .iter()
+        .map(|request| format!("{:?}", request.chat_history))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_calendar_wins_and_what_he_said_is_sent_only_without_the_event() {
+    for (tools, prompt) in WHEN_ROUTES {
+        for (title, has_event) in [("Flight to Osaka", true), ("Flight to Oslo", false)] {
+            let label = format!("{prompt} {title}");
+            let (access, _google) = calendar_holding(&[title]).await;
+            let model = calling("calendar", json!({"when": "next_event"}));
+            let assistant = calendar_assistant(model.clone(), access);
+            let (mut session, path, memory, _server) =
+                session_remembering(FLYING, Looking::scoring(0.9)).await;
+
+            let turn = respond_as(&mut session, &assistant, &memory, tools, prompt).await;
+
+            assert!(turn.run.is_ok(), "{label}");
+            let requests = model.requests();
+            assert_eq!(requests.len(), 2, "{label}");
+            assert_eq!(
+                requests[0].tool_choice,
+                Some(rig_core::message::ToolChoice::Required),
+                "{label}"
+            );
+            let sent = conversations(&model);
+            // The first request is the question and the note, with nothing he said.
+            assert_eq!(
+                requests[0].chat_history.iter().last(),
+                Some(&user_message(&format!("{prompt}\n\n{CALENDAR_NOTE}"))),
+                "{label}"
+            );
+            assert!(!sent[0].contains(FLYING), "{label}: {}", sent[0]);
+            assert!(!sent[0].contains("you told me"), "{label}: {}", sent[0]);
+            assert_eq!(sent[1].contains(FLYING), !has_event, "{label}: {}", sent[1]);
+            assert_eq!(
+                sent[1].contains("today you told me"),
+                !has_event,
+                "{label}: {}",
+                sent[1]
+            );
+            // An answer that read the calendar is no memory (calendar 05).
+            assert_eq!(
+                turn.memory_state,
+                Some(MemorySaveState::NotEligible),
+                "{label}"
+            );
+            // Only what was sent is what the answer was built on.
+            assert_eq!(
+                session.history.source_ids().len(),
+                usize::from(!has_event),
+                "{label}"
+            );
+            drop((memory, session));
+            remove_archive(&path);
+        }
+    }
+}
+
+/// Should the model call another tool, the calendar did not have the event, so
+/// what he said is sent with that tool's result. Nothing goes to the web (W4).
+#[tokio::test]
+async fn another_tool_in_its_place_gets_what_he_said_and_sends_nothing_to_the_web() {
+    for tool in ["current_time", "web_search"] {
+        let web = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": []})))
+            .mount(&web)
+            .await;
+        let (access, _google) = calendar_holding(&[]).await;
+        let model = calling(tool, json!({}));
+        let search = crate::clients::web_search::WebSearch::new(&crate::config::SearchConfig {
+            url: web.uri(),
+        })
+        .expect("a local address");
+        let builder = crate::tools::register(
+            AgentBuilder::new(model.clone()),
+            crate::features::panel::channel().0,
+            crate::features::timers::channel().0,
+            Default::default(),
+        );
+        let builder = crate::tools::register_calendar(
+            builder,
+            access,
+            crate::features::panel::channel().0,
+            tokio::sync::watch::channel(None).1,
+        );
+        let builder = crate::tools::register_web_search(
+            builder,
+            search,
+            crate::features::panel::channel().0,
+            crate::features::internet::InternetHandle::without_a_monitor(
+                crate::clients::internet::Reach::Answered,
+            )
+            .await,
+        );
+        let assistant = Assistant::new(builder.build())
+            .with_calendar()
+            .with_web_search();
+        // As the REPL gives it a prompt whose words may be sent.
+        let may_send = assistant.for_search(WHEN_FLIGHT).expect("there are words");
+        let (mut session, path, memory, _server) =
+            session_remembering(FLYING, Looking::scoring(0.9)).await;
+
+        let turn = respond_as(
+            &mut session,
+            &may_send,
+            &memory,
+            ToolUse::Required,
+            WHEN_FLIGHT,
+        )
+        .await;
+
+        assert!(turn.run.is_ok(), "{tool}");
+        let sent = conversations(&model);
+        assert!(!sent[0].contains(FLYING), "{tool}: {}", sent[0]);
+        assert!(sent[1].contains(FLYING), "{tool}: {}", sent[1]);
+        // What was sent, and this turn's own source: no calendar was read.
+        assert_eq!(session.history.source_ids().len(), 2, "{tool}");
+        assert!(
+            web.received_requests()
+                .await
+                .expect("recording is on")
+                .is_empty(),
+            "{tool}"
+        );
+        drop((memory, session));
+        remove_archive(&path);
+    }
+}
+
+/// "Which ramen place was it?" never reads the calendar, and without a calendar
+/// every question is looked back on as before.
+#[tokio::test]
+async fn only_a_question_about_when_with_a_calendar_asks_it_first() {
+    let cases = [
+        (true, "Which airline was it to Osaka?"),
+        (false, WHEN_FLIGHT),
+        (false, "When am I flying to Osaka?"),
+    ];
+    for (has_calendar, prompt) in cases {
+        let (access, google) = calendar_holding(&["Flight to Osaka"]).await;
+        let model = MockCompletionModel::from_stream_turns([answer("In April, sir.")]);
+        let assistant = if has_calendar {
+            calendar_assistant(model.clone(), access)
+        } else {
+            scripted_assistant(model.clone())
+        };
+        let (mut session, path, memory, _server) =
+            session_remembering(FLYING, Looking::scoring(0.9)).await;
+
+        let turn = respond_as(&mut session, &assistant, &memory, ToolUse::Offered, prompt).await;
+
+        assert!(turn.run.is_ok(), "{prompt}");
+        let request = &model.requests()[0];
+        assert_eq!(
+            request.tool_choice,
+            Some(rig_core::message::ToolChoice::Auto),
+            "{prompt}"
+        );
+        let sent = format!("{:?}", request.chat_history);
+        assert!(sent.contains(FLYING), "{prompt}: {sent}");
+        assert!(
+            sent.contains("start with the words in its start field"),
+            "{sent}"
+        );
+        assert!(!sent.contains(CALENDAR_NOTE), "{prompt}: {sent}");
+        assert!(
+            google
+                .received_requests()
+                .await
+                .expect("recording is on")
+                .is_empty()
+        );
+        drop((memory, session));
+        remove_archive(&path);
+    }
+}
+
+/// A question the calendar is forced for anyway costs nothing without a strong
+/// match, and neither does one that names no time.
+#[tokio::test]
+async fn without_a_strong_match_a_forced_calendar_question_is_byte_for_byte_as_it_was() {
+    let (access, _google) = calendar_holding(&["Flight to Osaka"]).await;
+    let model = MockCompletionModel::from_stream_turns([
+        answer("In April, sir."),
+        answer("In April, sir."),
+    ]);
+    let assistant = calendar_assistant(model.clone(), access);
+    let (mut looked, looked_path, memory, _server) =
+        session_remembering(FLYING, Looking::scoring(0.7199)).await;
+    let (mut plain, plain_path) = open_session().await;
+
+    respond_as(
+        &mut looked,
+        &assistant,
+        &memory,
+        ToolUse::Required,
+        WHEN_FLIGHT,
+    )
+    .await;
+    let (deltas, mut receiver) = mpsc::channel(16);
+    let drain = async { while receiver.recv().await.is_some() {} };
+    let panels = crate::features::panel::channel().0;
+    tokio::join!(
+        plain.respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Required,
+            &panels,
+            WHEN_FLIGHT,
+            deltas,
+        ),
+        drain
+    );
+
+    let requests = model.requests();
+    assert_eq!(requests[0].chat_history, requests[1].chat_history);
+    assert_eq!(requests[0].tool_choice, requests[1].tool_choice);
+    drop((memory, looked, plain));
+    remove_archive(&looked_path);
+    remove_archive(&plain_path);
+}
+
+/// Today's forced questions that name no event, such as Darren's "When is my
+/// next meeting?", are not looked back on: the request is as it was.
+#[tokio::test]
+async fn a_forced_question_that_names_no_event_is_byte_for_byte_as_it_was() {
+    for prompt in [
+        "When is my next meeting?",
+        "Where is my dentist appointment?",
+    ] {
+        let (access, _google) = calendar_holding(&[]).await;
+        let model = MockCompletionModel::from_stream_turns([answer("At nine, sir.")]);
+        let assistant = calendar_assistant(model.clone(), access);
+        let (mut session, path, memory, server) =
+            session_remembering(FLYING, Looking::scoring(0.9)).await;
+
+        respond_as(&mut session, &assistant, &memory, ToolUse::Required, prompt).await;
+
+        assert_eq!(questions_embedded(&server).await, 0, "{prompt}");
+        assert_eq!(
+            model.requests()[0].chat_history.iter().collect::<Vec<_>>(),
+            [&user_message(prompt)],
+            "{prompt}"
+        );
+        drop((memory, session));
+        remove_archive(&path);
+    }
+}
+
+#[tokio::test]
+async fn a_calendar_that_needs_signing_in_is_said_and_then_what_he_told() {
+    let model = calling("calendar", json!({"when": "next_event"}));
+    let assistant = calendar_assistant(
+        model.clone(),
+        CalendarAccess::Unusable(CalendarFailure::SignIn),
+    );
+    let (mut session, path, memory, _server) =
+        session_remembering(FLYING, Looking::scoring(0.9)).await;
+
+    let turn = respond_as(
+        &mut session,
+        &assistant,
+        &memory,
+        ToolUse::Required,
+        WHEN_FLIGHT,
+    )
+    .await;
+
+    let report = &turn.run.expect("the run answers").report;
+    assert_eq!(report.tool_stages[0].outcome, ToolStageOutcome::Error);
+    let sent = conversations(&model);
+    assert!(!sent[0].contains(FLYING), "{}", sent[0]);
+    assert!(sent[1].contains(FLYING), "{}", sent[1]);
+    assert!(sent[1].contains("needs signing in again"), "{}", sent[1]);
+    assert_eq!(turn.memory_state, Some(MemorySaveState::NotEligible));
+    assert_eq!(session.history.source_ids().len(), 1);
+    drop((memory, session));
+    remove_archive(&path);
 }

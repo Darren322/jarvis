@@ -17,6 +17,8 @@ use serde::{
 
 /// How far `next_event` and a search by name look.
 pub(super) const DAYS_AHEAD: i64 = 60;
+/// How far an event is looked for before an old chat is told (memory-quality 16).
+const DAYS_IN_A_YEAR: i64 = 365;
 /// How many days the calendar opened from the menu shows, today included.
 const WEEK_DAYS: i64 = 7;
 /// How many months before today's can be opened (calendar 08).
@@ -324,9 +326,23 @@ pub(super) fn coming_week(now: &Zoned) -> Asked {
 
 /// From now to the end of the day [`DAYS_AHEAD`] days from today.
 pub(super) fn ahead(now: &Zoned) -> Range {
+    days_ahead(now, DAYS_AHEAD)
+}
+
+/// The coming year, by the same count as [`ahead`].
+pub(super) fn year_ahead(now: &Zoned) -> Asked {
+    Asked {
+        range: days_ahead(now, DAYS_IN_A_YEAR),
+        title: "Next year".to_owned(),
+        words: "the next year".to_owned(),
+        month: None,
+    }
+}
+
+fn days_ahead(now: &Zoned, days: i64) -> Range {
     Range {
         from: now.timestamp(),
-        to: at(later(now.date(), DAYS_AHEAD + 1), 0, now.time_zone()),
+        to: at(later(now.date(), days + 1), 0, now.time_zone()),
     }
 }
 

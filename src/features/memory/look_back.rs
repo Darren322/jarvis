@@ -44,6 +44,8 @@ const REPORTED_CANDIDATES: usize = 5;
 const WEATHER_WORDS: &[&str] = &["weather", "forecast", "rain", "raining", "snow", "snowing"];
 /// Tells the model whose words a memory is.
 const TOLD_NOTE: &str = "the user told you this";
+/// The field of a brought-up memory that says how an answer from it starts.
+pub(crate) const START_FIELD: &str = "start";
 
 /// A memory that met the bar. Only [`Bar::strong`] makes one.
 pub(super) struct StrongMatch(MemoryId);
@@ -172,7 +174,7 @@ fn told_document(memory: RecalledMemory, now: Timestamp, time_zone: &TimeZone) -
     // A stored time out of jiff's range leaves the day out.
     if let Ok(said_at) = Timestamp::from_millisecond(memory.source_created_at_unix_ms) {
         let start = format!("{} you told me", day_said(said_at, now, time_zone));
-        props.insert("start".to_owned(), start);
+        props.insert(START_FIELD.to_owned(), start);
     }
     Document {
         id: memory.id.0.to_string(),
