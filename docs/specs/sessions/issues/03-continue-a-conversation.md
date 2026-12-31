@@ -23,3 +23,8 @@ Traces to: C4
 - [ ] Tried on the Pi, with the wait for the first word in this ticket.
 
 ## Comments
+
+- 2026-12-31: the part without a button is joined (`515d94d`): "go back to our last conversation" and `/continue [number]`. The button is being built.
+- What comes back: a conversation of at most 12 exchanges and 6 KiB comes back whole. A longer one is trimmed as a running one is, to its newest 6 or fewer, at most 3 KiB.
+- Tried on the Pi (`bffb5b9`, empty database, no voice): after "go back" Gemma knew what was talked about, and still called `current_time`.
+- The wait for the first word with 11 made-up exchanges of about 450 bytes: 16.0 s when he asks 1 s after going back, 1.2 s when he asks 30 s after it. A short conversation (two exchanges) took 3.5 s with no pause at all. One run each.

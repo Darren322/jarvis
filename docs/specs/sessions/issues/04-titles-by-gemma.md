@@ -39,3 +39,5 @@ Traces to: C6
 - She never answers NONE; such a conversation gets a dull title, which does no harm.
 - Left for the joining of 05: an erased conversation loses its title too. "Forget that" of a turn does not clear a title that names it.
 - To measure on the Pi: whether many titles in a row push the conversation's prompt out of the model server's cache.
+
+- 2026-12-31, on the Pi (`bffb5b9`): three ended conversations were titled in a 22 s pause ("Packing for Korea in March", "How to get rice off pot", "World cup winner in 1998"). The next answers still read nearly all from the cache (2,822 of 2,839 tokens) and started after 0.6 s, so titling does not slow them.

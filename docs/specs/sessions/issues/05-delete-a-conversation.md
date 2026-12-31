@@ -24,3 +24,7 @@ Traces to: C8, C9
 - [ ] The migration, with realistic rows.
 
 ## Comments
+
+- 2026-12-31: the storage side is joined (`bffb5b9`). The bin and the undo are being built.
+- On the Pi, on a copy of the live database (2.4 MB, 521 turns): the migration to schema 15 kept every row and the program was ready after 0.12 s. A start that erased a conversation of 52 turns was ready after 0.18 s, against 0.16 s for a plain start. `integrity_check` was ok and nothing of it was left in `turns` or `sessions`. One run each.
+- The words stay in the nightly backups, in hand-made `.bak` files, and in a timer label or an alert that repeats them.
