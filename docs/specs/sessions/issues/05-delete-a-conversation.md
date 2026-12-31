@@ -1,6 +1,7 @@
 # 05: Delete a conversation
 
-Status: ready-for-agent
+Status: in-progress
+Assignee: Claude (Sonnet agent; the part without a screen, beside 02)
 Stories: US2
 Blocked by: 02 (not beside 04: both change the schema)
 Traces to: C8, C9

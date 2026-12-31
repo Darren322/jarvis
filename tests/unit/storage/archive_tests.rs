@@ -111,14 +111,14 @@ async fn rejects_newer_schema_and_rolls_back_partial_initialization() -> Result<
 {
     let unsupported_path = database_path("unsupported");
     let connection = rusqlite::Connection::open(&unsupported_path)?;
-    connection.pragma_update(None, "user_version", 15)?;
+    connection.pragma_update(None, "user_version", 16)?;
     drop(connection);
 
     let error = match ConversationArchive::open(&unsupported_path).await {
-        Ok(_) => panic!("schema version 15 should be rejected"),
+        Ok(_) => panic!("schema version 16 should be rejected"),
         Err(error) => error,
     };
-    assert!(matches!(error, StorageError::UnsupportedSchemaVersion(15)));
+    assert!(matches!(error, StorageError::UnsupportedSchemaVersion(16)));
 
     let connection = rusqlite::Connection::open(&unsupported_path)?;
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -127,7 +127,7 @@ async fn rejects_newer_schema_and_rolls_back_partial_initialization() -> Result<
         [],
         |row| row.get(0),
     )?;
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     assert_eq!(table_count, 0);
     drop(connection);
     remove_database(&unsupported_path);

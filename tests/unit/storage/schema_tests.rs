@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 15);
+    assert_eq!(SCHEMA_VERSION + 1, 16);
 }
 
 #[test]
@@ -691,7 +691,10 @@ fn migrates_v8_to_v9_keeping_every_row_and_adding_empty_report_tables() {
         "SELECT * FROM timers ORDER BY id",
     ];
     let before = tables.map(|sql| rows(&connection, sql));
-    let sessions = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    let sessions = rows(
+        &connection,
+        "SELECT id, started_at_unix_ms FROM sessions ORDER BY id",
+    );
 
     assert!(matches!(
         initialize(&mut connection, 900).expect("migration runs"),
@@ -701,7 +704,10 @@ fn migrates_v8_to_v9_keeping_every_row_and_adding_empty_report_tables() {
     assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
     // The migration's own session is the only new row, and no old turn gets a report.
-    let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    let after = rows(
+        &connection,
+        "SELECT id, started_at_unix_ms FROM sessions ORDER BY id",
+    );
     assert_eq!(after.len(), sessions.len() + 1);
     assert_eq!(after[..sessions.len()], sessions[..]);
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM turn_reports"), 0);
@@ -749,7 +755,10 @@ fn migrates_v9_to_v10_keeping_every_row_and_adding_empty_board_tables() {
         "SELECT * FROM turn_report_stages ORDER BY turn_id, stage",
     ];
     let before = tables.map(|sql| rows(&connection, sql));
-    let sessions = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    let sessions = rows(
+        &connection,
+        "SELECT id, started_at_unix_ms FROM sessions ORDER BY id",
+    );
 
     assert!(matches!(
         initialize(&mut connection, 1_000).expect("migration runs"),
@@ -758,7 +767,10 @@ fn migrates_v9_to_v10_keeping_every_row_and_adding_empty_board_tables() {
 
     assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
-    let after = rows(&connection, "SELECT * FROM sessions ORDER BY id");
+    let after = rows(
+        &connection,
+        "SELECT id, started_at_unix_ms FROM sessions ORDER BY id",
+    );
     assert_eq!(after[..sessions.len()], sessions[..]);
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM board_moves"), 0);
     assert_eq!(count(&connection, "SELECT COUNT(*) FROM board_ticks"), 0);
@@ -1080,4 +1092,50 @@ fn migrates_v13_to_v14_keeping_every_row_and_making_up_no_alert() {
     assert!(insert("k", "timer").is_ok());
     assert!(insert("k", "timer").is_err(), "a key is kept once");
     assert!(insert("l", "answer").is_err(), "there are four kinds");
+}
+
+#[test]
+fn migrates_v14_to_v15_keeping_every_row_with_no_title_and_nothing_deleted() {
+    let mut connection = v13_database();
+    connection
+        .execute_batch(super::MIGRATE_V13_TO_V14)
+        .expect("schema builds");
+    connection
+        .execute_batch(
+            "INSERT INTO alerts (key, kind, text, aloud, at_unix_ms)
+             VALUES ('timer:1', 'timer', 'Tea is ready.', 'Tea is ready, sir.', 760);",
+        )
+        .expect("a row of version 14");
+    assert_eq!(count(&connection, "PRAGMA user_version"), 14);
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM sources ORDER BY id",
+        "SELECT * FROM facts ORDER BY id",
+        "SELECT * FROM alerts ORDER BY id",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    let sessions = "SELECT id, started_at_unix_ms FROM sessions ORDER BY id";
+    let sessions_before = rows(&connection, sessions);
+    assert!(before.iter().all(|table| !table.is_empty()));
+    assert!(!sessions_before.is_empty());
+
+    let OpenResult::Ready(session) = initialize(&mut connection, 800).expect("migration runs")
+    else {
+        panic!("version 14 is supported");
+    };
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    // Every old conversation, and the one of this start.
+    let mut sessions_after = rows(&connection, sessions);
+    assert_eq!(sessions_after.pop(), Some(format!("{session}|800")));
+    assert_eq!(sessions_after, sessions_before);
+    assert_eq!(
+        count(
+            &connection,
+            "SELECT COUNT(*) FROM sessions
+             WHERE title IS NOT NULL OR title_failures <> 0 OR deleted_at_unix_ms IS NOT NULL"
+        ),
+        0
+    );
 }

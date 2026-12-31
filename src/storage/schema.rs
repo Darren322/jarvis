@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 14;
+pub(super) const SCHEMA_VERSION: i64 = 15;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -82,6 +82,12 @@ const MIGRATE_V12_TO_V13: &str = include_str!("migrations/v13.sql");
 /// nothing is said twice. What was told before has no words, so none is made up.
 const MIGRATE_V13_TO_V14: &str = include_str!("migrations/v14.sql");
 
+/// v15 lets a conversation have a title and be deleted (sessions 04 and 05), all in
+/// `sessions`: `title` is null until one is made, `title_failures` counts the runs
+/// that made none, and `deleted_at_unix_ms` is set from the tap on the bin until the
+/// conversation is erased or put back.
+const MIGRATE_V14_TO_V15: &str = include_str!("migrations/v15.sql");
+
 pub(super) enum OpenResult {
     Ready(i64),
     Unsupported(i64),
@@ -143,6 +149,9 @@ pub(super) fn initialize(
     }
     if version < 14 {
         transaction.execute_batch(MIGRATE_V13_TO_V14)?;
+    }
+    if version < 15 {
+        transaction.execute_batch(MIGRATE_V14_TO_V15)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 
