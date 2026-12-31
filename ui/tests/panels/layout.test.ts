@@ -5,6 +5,7 @@ import {
   calendarRows,
   CORNER_ORB_INSET,
   CORNER_ORB_SIDE,
+  INTERNET_SIGN_BOX,
   orbPlacement,
   PANEL_INSETS,
   PANEL_LEFT,
@@ -163,6 +164,34 @@ describe("the menu's sidebar", () => {
     expect(SIDEBAR_TOP).toBeGreaterThanOrEqual(WAKE_WORD.bottom);
     expect(height).toBeGreaterThanOrEqual(44);
     expect(9 * height).toBeLessThanOrEqual(KIOSK.height - SIDEBAR_TOP);
+  });
+});
+
+describe('the sign for no internet', () => {
+  const SIGN: Edges = {
+    left: INTERNET_SIGN_BOX.left,
+    top: KIOSK.height - INTERNET_SIGN_BOX.bottom - INTERNET_SIGN_BOX.height,
+    right: INTERNET_SIGN_BOX.left + INTERNET_SIGN_BOX.width,
+    bottom: KIOSK.height - INTERNET_SIGN_BOX.bottom,
+  };
+
+  test('is clear of the wake word, the handle of the menu and the timers', () => {
+    const middle = KIOSK.height / 2;
+    const handle = { left: 0, top: middle - SIDEBAR_HANDLE.height / 2, right: SIDEBAR_HANDLE.width, bottom: middle + SIDEBAR_HANDLE.height / 2 };
+    expect([WAKE_WORD, handle, STRIP].map((box) => overlaps(SIGN, box))).toEqual([false, false, false]);
+  });
+
+  test.each([false, true])('is clear of the Panel, with timers %s', (hasTimers) => {
+    const { left, top, right, bottom } = panelInsets(hasTimers);
+    expect(overlaps(SIGN, { left, top, right: KIOSK.width - right, bottom: KIOSK.height - bottom })).toBe(false);
+  });
+
+  test('is clear of the corner Orb with its line, and of the face and the line of the full-size one', () => {
+    const { size, position } = orbPlacement(KIOSK, 'stats');
+    // `Line.tsx`: 12 px below the small Orb, and from 184 px on under the large one.
+    expect(SIGN.top).toBeGreaterThanOrEqual(position.top + size.height + 12);
+    expect(SIGN.right).toBeLessThanOrEqual(184);
+    expect(faceDistance(SIGN, null)).toBeGreaterThan(1);
   });
 });
 

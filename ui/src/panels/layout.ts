@@ -89,6 +89,13 @@ export const WAKE_WORD_BOX = { left: 0, top: 0, width: 52, height: 52 } as const
 /** Where the sidebar's entries start, in CSS pixels: under the button of the wake word, which stays above it. */
 export const SIDEBAR_TOP = WAKE_WORD_BOX.height + 8;
 
+/**
+ * The sign for no internet, in CSS pixels: the foot of the corner Orb's column,
+ * on the Panel's lower edge. It is the one place that is free with and without a
+ * Panel, timers and a line of the Orb, so the sign never moves.
+ */
+export const INTERNET_SIGN_BOX = { left: PANEL_INSET, bottom: PANEL_INSET, width: 152, height: 24 } as const;
+
 const ORIGIN: OrbPosition = { left: 0, top: 0 };
 const CORNER_POSITION: OrbPosition = { left: CORNER_ORB_INSET, top: CORNER_ORB_INSET };
 const CORNER_SIZE: OrbSize = { width: CORNER_ORB_SIDE, height: CORNER_ORB_SIDE };

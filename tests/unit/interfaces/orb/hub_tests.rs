@@ -233,3 +233,23 @@ async fn a_new_orb_is_told_how_many_alerts_are_not_seen() {
     assert_eq!(outbox.next().await, Ok(ToOrb::AlertsUnseen { count: 2 }));
     assert!(is_quiet(&mut outbox).await);
 }
+
+#[tokio::test]
+async fn an_orb_that_connects_during_an_outage_is_told_of_it_and_after_it_that_it_is_over() {
+    let hub = Hub::new(OrbState::Idle);
+    hub.publish(ToOrb::Internet { gone: true });
+    hub.publish(ToOrb::AlertsUnseen { count: 1 });
+
+    let mut during = hub.handle().subscribe().expect("the hub runs");
+    assert_eq!(during.next().await, Ok(state(OrbState::Idle)));
+    assert_eq!(during.next().await, Ok(ToOrb::AlertsUnseen { count: 1 }));
+    assert_eq!(during.next().await, Ok(ToOrb::Internet { gone: true }));
+    assert!(is_quiet(&mut during).await);
+
+    hub.publish(ToOrb::Internet { gone: false });
+    assert_eq!(during.next().await, Ok(ToOrb::Internet { gone: false }));
+    let mut after = hub.handle().subscribe().expect("the hub runs");
+    assert_eq!(after.next().await, Ok(state(OrbState::Idle)));
+    assert_eq!(after.next().await, Ok(ToOrb::AlertsUnseen { count: 1 }));
+    assert_eq!(after.next().await, Ok(ToOrb::Internet { gone: false }));
+}

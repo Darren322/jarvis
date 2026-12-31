@@ -200,6 +200,8 @@ export interface PanelSource {
   readonly pictureUrl?: PictureUrl;
   /** How many alerts Darren has not seen, 0 while Jarvis is away. Only Jarvis changes it. */
   readonly unseenAlerts: number;
+  /** Whether Jarvis says that there is no internet; false while he is away. Only he changes it. */
+  readonly isInternetGone: boolean;
   /** Whether Jarvis is there to open a Panel. */
   readonly isConnected: boolean;
   /** The Panel the menu asked for last, while Jarvis has not answered; otherwise `null`. */
@@ -284,6 +286,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   #display: Display = OFFLINE;
   #panel: PanelView = NO_PANEL;
   #unseenAlerts = 0;
+  #isInternetGone = false;
   /** The Panel the menu asked for, and the timer that ends the wait for it. */
   #opening: { readonly panel: MenuPanel; readonly timer: ReturnType<typeof setTimeout> } | null = null;
   /**
@@ -388,6 +391,10 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   get unseenAlerts(): number {
     return this.#unseenAlerts;
+  }
+
+  get isInternetGone(): boolean {
+    return this.#isInternetGone;
   }
 
   get shownTimers(): ShownTimers {
@@ -900,6 +907,12 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
             this.#notifyPanel();
           }
           return;
+        case 'internet':
+          if (message.gone !== this.#isInternetGone) {
+            this.#isInternetGone = message.gone;
+            this.#notifyPanel();
+          }
+          return;
         case 'timers':
           this.#setTimers({ timers: message.timers, receivedAtMs: Date.now() });
           return;
@@ -917,7 +930,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   /**
    * Forgets the socket (closing it if open), shows offline, hides the Panel and the timers, and forgets the number of alerts not
-   * seen and the wake word's status; Jarvis sends them again on connect.
+   * seen, that the internet is gone and the wake word's status; Jarvis sends them again on connect.
    */
   #drop(): void {
     const socket = this.#socket;
@@ -926,6 +939,7 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     this.#status = 'offline';
     this.#display = OFFLINE;
     this.#unseenAlerts = 0;
+    this.#isInternetGone = false;
     this.#isMonthAsked = false;
     this.#turns = [];
     this.#endOpening();

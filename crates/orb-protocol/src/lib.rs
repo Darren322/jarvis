@@ -2874,6 +2874,7 @@ impl TryFrom<UncheckedTimer> for Timer {
 /// {"type":"memory_refused","reason":"The list is full. Forget something first."}
 /// {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],"has_more":false}
 /// {"type":"alerts_unseen","count":2}
+/// {"type":"internet","gone":true}
 /// {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"total":1,"removed":{"kind":"all","count":118}}
 /// {"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."}],"has_more":false}
 /// {"type":"conversation_refused","id":41,"reason":"That conversation is gone."}
@@ -2946,6 +2947,11 @@ pub enum ToOrb {
         #[serde(deserialize_with = "alerts_unseen")]
         count: u8,
     },
+    /// Whether the internet is proven gone for long enough to be told (offline
+    /// 02), for a sign on the screen: sent at every change, and when the UI
+    /// connects once there has been one. `false` is no proof of internet. Never
+    /// sent when nothing that is set up needs it.
+    Internet { gone: bool },
     /// Opens the conversations page over the orb, replacing any panel, with the
     /// list as it was when it was asked for. `HidePanel` closes it. With one that
     /// was removed, or in answer to a delete or an undo, it is an update of the

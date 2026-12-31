@@ -98,6 +98,23 @@ describe('the wake word', () => {
   });
 });
 
+describe('whether the internet is gone', () => {
+  // The same lines as in crates/orb-protocol/tests/internet_tests.rs.
+  test.each([true, false])('%s parses', (gone) => {
+    expect(parseToOrb(`{"type":"internet","gone":${gone}}`)).toEqual({ type: 'internet', gone });
+  });
+
+  test.each([
+    '{"type":"internet"}',
+    '{"type":"internet","gone":null}',
+    '{"type":"internet","gone":"true"}',
+    '{"type":"internet","gone":1}',
+    '{"type":"internet","gone":true,"since":5}',
+  ])('%s is ignored', (text) => {
+    expect(parseToOrb(text)).toBeNull();
+  });
+});
+
 describe('stats', () => {
   /** The wire example from crates/orb-protocol, with fields replaced or removed. */
   function stats(changes: Record<string, unknown> = {}, without: readonly string[] = []): string {

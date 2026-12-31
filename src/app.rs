@@ -36,7 +36,7 @@ use crate::features::{
     },
     conversation::{ConversationSession, ConversationTitler},
     event_warnings::{LastRead, warn_of_events},
-    internet::{self, InternetHandle, InternetMonitor, tell_of_internet},
+    internet::{self, InternetHandle, InternetMonitor, serve_internet_sign, tell_of_internet},
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
     morning_summary::Unprompted,
@@ -502,6 +502,14 @@ impl App {
             .await;
             std::future::pending::<std::convert::Infallible>().await
         };
+        // The sign on the screen while the internet is gone (offline 02).
+        let internet_to_orb = timers_to_orb.clone();
+        let serve_internet_sign = async {
+            match internet_to_orb {
+                Some(to_orb) => serve_internet_sign(self.internet.follow(), to_orb).await,
+                None => std::future::pending().await,
+            }
+        };
         // The screen's count of unseen alerts, and the Alerts page while it shows.
         let alerts_to_orb = timers_to_orb.clone();
         let serve_alerts = async {
@@ -711,6 +719,7 @@ impl App {
             never = warn_of_events => match never {},
             never = check_internet => match never {},
             never = tell_of_internet => match never {},
+            never = serve_internet_sign => match never {},
             never = listen_for_the_name => match never {},
             never = serve_wake_word_screen => match never {},
         }

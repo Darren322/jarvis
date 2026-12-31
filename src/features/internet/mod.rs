@@ -4,9 +4,10 @@
 //! One task, [`InternetMonitor::run`], owns every check, so the state has one
 //! writer and two checks never run at once. Others use an [`InternetHandle`]:
 //! the proven state and "check now". What Jarvis says of it by himself is in
-//! `notices` (offline 02).
+//! `notices`, and the sign on the screen in `sign` (offline 02).
 
 mod notices;
+mod sign;
 mod standing;
 
 use std::{convert::Infallible, future::Future, pin::pin, time::Duration};
@@ -21,6 +22,7 @@ use crate::clients::internet::{CONNECT_TIMEOUT, InternetCheck, Reach};
 use standing::Standing;
 
 pub(crate) use notices::tell_of_internet;
+pub(crate) use sign::serve_internet_sign;
 pub(crate) use standing::Connectivity;
 
 /// From the end of a check that answered to the next one.

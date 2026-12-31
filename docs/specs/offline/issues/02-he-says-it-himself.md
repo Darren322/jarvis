@@ -1,6 +1,6 @@
 # 02: He says it when the internet goes and when it is back
 
-Status: in-progress (the voice part is live since 2026-12-31 16:34, `01f6793`, schema 15; the sign on the screen is left)
+Status: in-progress (the voice part is live since 2026-12-31 16:34, `01f6793`, schema 15; the sign on the screen is built on 2026-12-31, not installed and not tried on the Pi)
 Assignee: Claude (Sonnet agent; the voice part. The sign on the screen follows, by an Opus agent)
 Stories: US1
 Blocked by: 01, speaks-first 01 (both live)
@@ -34,3 +34,6 @@ Traces to: O2, N1, N2
 - With web search alone set up nothing is checked by itself (as in 01), so nothing is said.
 - Expect "gone" 60 to 100 seconds after the cut, because the checks are 30 seconds apart.
 - 2026-12-31, on the Pi: a test copy whose two check addresses were made to fail said N1 about 80 s after the cut ("The calendar, web searches and code questions must wait."). The real network was not touched. Not heard by voice.
+- 2026-12-31, the sign: a small globe with a stroke through it and "No internet", at the foot of the column under the corner Orb, at the same place in every view. It opens nothing, and a finger goes through it. The open sidebar covers it for as long as it is open.
+- The sign follows the proven state and the minute only (`src/features/internet/sign.rs`). The ten minutes between two outages and the quiet hours are about what he says, so the sign can show for an outage he does not speak of.
+- To the screen: `{"type":"internet","gone":true}`, at every change and on connecting once there has been an outage. `false` means not proven gone. With nothing set up that is checked, nothing is sent. When Jarvis is away the sign goes, as the count of unseen alerts does.

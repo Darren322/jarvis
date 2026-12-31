@@ -18,8 +18,8 @@ use crate::features::unasked::{
 use super::{Connectivity, Proven};
 
 /// How long the internet must have been gone, counted from the first failed
-/// check, before that is told.
-const GONE_AFTER: Duration = Duration::from_secs(60);
+/// check, before that is told, aloud or by the sign on the screen.
+pub(super) const GONE_AFTER: Duration = Duration::from_secs(60);
 /// The least time from telling that it is gone to telling that of another outage,
 /// so a connection that comes and goes gets one pair of lines in this time.
 const BETWEEN_OUTAGES: Duration = Duration::from_secs(10 * 60);

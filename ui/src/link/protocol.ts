@@ -27,6 +27,7 @@
  *   {"type":"show_alerts","alerts":[{"kind":"event","text":"Dentist, 2:00 PM","day":"Today","time":"1:30 PM","new":true}],
  *    "has_more":false}   ("kind" is also "summary", "timer" and "notice")
  *   {"type":"alerts_unseen","count":2}
+ *   {"type":"internet","gone":true}
  *   {"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday",
  *    "time":"9:12 PM","present":false}],"total":118,"removed":{"kind":"one","id":40,"title":"are you there"}}   ("removed" is also
  *    {"kind":"all","count":118}, and there only while it can be put back)
@@ -583,6 +584,9 @@ export type MonthMessage =
 /** How many alerts Darren has not seen, sent on connecting and at every change. */
 export type AlertsUnseenMessage = { readonly type: 'alerts_unseen'; readonly count: number };
 
+/** Whether the internet is proven gone, sent at every change and on connecting once there was one. `false` is no proof of internet. */
+export type InternetMessage = { readonly type: 'internet'; readonly gone: boolean };
+
 /** Every timer to show, as Jarvis sends it on each change; an empty list clears the strip. */
 export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly Timer[] };
 
@@ -590,7 +594,7 @@ export type TimerMessage = { readonly type: 'timers'; readonly timers: readonly 
 export type WakeWordMessage = { readonly type: 'wake_word'; readonly status: WakeWordStatus };
 
 /** Jarvis to the UI. Mirrors `orb_protocol::ToOrb`. */
-export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | ConversationMessage | AlertsUnseenMessage | TimerMessage | WakeWordMessage;
+export type ToOrb = OrbMessage | PanelMessage | MonthMessage | RefusalMessage | MemoryRefusalMessage | ConversationMessage | AlertsUnseenMessage | InternetMessage | TimerMessage | WakeWordMessage;
 
 /** The UI to Jarvis. Mirrors `orb_protocol::FromOrb`. The UI decides nothing: Jarvis checks each id. */
 export type FromOrb =
@@ -1511,6 +1515,8 @@ export function parseToOrb(text: string): ToOrb | null {
       return parseSearch(record);
     case 'alerts_unseen':
       return parseAlertsUnseen(record);
+    case 'internet':
+      return hasExactKeys(record, ['type', 'gone']) && typeof record.gone === 'boolean' ? { type: 'internet', gone: record.gone } : null;
     case 'board_refused':
       return parseRefusal(record);
     case 'hide_panel':

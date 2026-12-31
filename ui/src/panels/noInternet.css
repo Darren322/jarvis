@@ -1,0 +1,40 @@
+/*
+ * The sign for no internet (offline 02): a small line of words at the foot of the
+ * corner Orb's column, quieter than what can be used. Colours are the Panels'
+ * custom properties (`palette.ts`), set on the sign. Nothing in it moves, and a
+ * finger goes through it.
+ */
+
+.no-internet {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--panel-ink-dim);
+  font-family: var(--panel-font, system-ui, 'Piboto', 'Roboto', 'Noto Sans', 'DejaVu Sans', sans-serif);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+  white-space: nowrap;
+  -webkit-font-smoothing: antialiased;
+  pointer-events: none;
+  user-select: none;
+}
+
+.no-internet-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: var(--panel-alert);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+/* Keeps the stroke through the globe apart from it. */
+.no-internet-gap {
+  stroke: #000;
+  stroke-width: 5;
+}

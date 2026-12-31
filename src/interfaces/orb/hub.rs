@@ -6,8 +6,8 @@
 //!
 //! A new orb is told, before anything else, what is true now: the state, then
 //! the timers, then whether Jarvis listens for his name, then how many alerts
-//! are not seen (a screen that opens late or reloads is correct at once). The
-//! hub keeps the newest of each for that.
+//! are not seen, then whether the internet is gone (a screen that opens late or
+//! reloads is correct at once). The hub keeps the newest of each for that.
 //!
 //! Two kinds of message, two policies:
 //!
@@ -49,6 +49,9 @@ struct Shared {
     wake_word: Option<ToOrb>,
     /// The newest [`ToOrb::AlertsUnseen`], told after the wake word status.
     alerts_unseen: Option<ToOrb>,
+    /// The newest [`ToOrb::Internet`], told after the unseen alerts. `None` until
+    /// the internet has been gone once.
+    internet: Option<ToOrb>,
     events: broadcast::Sender<ToOrb>,
     levels: broadcast::Sender<ToOrb>,
     /// How many outboxes are alive, which is how many screens are connected.
@@ -81,6 +84,7 @@ impl Hub {
                 timers: None,
                 wake_word: None,
                 alerts_unseen: None,
+                internet: None,
                 events: broadcast::channel(EVENT_QUEUE).0,
                 levels: broadcast::channel(LEVEL_QUEUE).0,
                 screens: watch::channel(0).0,
@@ -103,10 +107,10 @@ impl Hub {
     /// normal.
     ///
     /// A level is a level; anything else is an event, and a state, a timers, a
-    /// wake word or an unseen alerts message also becomes what new orbs are told
-    /// first. Sorting by "is it a
-    /// level" rather than by matching every variant lets new message kinds travel
-    /// as events without this module changing.
+    /// wake word, an unseen alerts or an internet message also becomes what new
+    /// orbs are told first. Sorting by "is it a level" rather than by matching
+    /// every variant lets new message kinds travel as events without this module
+    /// changing.
     pub(super) fn publish(&self, message: ToOrb) {
         let mut shared = lock(&self.shared);
         if matches!(message, ToOrb::Level { .. }) {
@@ -121,6 +125,8 @@ impl Hub {
             shared.wake_word = Some(message.clone());
         } else if matches!(message, ToOrb::AlertsUnseen { .. }) {
             shared.alerts_unseen = Some(message.clone());
+        } else if matches!(message, ToOrb::Internet { .. }) {
+            shared.internet = Some(message.clone());
         }
         let _ = shared.events.send(message);
     }
@@ -128,8 +134,8 @@ impl Hub {
 
 impl HubHandle {
     /// A new orb's queues, or `None` once the hub is gone. Its first message is
-    /// the current state, then the current timers, wake word status and count of
-    /// unseen alerts if any have been sent.
+    /// the current state, then the current timers, wake word status, count of
+    /// unseen alerts and whether the internet is gone, if any have been sent.
     pub(super) fn subscribe(&self) -> Option<Outbox> {
         let shared = self.shared.upgrade()?;
         Some(Outbox::new(&lock(&shared)))
@@ -145,7 +151,8 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 /// One orb's view of the hub: what to send it next.
 pub(super) struct Outbox {
     /// What was true at the moment of subscribing (the state, the timers, the
-    /// wake word status, the unseen alerts), until it has been handed out.
+    /// wake word status, the unseen alerts, the internet), until it has been
+    /// handed out.
     first: VecDeque<ToOrb>,
     events: broadcast::Receiver<ToOrb>,
     levels: broadcast::Receiver<ToOrb>,
@@ -170,13 +177,14 @@ impl Drop for CountedScreen {
 
 impl Outbox {
     fn new(shared: &Shared) -> Self {
-        let mut first = VecDeque::with_capacity(4);
+        let mut first = VecDeque::with_capacity(5);
         first.push_back(ToOrb::State {
             state: shared.state,
         });
         first.extend(shared.timers.clone());
         first.extend(shared.wake_word.clone());
         first.extend(shared.alerts_unseen.clone());
+        first.extend(shared.internet.clone());
         Self {
             first,
             events: shared.events.subscribe(),
@@ -186,8 +194,8 @@ impl Outbox {
     }
 
     /// The next message for this orb: the current state first, then the current
-    /// timers, wake word status and unseen alerts, then events in order, and
-    /// levels whenever no event is waiting.
+    /// timers, wake word status, unseen alerts and internet, then events in order,
+    /// and levels whenever no event is waiting.
     ///
     /// A state also clears the levels still queued: they were measured in the
     /// state before and must not follow the change. Safe to drop at any `.await`.

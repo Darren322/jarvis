@@ -936,6 +936,37 @@ describe('the alerts', () => {
   });
 });
 
+describe('whether the internet is gone', () => {
+  const internet = (gone: boolean) => JSON.stringify({ type: 'internet', gone });
+
+  test('is what Jarvis said last, and is told only when it changes', () => {
+    const { link, sockets } = connectedLink();
+    const socket = latest(sockets);
+    const told: boolean[] = [];
+    link.subscribePanel(() => told.push(link.isInternetGone));
+    expect(link.isInternetGone).toBe(false);
+    for (const gone of [false, true, true, false]) {
+      socket.receive(internet(gone));
+      expect(link.isInternetGone).toBe(gone);
+    }
+    expect(told).toEqual([true, false]);
+  });
+
+  test('when the connection drops it is forgotten by the time that is told, until Jarvis says it again', () => {
+    const { link, sockets } = connectedLink();
+    latest(sockets).receive(internet(true));
+    const told: boolean[] = [];
+    link.subscribePanel(() => told.push(link.isInternetGone));
+    latest(sockets).fail();
+    expect(told).toEqual([false]);
+    vi.advanceTimersByTime(RECONNECT_DELAY);
+    latest(sockets).open();
+    expect(link.isInternetGone).toBe(false);
+    latest(sockets).receive(internet(true));
+    expect(link.isInternetGone).toBe(true);
+  });
+});
+
 describe('the conversations', () => {
   const list = (...ids: readonly number[]) =>
     JSON.stringify({ type: 'show_conversations', conversations: ids.map((id) => ({ id, title: 'hello', day: 'Today', time: '1:30 PM', present: false })), total: ids.length });

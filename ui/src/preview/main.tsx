@@ -50,6 +50,8 @@
  *   `bare` (none has one), `one`, `one-bare`, `two`, `three` or `longest`. The pictures are drawn (`pretendPictures.ts`). Add
  *   `broken` for the places, from 0, whose picture fails: `broken=0,3`.
  * - `unseen`: how many alerts are not seen, as the menu says (default 0). Not with a pretend Jarvis.
+ * - `internet`: `gone` for the sign that there is no internet; by default there is none. Shows the whole screen. Not with a
+ *   pretend Jarvis.
  * - `answers`: how each pretend Jarvis does: `yes` (default), `slow` (after 1 s), `never`, or `no` (refuses everything).
  *   Given on the home screen or with a Panel that has no pretend Jarvis of its own, one opens what is tapped in the menu
  *   (`pretendMenu.ts`); without it such a tap is only logged.
@@ -168,6 +170,7 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     searchPanel: panel === 'search' ? (SEARCHES[params.get('search') ?? 'eight'] ?? null) : null,
     pictureUrl: (_, result) => (broken.includes(`${result}`) ? BROKEN_PICTURE : pretendPicture(result)),
     unseenAlerts: isConnected ? (numberParam(params, 'unseen') ?? 0) : 0,
+    isInternetGone: isConnected && params.get('internet') === 'gone',
     isConnected,
     openingPanel: isMenuPanel(busy) ? busy : null,
     openPanel: (asked) => console.info(JSON.stringify({ type: 'open_panel', panel: asked })),
@@ -300,7 +303,7 @@ const timersParam = params.get('timers');
 const pretend = pretendJarvis(panel, fixedTimers(timersParam).shownTimers.timers, params);
 
 const screen =
-  panel !== null || timersParam !== null || params.has('wake') ? (
+  panel !== null || timersParam !== null || params.has('wake') || params.has('internet') ? (
     <Screen
       source={
         pretend === null

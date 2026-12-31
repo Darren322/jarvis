@@ -16,6 +16,7 @@ import { orbPlacement, panelInsets } from './layout';
 import { Memory } from './memory/Memory';
 import { Menu } from './Menu';
 import { Month } from './month/Month';
+import { NoInternet } from './NoInternet';
 import { PANEL_COLOR_STYLE } from './palette';
 import { Search } from './search/Search';
 import { Timers } from './Timers';
@@ -244,8 +245,8 @@ export interface ScreenProps {
 
 /**
  * The whole screen: the Orb, the Panel Jarvis asked for (jarvis-ui D8), the
- * menu (panel-touch 01), the button of the wake word (wake-word 05) and the
- * timer strip (timers D15).
+ * menu (panel-touch 01), the button of the wake word (wake-word 05), the sign for
+ * no internet (offline 02) and the timer strip (timers D15).
  *
  * While a Panel shows, the Orb sits in a corner (`orbPlacement`) and a layer
  * behind the Panel catches taps outside it, which close the Panel. The Orb is
@@ -261,6 +262,9 @@ export interface ScreenProps {
  *
  * The button of the wake word is drawn over the Orb and that layer too, for the
  * same reason: a tap on it is no Tap and closes nothing.
+ *
+ * The sign for no internet takes no tap: one on it goes to what is behind it.
+ * The open sidebar covers it.
  *
  * The timer strip is drawn last, at the top right: above the full-size Orb and
  * the layer that closes a Panel, so a tap on it reaches only the strip. While
@@ -296,6 +300,7 @@ export function Screen({ source, onTap, createRenderer, frames }: ScreenProps) {
         createRenderer={createRenderer}
         frames={frames}
       />
+      <NoInternet source={source} />
       <WakeWord source={source} />
       <Menu source={source} shown={panel} />
       <LiveTimers source={source} />

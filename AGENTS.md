@@ -92,7 +92,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily. 
 | `src/features/camera/` | The camera Panel's picture. |
 | `src/features/conversation/` | Session history and archive coordination. |
 | `src/features/event_warnings/` | Reading the calendar by itself, and what there is to say of an event that is near. |
-| `src/features/internet/` | Whether there is internet: one task checks, every cloud feature asks it. Also what there is to say of it going and coming back. |
+| `src/features/internet/` | Whether there is internet: one task checks, every cloud feature asks it. Also what there is to say of it going and coming back, and the sign on the screen while it is gone. |
 | `src/features/listening/` | The microphone: one owner that keeps it open with the last two seconds in memory (wake word), and recordings: capture through `arecord`, input level and end-of-speech detection. |
 | `src/features/memory/` | Recall, imports, forgetting, idle embedding (`MemoryService`, `Embedder`). |
 | `src/features/morning_summary/` | What the first tap or call of the day says of it, before Jarvis listens. |
