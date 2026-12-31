@@ -1,6 +1,6 @@
 # 02: The Conversations page
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-31 16:34, `01f6793`, schema 15; Darren tries it)
 Assignee: Claude (Opus agent)
 Stories: US2
 Blocked by: none (01 is live)

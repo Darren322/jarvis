@@ -1,7 +1,7 @@
 # Conversations he can start, find and continue
 
 Status: active
-Resume here: 01 is live since 2026-12-31. Darren agreed to C6 to C9 that day and asked for the tickets in parallel: 02 (the page) and the parts of 03, 04 and 05 that need no screen are being built, each in its own worktree. Schema 15 holds the columns for 04 and 05. 02 is joined, and the buttons of 03 and 05 are built and wait for a try on the Pi (the wait after Continue, and the time an erase takes). Back up the database before any of it goes live.
+Resume here: 01 to 05 are live since 2026-12-31 (`01f6793`, schema 15); Darren tries them. Going back needs `~/jarvis-2ad7caa.bak`, `~/jarvis-ui-dist-2ad7caa.bak` and `data/jarvis.sqlite3.bak-2026-12-31-2ad7caa` together. Next: 07 (remember more of a long conversation). For Darren: may anything that takes the screen's place end the undo, and should the present one get a Continue after 30 quiet minutes?
 
 ## Problem Statement
 

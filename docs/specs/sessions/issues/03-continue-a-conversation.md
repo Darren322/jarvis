@@ -1,6 +1,6 @@
 # 03: Continue a conversation
 
-Status: in-progress
+Status: ready-for-human (live since 2026-12-31 16:34, `01f6793`, schema 15; Darren tries it)
 Assignee: Claude (the part without a screen beside 02, then the button)
 Stories: US2
 Blocked by: 02
@@ -30,3 +30,4 @@ Traces to: C4
 - The wait for the first word with 11 made-up exchanges of about 450 bytes: 16.0 s when he asks 1 s after going back, 1.2 s when he asks 30 s after it. A short conversation (two exchanges) took 3.5 s with no pause at all. One run each. The long one was probably trimmed to 3 KiB before it was read (the request grew by about 600 tokens), so one of nearly 6 KiB may take longer: not measured yet.
 - 2026-12-31: the button is built, not yet tried on the Pi. "Continue" is a press like the menu's "New conversation": in every state it ends what runs, then goes the way of the spoken request. The page closes before the line is said. The conversation going on has no button. One that is gone is refused on the page, and nothing is said aloud.
 - 2026-12-31: a conversation becomes the present one in the same step on the SQLite worker that finds it, so it cannot be deleted in between (05).
+- 2026-12-31, on the Pi with real taps in a headless browser and made-up conversations: Continue closed the page, he said "Back to Korea trip, sir.", knew the country, and the turn landed in the old conversation. Not heard by voice. Gemma sometimes misses "which country" with one exchange about it, also in a conversation that never stopped.

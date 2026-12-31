@@ -1,6 +1,6 @@
 # 04: Titles by Gemma
 
-Status: in-review
+Status: ready-for-human (live since 2026-12-31 16:34, `01f6793`, schema 15; Darren judges the titles)
 Assignee: Claude (Sonnet agent; the part without a screen, beside 02)
 Stories: US2
 Blocked by: 02 (not beside 05: both change the schema)

@@ -1,6 +1,6 @@
 # 02: He says it when the internet goes and when it is back
 
-Status: in-progress
+Status: in-progress (the voice part is live since 2026-12-31 16:34, `01f6793`, schema 15; the sign on the screen is left)
 Assignee: Claude (Sonnet agent; the voice part. The sign on the screen follows, by an Opus agent)
 Stories: US1
 Blocked by: 01, speaks-first 01 (both live)
@@ -33,3 +33,4 @@ Traces to: O2, N1, N2
 - A restart during an outage does not say it again. "Gone" told more than 24 hours before a start is forgotten.
 - With web search alone set up nothing is checked by itself (as in 01), so nothing is said.
 - Expect "gone" 60 to 100 seconds after the cut, because the checks are 30 seconds apart.
+- 2026-12-31, on the Pi: a test copy whose two check addresses were made to fail said N1 about 80 s after the cut ("The calendar, web searches and code questions must wait."). The real network was not touched. Not heard by voice.

@@ -1,6 +1,6 @@
 # 05: Delete a conversation
 
-Status: in-progress
+Status: ready-for-human (live since 2026-12-31 16:34, `01f6793`, schema 15; Darren tries it)
 Assignee: Claude (the part without a screen beside 02, then the bin)
 Stories: US2
 Blocked by: 02 (not beside 04: both change the schema)
@@ -34,3 +34,5 @@ Traces to: C8, C9
 - 2026-12-31: for the one going on, the next conversation is opened first. When that fails he stays in the old one, and the page says that it could not be saved.
 - 2026-12-31: "forget that" looks up again what the last listing named, so it no longer points at a memory of a deleted conversation.
 - To measure on the Pi: how long the erase takes on a copy of the real database. A second delete waits for it, and so does the first sentence after "delete one, then Continue another": the page closes, the erase starts, and recall and archiving wait behind it.
+- 2026-12-31, on the Pi with real taps: the undo put it back; a second delete erased the first; closing the page erased the last, and its words were gone from the file after 0.05 s (a small made-up database). Deleting the present one started a new conversation, and the next turn landed there.
+- "Close the screen" went to Gemma, who said that it was closed and did not close it. "Close it" works.

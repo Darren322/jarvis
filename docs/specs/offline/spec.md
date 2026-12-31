@@ -1,7 +1,7 @@
 # Jarvis without internet, and away from home
 
 Status: active
-Resume here: 01 is live since 2026-12-30. Next: ticket 02, saying it by himself (O2). The cable between the Pis works since 2026-12-29 (03).
+Resume here: 01, and the voice part of 02, are live since 2026-12-31 (`01f6793`). Next: the sign on the screen (02), then 04. The cable between the Pis works since 2026-12-29 (03).
 
 ## Problem Statement
 
