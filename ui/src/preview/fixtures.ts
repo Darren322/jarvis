@@ -609,9 +609,12 @@ const conversations = (count: number): readonly Conversation[] =>
 /** The past conversations by their `conversations` URL parameter. */
 export const CONVERSATIONS: Readonly<Record<string, ConversationsPanel>> = {
   // As many as Jarvis sends (`MAX_CONVERSATIONS`), and older ones left out.
-  fifty: { conversations: conversations(50), hasMore: true },
-  few: { conversations: conversations(7), hasMore: false },
-  none: { conversations: [], hasMore: false },
+  fifty: { conversations: conversations(50), hasMore: true, removed: null },
+  few: { conversations: conversations(7), hasMore: false, removed: null },
+  none: { conversations: [], hasMore: false, removed: null },
+  // One was just deleted, which can be put back; also the only one there was.
+  deleted: { conversations: conversations(50).filter(({ id }) => id !== 88), hasMore: true, removed: { id: 88, title: FIRST_SENTENCES[2] ?? '' } },
+  'last-deleted': { conversations: [], hasMore: false, removed: { id: 90, title: words('okay so i was thinking about the trip next month and i really do not know ', 120) } },
   // Every text at its limit (120 and 40 characters), words and one word.
   longest: {
     conversations: [
@@ -619,6 +622,7 @@ export const CONVERSATIONS: Readonly<Record<string, ConversationsPanel>> = {
       { id: 89, title: words('Donaudampfschifffahrtsgesellschaft', 120), day: 'Wednesday 30 December', time: '12:47 PM', isPresent: false },
     ],
     hasMore: false,
+    removed: null,
   },
 };
 
@@ -644,10 +648,11 @@ const LONG_TALK: OpenedConversation['exchanges'] = [
   { asked: 'how long is the flight', replied: 'About six and a half hours to Seoul, sir, and there is no direct one every day.' },
 ];
 
-/** One conversation over the list, by its `opened` URL parameter: always the newest one. */
+/** One conversation over the list, by its `opened` URL parameter: the newest one, which is going on, but for `past`. */
 export const OPENED_CONVERSATIONS: Readonly<Record<string, OpenedConversation>> = {
   short: { id: 90, exchanges: [{ asked: 'what should i pack for korea', replied: 'A warm coat, sir.' }], hasMore: false },
   long: { id: 90, exchanges: LONG_TALK, hasMore: false },
+  past: { id: 89, exchanges: LONG_TALK, hasMore: false },
   // As many as Jarvis sends (`MAX_CONVERSATION_EXCHANGES`), and older ones left out.
   older: { id: 90, exchanges: Array.from({ length: 30 }, (_, index) => LONG_TALK[(index + 3) % LONG_TALK.length] ?? { asked: null, replied: null }), hasMore: true },
   // Both texts at their limits (1,000 and 4,000 characters), words and one word.

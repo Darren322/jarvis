@@ -990,6 +990,36 @@ describe('the conversations', () => {
     expect([now(), link.openingPanel]).toEqual([[1, null, null], null]);
     expect(socket.sent).toEqual([ASK, '{"type":"open_panel","panel":"board"}', ASK]);
   });
+
+  const AFTER = '{"type":"show_conversations","conversations":[{"id":2,"title":"hello","day":"Today","time":"1:30 PM","present":false}],"has_more":false,"removed":{"id":1,"title":"hello"}}';
+
+  test('Continue, the bin and Undo each send one message, and only for what is there', () => {
+    const { link, socket } = withConversations();
+    expect([link.continueConversation(1), link.deleteConversation(1), link.restoreConversation(1)]).toEqual([false, false, false]);
+    link.openConversation(1);
+    socket.receive(OPENED);
+    expect([link.continueConversation(1), link.continueConversation(1), link.deleteConversation(1)]).toEqual([true, false, false]);
+    socket.receive(REFUSED);
+    expect([link.deleteConversation(1), link.conversationsView?.opened]).toEqual([true, null]);
+    socket.receive(AFTER);
+    expect(link.restoreConversation(1)).toBe(true);
+    socket.receive(list(2, 1));
+    expect([link.conversationsView?.wish, link.conversationsView?.list.removed, vi.getTimerCount()]).toEqual([null, null, 0]);
+    expect(socket.sent.slice(1)).toEqual(['continue', 'delete', 'restore'].map((kind) => `{"type":"${kind}_conversation","id":1}`));
+    link.closePanel();
+    expect(link.continueConversation(1)).toBe(false);
+  });
+
+  test('a list after a change keeps the wait of the menu and the opening, and the one the menu asked for starts anew', () => {
+    const { link, socket } = withConversations();
+    const opening = link.conversationsView?.opening;
+    link.openPanel('board');
+    socket.receive(AFTER);
+    expect([link.openingPanel, link.conversationsView?.opening === opening]).toEqual(['board', true]);
+    link.openPanel('conversations');
+    socket.receive(list(2));
+    expect([link.openingPanel, link.conversationsView?.opening === opening]).toEqual([null, false]);
+  });
 });
 
 describe('the calendar of whole months', () => {

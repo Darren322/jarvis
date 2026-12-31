@@ -20,7 +20,8 @@
 //! in place (work-board 03, calendar 08, memory-quality 11, speaks-first 07): a
 //! new board, month or list, or a refusal, is sent only while that panel shows,
 //! so none of them can open it again. A conversation opens on the conversations
-//! page in the same way (sessions 02).
+//! page in the same way (sessions 02), and so does the list after a delete there
+//! (sessions 05).
 //!
 //! A tap on the orb never reaches this module: it means listen
 //! (`control::tap_action`) and leaves the panel as it is.
@@ -141,8 +142,11 @@ pub(crate) enum ShownPanel {
     Alerts {
         seen_up_to: AlertId,
     },
-    /// The conversations page, with or without one opened on it.
-    Conversations,
+    /// The conversations page, with or without one opened on it. Its openings
+    /// are numbered as the memory page's are.
+    Conversations {
+        opening: u64,
+    },
     /// What a web search found, and where each result's picture is.
     Search {
         id: u64,
@@ -161,7 +165,7 @@ impl ShownPanel {
             Self::Activity => PanelName::Activity,
             Self::Memory { .. } => PanelName::Memory,
             Self::Alerts { .. } => PanelName::Alerts,
-            Self::Conversations => PanelName::Conversations,
+            Self::Conversations { .. } => PanelName::Conversations,
             Self::Search { .. } => PanelName::Search,
         }
     }
@@ -178,9 +182,10 @@ impl ShownPanel {
             | Self::Calendar { .. }
             | Self::Board
             | Self::Search { .. } => true,
-            Self::Activity | Self::Memory { .. } | Self::Alerts { .. } | Self::Conversations => {
-                false
-            }
+            Self::Activity
+            | Self::Memory { .. }
+            | Self::Alerts { .. }
+            | Self::Conversations { .. } => false,
         }
     }
 
@@ -202,7 +207,7 @@ impl ShownPanel {
             Self::Activity => "the activity page".to_owned(),
             Self::Memory { .. } => "the memory page".to_owned(),
             Self::Alerts { .. } => "the alerts page".to_owned(),
-            Self::Conversations => "the conversations page".to_owned(),
+            Self::Conversations { .. } => "the conversations page".to_owned(),
             // The model reads this, so it holds no web text and nothing he said.
             Self::Search { .. } => "a panel called Web search".to_owned(),
         }
@@ -422,8 +427,22 @@ impl PanelHandle {
         &self,
         conversations: ConversationsPanel,
     ) -> Result<Showing, PanelError> {
+        // The panel state gives the opening its number.
         self.open(
-            ShownPanel::Conversations,
+            ShownPanel::Conversations { opening: 0 },
+            ToOrb::ShowConversations(conversations),
+        )
+        .await
+    }
+
+    /// Sends the list anew to the page that shows it. As [`Self::update_board`],
+    /// it opens nothing.
+    pub(crate) async fn update_conversations(
+        &self,
+        conversations: ConversationsPanel,
+    ) -> Result<(), PanelError> {
+        self.update(
+            PanelName::Conversations,
             ToOrb::ShowConversations(conversations),
         )
         .await
@@ -442,7 +461,8 @@ impl PanelHandle {
         .await
     }
 
-    /// Tells the conversations page that shows why conversation `id` did not open.
+    /// Tells the conversations page that shows why what was asked for `id` was not
+    /// done.
     pub(crate) async fn refuse_conversation(
         &self,
         id: u64,
@@ -458,6 +478,14 @@ impl PanelHandle {
     /// Which opening of the memory page shows now; `None` when it does not.
     pub(crate) fn memory_opening(&self) -> Option<u64> {
         let Some(ShownPanel::Memory { opening }) = *self.shown.borrow() else {
+            return None;
+        };
+        Some(opening)
+    }
+
+    /// Which opening of the conversations page shows now; `None` when it does not.
+    pub(crate) fn conversations_opening(&self) -> Option<u64> {
+        let Some(ShownPanel::Conversations { opening }) = *self.shown.borrow() else {
             return None;
         };
         Some(opening)
@@ -584,6 +612,9 @@ impl PanelInbox {
             | FromOrb::OpenPanel { .. }
             | FromOrb::OpenMonth { .. }
             | FromOrb::OpenConversation { .. }
+            | FromOrb::ContinueConversation { .. }
+            | FromOrb::DeleteConversation { .. }
+            | FromOrb::RestoreConversation { .. }
             | FromOrb::NewConversation {}
             | FromOrb::CancelTimer { .. }
             | FromOrb::ConfirmTimer { .. }
@@ -620,8 +651,8 @@ impl PanelInbox {
             }
         };
         let mut deadline: Option<Instant> = None;
-        // How often the memory page has been opened.
-        let mut memory_openings: u64 = 0;
+        // How often a page whose openings are numbered has been opened.
+        let mut openings: u64 = 0;
         loop {
             let expired = async {
                 match deadline {
@@ -638,16 +669,25 @@ impl PanelInbox {
                             let _ = answer.send(Showing::NoScreen);
                             continue;
                         }
-                        if let ShownPanel::Memory { opening } = &mut panel {
-                            // Asked for again while it shows, it stays the same opening.
-                            if let Some(ShownPanel::Memory { opening: showing }) =
-                                *self.shown.borrow()
-                            {
-                                *opening = showing;
-                            } else {
-                                memory_openings = memory_openings.saturating_add(1);
-                                *opening = memory_openings;
+                        // Asked for again while it shows, it stays the same opening.
+                        match (&mut panel, &*self.shown.borrow()) {
+                            (
+                                ShownPanel::Memory { opening },
+                                Some(ShownPanel::Memory { opening: showing }),
+                            )
+                            | (
+                                ShownPanel::Conversations { opening },
+                                Some(ShownPanel::Conversations { opening: showing }),
+                            ) => *opening = *showing,
+                            (
+                                ShownPanel::Memory { opening }
+                                | ShownPanel::Conversations { opening },
+                                _,
+                            ) => {
+                                openings = openings.saturating_add(1);
+                                *opening = openings;
                             }
+                            _ => {}
                         }
                         // State first: a send that waits must not leave the old deadline.
                         deadline = match stays {

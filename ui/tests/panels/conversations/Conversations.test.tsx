@@ -16,6 +16,7 @@ let container: HTMLDivElement;
 let root: Root;
 let opened: number[];
 let closed: number;
+let wished: string[];
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -25,6 +26,7 @@ beforeEach(() => {
   root = createRoot(container);
   opened = [];
   closed = 0;
+  wished = [];
 });
 
 afterEach(async () => {
@@ -34,9 +36,21 @@ afterEach(async () => {
 });
 
 const FRAMES = new ManualFrames();
-const LIST = openConversations({ conversations: [KOREA, PASTA, HELLO], hasMore: false });
+const LIST = openConversations({ conversations: [KOREA, PASTA, HELLO], hasMore: false, removed: null });
 const show = (view: ConversationsView) =>
-  act(async () => root.render(<Conversations view={view} onOpen={(id) => opened.push(id)} onClose={() => (closed += 1)} frames={FRAMES} />));
+  act(async () =>
+    root.render(
+      <Conversations
+        view={view}
+        onOpen={(id) => opened.push(id)}
+        onClose={() => (closed += 1)}
+        onContinue={(id) => wished.push(`continue ${id}`)}
+        onDelete={(id) => wished.push(`delete ${id}`)}
+        onRestore={(id) => wished.push(`restore ${id}`)}
+        frames={FRAMES}
+      />,
+    ),
+  );
 const showOpened = (exchanges: readonly Exchange[], hasMore = false) => show({ ...LIST, opened: { id: PASTA.id, exchanges, hasMore } });
 
 const plain = (element: Element | null | undefined) => (element?.textContent ?? '').replaceAll('\u00a0', ' ');
@@ -59,9 +73,9 @@ describe('the list', () => {
   });
 
   test('says when older ones were left out, and in one line that there is none', async () => {
-    await show(openConversations({ conversations: [KOREA], hasMore: true }));
+    await show(openConversations({ conversations: [KOREA], hasMore: true, removed: null }));
     expect(plain(container.querySelector('.conversations-more'))).toBe('Older ones are not shown');
-    await show(openConversations({ conversations: [], hasMore: false }));
+    await show(openConversations({ conversations: [], hasMore: false, removed: null }));
     expect(plain(container)).toBe('ConversationsNo conversations yet');
   });
 
@@ -123,10 +137,62 @@ describe('an opened conversation', () => {
   });
 });
 
-test('a title is one line that ends in an ellipsis, and a finger can hit a row and Back', () => {
+describe('what can be done with it', () => {
+  const TALK = { id: PASTA.id, exchanges: [{ asked: 'thanks', replied: null }], hasMore: false };
+  const buttons = () => [...(page()?.querySelectorAll<HTMLButtonElement>('footer button') ?? [])];
+  const names = () => buttons().map((button) => button.getAttribute('aria-label') ?? plain(button));
+  const undo = () => container.querySelector<HTMLButtonElement>('.conversations-undo');
+
+  test('a past one can be carried on and deleted, and the one going on only deleted', async () => {
+    await show({ ...LIST, opened: TALK });
+    expect(names()).toEqual(['Back', 'Continue', 'Delete: set a timer for the pasta']);
+    for (const button of buttons().slice(1)) {
+      await press(button, 2);
+      await press(button, 1);
+    }
+    expect(wished).toEqual(['continue 7', 'delete 7']);
+    await show({ ...LIST, opened: { ...TALK, id: KOREA.id } });
+    expect(names()).toEqual(['Back', 'Delete: what should i pack for korea']);
+  });
+
+  test('while Continue waits only Back does something, and a refusal is said over the conversation', async () => {
+    await show({ ...LIST, opened: TALK, wish: { kind: 'continue', id: PASTA.id, until: 1 } });
+    expect(buttons().map((button) => [button.disabled, button.getAttribute('aria-busy')])).toEqual([[false, null], [false, 'true'], [true, null]]);
+    await show({ ...LIST, opened: TALK, refusal: { reason: 'That conversation is gone.', until: 1 } });
+    expect([page() === null, container.querySelector('[role="alert"]')?.textContent]).toEqual([false, 'That conversation is gone.']);
+  });
+
+  test('one that is being deleted is off the list, and the focus goes to a row that is there', async () => {
+    await show(LIST);
+    await press(rows()[1]);
+    await show({ ...LIST, opened: TALK });
+    await show({ ...LIST, wish: { kind: 'delete', id: PASTA.id, until: 1 } });
+    expect(rows().map((row) => row.querySelector('.conversations-title')?.textContent)).toEqual([KOREA.title, HELLO.title]);
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  test('Undo names the one deleted last, also when it was the only one, and waits while another is being deleted', async () => {
+    const removed = { id: 7, title: PASTA.title };
+    const deleted = openConversations({ conversations: [], hasMore: false, removed });
+    await show(deleted);
+    expect([plain(undo()), undo()?.getAttribute('aria-label')]).toEqual([`Undo${PASTA.title}`, `Undo: ${PASTA.title}`]);
+    // The bin was there a moment ago.
+    await press(undo(), 2);
+    expect(wished).toEqual([]);
+    await press(undo(), 1);
+    expect(wished).toEqual(['restore 7']);
+    await show({ ...LIST, list: { ...LIST.list, removed }, wish: { kind: 'delete', id: KOREA.id, until: 1 } });
+    expect(undo()?.disabled).toBe(true);
+  });
+});
+
+test('a title is one line that ends in an ellipsis, and a finger can hit a row and every button, with the bin at the far end', () => {
   const css = cssSource('panels/conversations/conversations.css');
   const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
   expect(rule('.conversations-title,\n.conversations-time,\n.conversation-heading > *')).toMatch(/text-overflow: ellipsis;[^]*white-space: nowrap;/);
   expect(Number(/ height: (\d+)px/.exec(rule('.conversations-row'))?.[1])).toBeGreaterThanOrEqual(44);
-  expect(Number(/min-height: (\d+)px/.exec(rule('.conversation-back'))?.[1])).toBeGreaterThanOrEqual(44);
+  expect(Number(/min-height: (\d+)px/.exec(rule('.conversation-button'))?.[1])).toBeGreaterThanOrEqual(44);
+  expect(Number(/ width: (\d+)px/.exec(rule('.conversation-delete'))?.[1])).toBeGreaterThanOrEqual(44);
+  expect(rule('.conversation-delete')).toContain('margin-left: auto;');
+  expect(Number(/ height: (\d+)px/.exec(rule('.conversations-undo'))?.[1])).toBeGreaterThanOrEqual(44);
 });

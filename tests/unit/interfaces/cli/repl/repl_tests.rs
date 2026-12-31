@@ -3905,6 +3905,11 @@ mod new_conversation;
 #[path = "continue_conversation_tests.rs"]
 mod continue_conversation;
 
+// ---- "Continue" and the bin on the conversations page (sessions 05) ---------------------
+
+#[path = "conversations_page_tests.rs"]
+mod conversations_page;
+
 // ---- calls by name (wake-word 04) -------------------------------------------------------
 
 #[path = "call_tests.rs"]

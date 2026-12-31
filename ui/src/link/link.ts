@@ -3,7 +3,7 @@
  *
  * Jarvis is the server. The link connects, reads ToOrb messages into a small
  * store and sends a Tap, an OpenPanel, an OpenMonth, an OpenConversation, a PanelClosed, a
- * PanelTouched, a SetWakeWord, or a change to a timer, a card or a fact when asked. It holds no logic about what a tap
+ * PanelTouched, a SetWakeWord, or a change to a timer, a card, a fact or a conversation when asked. It holds no logic about what a tap
  * means (jarvis-ui D2). The store has four parts:
  * - the display (state and level), read by the Orb's frame loop directly, so
  *   the loudness (about 30 messages a second) never goes through React state;
@@ -23,7 +23,7 @@
  */
 
 import { applyBoard, type BoardEvent, type BoardView, nextDeadline } from './board';
-import { applyConversations, type ConversationsEvent, conversationsDeadline, type ConversationsView } from './conversations';
+import { applyConversations, type ConversationsEvent, conversationsDeadline, type ConversationsView, type ConversationWish, isChange } from './conversations';
 import { applyMessage, CONNECTED, type Display, OFFLINE } from './display';
 import { applyMemory, memoryDeadline, type MemoryEvent, type MemoryView, type Wish } from './memory';
 import { applyMonth, monthDeadline, type MonthEvent, type MonthView, openMonth, type Way } from './month';
@@ -184,6 +184,12 @@ export interface PanelSource {
   readonly openConversation: (id: number) => void;
   /** Darren went back from the opened conversation to the list. */
   readonly closeConversation: () => void;
+  /** Darren tapped Continue on the opened conversation: Jarvis carries it on and closes the page. */
+  readonly continueConversation: (id: number) => void;
+  /** Darren tapped the bin of the opened conversation. The list shows without it at once; Jarvis decides. */
+  readonly deleteConversation: (id: number) => void;
+  /** Darren tapped the conversation deleted last back. */
+  readonly restoreConversation: (id: number) => void;
   /** What a web search found while it shows; otherwise `null` (or absent, for a source that never shows one). */
   readonly searchPanel?: SearchPanel | null;
   /** Where the picture of a result comes from; default `PICTURE_URL`. */
@@ -530,6 +536,18 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
   readonly closeConversation = (): void => this.#updateConversations({ type: 'closed' });
 
   /**
+   * Sends one ContinueConversation, and waits for Jarvis's answer. Returns false
+   * and does nothing unless this one is opened, or while another change waits.
+   */
+  readonly continueConversation = (id: number): boolean => this.#wishConversation('continue', id);
+
+  /** Sends one DeleteConversation, as `continueConversation` does, and shows the list. */
+  readonly deleteConversation = (id: number): boolean => this.#wishConversation('delete', id);
+
+  /** Sends one RestoreConversation for the one deleted last, as `continueConversation` does. */
+  readonly restoreConversation = (id: number): boolean => this.#wishConversation('restore', id);
+
+  /**
    * Sends one PanelTouched. Returns false and sends nothing when no Panel shows
    * or the last one went less than `TOUCH_INTERVAL` ago; the first touch of a
    * Panel always goes at once. Changes nothing on the screen.
@@ -655,6 +673,18 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
     }
   }
 
+  #wishConversation(kind: ConversationWish['kind'], id: number): boolean {
+    if (this.#panel.kind !== 'conversations') {
+      return false;
+    }
+    const view = applyConversations(this.#panel.view, { type: 'wish', kind, id, nowMs: performance.now() });
+    if (view === this.#panel.view || !this.#send({ type: `${kind}_conversation`, id })) {
+      return false;
+    }
+    this.#setPanel({ kind: 'conversations', view });
+    return true;
+  }
+
   /** What Jarvis, Darren or the clock does to the conversations. Nothing while they do not show. */
   #updateConversations(event: ConversationsEvent): void {
     if (this.#panel.kind === 'conversations') {
@@ -744,13 +774,16 @@ export class JarvisLink implements OrbSource, PanelSource, TimerSource, WakeWord
 
   /** The Panel after a message, and the end of the wait for one unless it only updates what shows. Notifies at most once. */
   #receivePanel(message: PanelMessage): void {
+    // Asked for in the menu, the conversations start anew whatever changed on them.
+    const isAnew = message.type === 'show_conversations' && this.#opening?.panel === 'conversations';
     const isUpdate =
       message.type === 'stats' ||
       (message.type === 'show_board' && this.#panel.kind === 'board' && this.#opening?.panel !== 'board') ||
       (message.type === 'show_memory' && this.#panel.kind === 'memory' && this.#opening?.panel !== 'memory') ||
-      (message.type === 'show_alerts' && this.#panel.kind === 'alerts' && this.#opening?.panel !== 'alerts');
+      (message.type === 'show_alerts' && this.#panel.kind === 'alerts' && this.#opening?.panel !== 'alerts') ||
+      (message.type === 'show_conversations' && this.#panel.kind === 'conversations' && !isAnew && isChange(this.#panel.view, message.panel));
     const hasAnswered = !isUpdate && this.#endOpening();
-    const next = applyPanelMessage(this.#panel, message);
+    const next = applyPanelMessage(isAnew ? NO_PANEL : this.#panel, message);
     if (next !== this.#panel) {
       this.#setPanel(next);
     } else if (hasAnswered) {

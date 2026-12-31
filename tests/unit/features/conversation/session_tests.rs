@@ -2140,6 +2140,58 @@ async fn an_unknown_conversation_and_an_unreadable_one_change_nothing() {
 }
 
 #[tokio::test]
+async fn leaving_that_fails_changes_nothing_and_leaving_starts_a_new_conversation() {
+    let (assistant, model) = mock_assistant(3);
+    let (mut session, path, _earlier) =
+        with_an_earlier_conversation(&assistant, &["old question"]).await;
+    session.respond(&assistant, "present question").await;
+    let going_on = session.archive.as_ref().expect("open").session_id();
+    let present = session.conversations_repository().expect("open").present();
+    let sql = |sql: &str| {
+        Connection::open(&path)
+            .and_then(|file| file.execute_batch(sql))
+            .expect("the archive can be changed");
+    };
+
+    sql("CREATE TRIGGER full BEFORE INSERT ON sessions
+         BEGIN SELECT RAISE(ABORT, 'full'); END;");
+    assert!(session.leave().await.is_err());
+    assert_eq!(*present.borrow(), Some(going_on));
+    session.respond(&assistant, "next question").await;
+    assert_eq!(turns_of(&path)[2], ("next question".to_owned(), going_on.0));
+    assert!(format!("{:?}", last_request(&model)).contains("present question"));
+
+    sql("DROP TRIGGER full");
+    session.leave().await.expect("a new conversation starts");
+    let new = session.archive.as_ref().expect("open").session_id();
+    assert_ne!(new, going_on);
+    assert_eq!(*present.borrow(), Some(new));
+    assert!(session.history.stored_messages().is_empty());
+    assert_eq!(session.quiet_for(), None);
+    remove_archive(&path);
+}
+
+#[tokio::test]
+async fn a_reset_that_cannot_be_archived_leaves_no_present_conversation() {
+    let mut session = ConversationSession::new(archive_path());
+    session.reset().await.expect("the archive opens");
+    let present = session.conversations_repository().expect("open").present();
+    Connection::open(&session.archive_path)
+        .and_then(|file| {
+            file.execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+        })
+        .expect("the archive can be changed");
+
+    assert!(session.reset().await.is_err());
+
+    assert_eq!(*present.borrow(), None);
+    remove_archive(&session.archive_path);
+}
+
+#[tokio::test]
 async fn without_an_archive_there_is_nothing_to_read() {
     let mut session = ConversationSession::new(archive_path());
 

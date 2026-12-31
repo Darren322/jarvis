@@ -7,9 +7,13 @@
 //! leave deleted text or vectors behind. The marked `sessions` row goes last, so
 //! an erase that was stopped is finished by the next one.
 
-use rusqlite::{Connection as SqliteConnection, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection as SqliteConnection, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use tokio::sync::watch;
 
 use super::SessionId;
+use super::conversations::listed_title;
 use super::error::StorageError;
 use super::memory_repository::MemoryRepository;
 use super::time::unix_time_ms;
@@ -27,55 +31,71 @@ const MARKED_TURNS: &str = "(SELECT t.id FROM sessions d
     CROSS JOIN turns t ON t.session_id = d.id
     WHERE d.deleted_at_unix_ms IS NOT NULL)";
 
+/// What asking to mark a conversation came to. Only `Marked` changes anything.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Marking {
+    /// It is hidden, and can be put back until the erase. It is listed by `title`.
+    Marked { title: String },
+    /// It is the one going on, which has to end first.
+    Present,
+    /// There is none by that id on the list.
+    Gone,
+}
+
 impl MemoryRepository {
     /// Marks a conversation as deleted: from now on no search, list, count,
-    /// embedding or noting pass reads it, and nothing can be added to it. An
-    /// unknown or already marked one changes nothing. The caller ends the
-    /// conversation that is going on before marking it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the bin of sessions 05 calls it")
-    )]
+    /// embedding or noting pass reads it, and nothing can be added to it.
+    ///
+    /// `present` is [`ConversationsRepository::present`](super::ConversationsRepository::present).
+    /// It is read on the SQLite worker, which also changes it, so no conversation
+    /// is marked while it is the present one or about to be.
     pub(crate) async fn mark_conversation_deleted(
         &self,
         id: SessionId,
-    ) -> Result<(), StorageError> {
+        present: watch::Receiver<Option<SessionId>>,
+    ) -> Result<Marking, StorageError> {
         let now = unix_time_ms()?;
-        self.connection
+        let marking = self
+            .connection
             .call(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let Some(title) = listed_title(&transaction, id).optional()? else {
+                    return Ok(Marking::Gone);
+                };
+                if *present.borrow() == Some(id) {
+                    return Ok(Marking::Present);
+                }
                 transaction.execute(
-                    "UPDATE sessions SET deleted_at_unix_ms = ?2
-                     WHERE id = ?1 AND deleted_at_unix_ms IS NULL",
+                    "UPDATE sessions SET deleted_at_unix_ms = ?2 WHERE id = ?1",
                     params![id.0, now],
                 )?;
-                transaction.commit()
+                transaction.commit()?;
+                Ok::<_, rusqlite::Error>(Marking::Marked { title })
             })
             .await?;
-        Ok(())
+        Ok(marking)
     }
 
     /// Takes the mark away: the undo. Once the erase has removed the turns there
     /// is nothing to put back, and the mark stays so that the erase is finished.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the undo of sessions 05 calls it")
-    )]
-    pub(crate) async fn restore_conversation(&self, id: SessionId) -> Result<(), StorageError> {
-        self.connection
+    /// Whether it is back.
+    pub(crate) async fn restore_conversation(&self, id: SessionId) -> Result<bool, StorageError> {
+        let restored = self
+            .connection
             .call(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                transaction.execute(
+                let restored = transaction.execute(
                     "UPDATE sessions SET deleted_at_unix_ms = NULL
                      WHERE id = ?1 AND EXISTS (SELECT 1 FROM turns WHERE session_id = ?1)",
                     [id.0],
                 )?;
-                transaction.commit()
+                transaction.commit()?;
+                Ok::<_, rusqlite::Error>(restored)
             })
             .await?;
-        Ok(())
+        Ok(restored > 0)
     }
 
     /// Erases every marked conversation: its turns, their reports, code runs,

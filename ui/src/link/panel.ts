@@ -4,7 +4,7 @@
  */
 
 import { applyBoard, type BoardView, openBoard } from './board';
-import { type ConversationsView, openConversations } from './conversations';
+import { applyConversations, type ConversationsView, isChange, openConversations } from './conversations';
 import { applyMemory, type MemoryView, openMemory } from './memory';
 import type { MonthView } from './month';
 import type { ActivityPanel, AlertsPanel, BuiltPanel, CalendarPanel, NamedPanel, PanelMessage, SearchPanel, Stats } from './protocol';
@@ -46,7 +46,7 @@ function opened(panel: NamedPanel): PanelView {
  * The Panel after one message. ShowPanel opens with no reading, so a reopened
  * Dashboard never shows an old one; showing the Panel already open changes
  * nothing. ShowBuiltPanel always opens its own parts, with no reading, and
- * ShowCalendar its own events, ShowActivity its own answers, ShowAlerts its own alerts, ShowConversations its own list with none opened, and ShowSearch its own results. ShowBoard opens its cards, or updates the board
+ * ShowCalendar its own events, ShowActivity its own answers, ShowAlerts its own alerts, ShowConversations its own list with none opened, unless it answers a change to the list that shows, and ShowSearch its own results. ShowBoard opens its cards, or updates the board
  * that shows, and ShowMemory its facts, or updates the list that shows.
  * HidePanel closes it. A reading counts only while the Dashboard or a built
  * Panel shows. Returns `view` itself when nothing changes.
@@ -74,7 +74,13 @@ export function applyPanelMessage(view: PanelView, message: PanelMessage): Panel
     case 'show_alerts':
       return { kind: 'alerts', panel: message.panel };
     case 'show_conversations':
-      return { kind: 'conversations', view: openConversations(message.panel) };
+      return {
+        kind: 'conversations',
+        view:
+          view.kind === 'conversations' && isChange(view.view, message.panel)
+            ? applyConversations(view.view, { type: 'listed', list: message.panel })
+            : openConversations(message.panel),
+      };
     case 'show_search':
       return { kind: 'search', panel: message.panel };
     case 'hide_panel':

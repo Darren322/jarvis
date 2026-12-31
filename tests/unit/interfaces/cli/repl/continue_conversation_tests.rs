@@ -24,7 +24,7 @@ fn requests_ending_in(harness: &Harness, prompt: &str) -> usize {
 
 /// Whether the request that asked `prompt` holds the prompts of `present` and
 /// none of `absent`.
-fn assert_holds(harness: &Harness, prompt: &str, present: &[&str], absent: &[&str]) {
+pub(super) fn assert_holds(harness: &Harness, prompt: &str, present: &[&str], absent: &[&str]) {
     let sent = harness
         .model
         .requests()
@@ -41,7 +41,7 @@ fn assert_holds(harness: &Harness, prompt: &str, present: &[&str], absent: &[&st
 }
 
 /// The session each turn was archived in, oldest first.
-fn sessions_of_turns(harness: &Harness) -> Vec<i64> {
+pub(super) fn sessions_of_turns(harness: &Harness) -> Vec<i64> {
     let database = harness._archive_dir.path().join("conversation.sqlite3");
     let connection = rusqlite::Connection::open(database).expect("the archive opens");
     let mut statement = connection

@@ -41,8 +41,10 @@
  * - `alerts`: what he told by himself, one of `ALERTS` in `fixtures.ts`: `eight` (default, three of them new), `none`, `one`,
  *   `fifty` (and older ones not sent) or `longest`.
  * - `conversations`: the past conversations, one of `CONVERSATIONS` in `fixtures.ts`: `fifty` (default, and older ones not
- *   sent), `few`, `none` or `longest`. Add `opened` for one that lies over them, one of `OPENED_CONVERSATIONS`: `short`,
- *   `long`, `older` (30 exchanges, and older ones not sent) or `longest`; or `refused`, for one that could not be opened.
+ *   sent), `few`, `none`, `longest`, `deleted` (one can be put back) or `last-deleted`. Add `opened` for one that lies over
+ *   them, one of `OPENED_CONVERSATIONS`: `short`, `past` (not the one going on),
+ *   `long`, `older` (30 exchanges, and older ones not sent) or `longest`; or `refused`, for a tap that came to nothing. With
+ *   `answers` a pretend Jarvis (`pretendMenu.ts`) has two, which he opens, carries on, deletes and puts back.
  * - `search`: what a web search found, one of `SEARCHES` in `fixtures.ts`: `eight` (default), `some` (three without a picture),
  *   `bare` (none has one), `one`, `one-bare`, `two`, `three` or `longest`. The pictures are drawn (`pretendPictures.ts`). Add
  *   `broken` for the places, from 0, whose picture fails: `broken=0,3`.
@@ -66,7 +68,7 @@
 
 import { createRef, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ConversationsView } from '../link/conversations';
+import { type ConversationsView, openConversations } from '../link/conversations';
 import type { Display } from '../link/display';
 import { JarvisLink, type OrbSource, type PanelSource, type SocketLike, type TimerSource, type WakeWordSource } from '../link/link';
 import type { MenuPanel, PanelName, Timer, WakeWordStatus } from '../link/protocol';
@@ -144,7 +146,7 @@ function fixedConversations(params: URLSearchParams): ConversationsView | null {
   const list = CONVERSATIONS[params.get('conversations') ?? 'fifty'];
   const opened = OPENED_CONVERSATIONS[params.get('opened') ?? ''] ?? null;
   const refusal = params.has('refused') ? { reason: 'That conversation is gone.', until: Number.POSITIVE_INFINITY } : null;
-  return list === undefined ? null : { list, asked: null, opened, refusal };
+  return list === undefined ? null : { ...openConversations(list), opened, refusal };
 }
 
 /** A Panel source that shows `panel` (or none) with the fixtures the URL names and never changes; a tap logs what Jarvis would get. */
@@ -177,6 +179,9 @@ function fixedPanel(panel: PanelName | null, isConnected: boolean, params: URLSe
     forgetFact: () => undefined,
     openConversation: (id) => console.info(JSON.stringify({ type: 'open_conversation', id })),
     closeConversation: () => undefined,
+    continueConversation: (id) => console.info(JSON.stringify({ type: 'continue_conversation', id })),
+    deleteConversation: (id) => console.info(JSON.stringify({ type: 'delete_conversation', id })),
+    restoreConversation: (id) => console.info(JSON.stringify({ type: 'restore_conversation', id })),
     restoreFact: () => undefined,
   };
 }

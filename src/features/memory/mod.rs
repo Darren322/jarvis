@@ -154,6 +154,14 @@ impl MemoryService {
         Ok(self.repository.forget_source(id).await?)
     }
 
+    /// See [`MemoryRepository::still_there`].
+    pub(crate) async fn still_there(
+        &self,
+        listed: Vec<MemorySummary>,
+    ) -> Result<Vec<MemorySummary>, MemoryError> {
+        Ok(self.repository.still_there(listed).await?)
+    }
+
     pub(crate) async fn list(
         &self,
         query: Option<String>,

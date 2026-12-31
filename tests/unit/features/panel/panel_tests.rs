@@ -1373,8 +1373,10 @@ async fn the_alerts_page_stays_until_it_is_closed_and_the_model_is_not_told() {
 #[tokio::test(start_paused = true)]
 async fn the_conversations_page_stays_until_it_is_closed_and_the_model_is_not_told() {
     let mut rig = start();
-    let page =
-        || orb_protocol::ConversationsPanel::new(Vec::new(), false).expect("an empty page is one");
+    let page = || {
+        orb_protocol::ConversationsPanel::new(Vec::new(), false, None)
+            .expect("an empty page is one")
+    };
     let opened =
         || orb_protocol::OpenedConversation::new(3, Vec::new(), false).expect("within limits");
     let showing = rig.panels.show_conversations(page()).await;
@@ -1390,7 +1392,7 @@ async fn the_conversations_page_stays_until_it_is_closed_and_the_model_is_not_to
     settle().await;
 
     let shown = rig.panels.on_screen().expect("it shows");
-    assert_eq!(shown, ShownPanel::Conversations);
+    assert_eq!(shown, ShownPanel::Conversations { opening: 1 });
     assert!(!shown.is_told_to_the_model());
     assert_eq!(shown.described(), "the conversations page");
     rig.nothing_sent();

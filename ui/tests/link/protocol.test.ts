@@ -41,6 +41,9 @@ test.each([
   [{ type: 'open_panel', panel: 'alerts' }, '{"type":"open_panel","panel":"alerts"}'],
   [{ type: 'open_panel', panel: 'conversations' }, '{"type":"open_panel","panel":"conversations"}'],
   [{ type: 'open_conversation', id: 41 }, '{"type":"open_conversation","id":41}'],
+  [{ type: 'continue_conversation', id: 41 }, '{"type":"continue_conversation","id":41}'],
+  [{ type: 'delete_conversation', id: 41 }, '{"type":"delete_conversation","id":41}'],
+  [{ type: 'restore_conversation', id: 41 }, '{"type":"restore_conversation","id":41}'],
   [{ type: 'forget_fact', id: 16 }, '{"type":"forget_fact","id":16}'],
   [{ type: 'restore_fact', id: 16 }, '{"type":"restore_fact","id":16}'],
   [{ type: 'panel_closed' }, '{"type":"panel_closed"}'],
@@ -1031,12 +1034,17 @@ describe('the conversations', () => {
     '{"type":"show_conversations","conversations":[{"id":41,"title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"has_more":false}';
   const OPENED =
     '{"type":"show_conversation","id":41,"exchanges":[{"asked":"what should i pack for korea","replied":"A warm coat, sir."},{"replied":"Your timer is up, sir."},{"asked":"are you there"}],"has_more":true}';
+  const AFTER_A_DELETE = '{"type":"show_conversations","conversations":[],"has_more":false,"removed":{"id":41,"title":"what should i pack for korea"}}';
   const REFUSED = '{"type":"conversation_refused","id":41,"reason":"That conversation is gone."}';
 
   test('the lines Jarvis writes parse', () => {
     expect(parseToOrb(LIST)).toEqual({
       type: 'show_conversations',
-      panel: { conversations: [{ id: 41, title: 'what should i pack for korea', day: 'Yesterday', time: '9:12 PM', isPresent: false }], hasMore: false },
+      panel: { conversations: [{ id: 41, title: 'what should i pack for korea', day: 'Yesterday', time: '9:12 PM', isPresent: false }], hasMore: false, removed: null },
+    });
+    expect(parseToOrb(AFTER_A_DELETE)).toEqual({
+      type: 'show_conversations',
+      panel: { conversations: [], hasMore: false, removed: { id: 41, title: 'what should i pack for korea' } },
     });
     expect(parseToOrb(OPENED)).toEqual({
       type: 'show_conversation',
@@ -1061,6 +1069,9 @@ describe('the conversations', () => {
     [LIST, '"day"', '"x":1,"day"'],
     [LIST, '"has_more":false', '"has_more":null'],
     [LIST, '{"id"', 'null,{"id"'],
+    [AFTER_A_DELETE, '{"id":41,"title":"what should i pack for korea"}', 'null'],
+    [AFTER_A_DELETE, '"id":41,', ''],
+    [AFTER_A_DELETE, '"id":41', '"x":1,"id":41'],
     [OPENED, '"id":41', '"id":"41"'],
     [OPENED, '"asked":"what should i pack for korea"', '"asked":null'],
     [OPENED, '"replied":"A warm coat, sir."', '"replied":1'],
@@ -1076,7 +1087,7 @@ describe('the conversations', () => {
 
   const text = (count: number) => '🍎'.repeat(count);
   const row = (changes: object = {}) => ({ id: 1, title: 'x', day: 'Today', time: '1:30 PM', present: false, ...changes });
-  const list = (rows: readonly object[]) => JSON.stringify({ type: 'show_conversations', conversations: rows, has_more: true });
+  const list = (rows: readonly object[], changes: object = {}) => JSON.stringify({ type: 'show_conversations', conversations: rows, has_more: true, ...changes });
   const opened = (exchanges: readonly object[]) => JSON.stringify({ type: 'show_conversation', id: 1, exchanges, has_more: true });
   const refused = (reason: string) => JSON.stringify({ type: 'conversation_refused', id: 1, reason });
   const many = (count: number, one: object) => Array.from({ length: count }, () => one);
@@ -1087,6 +1098,8 @@ describe('the conversations', () => {
     ['51 conversations', list(many(51, row())), false],
     ['a title of 120', list([row(), row({ title: text(120) })]), true],
     ['a title of 121', list([row(), row({ title: text(121) })]), false],
+    ['a removed title of 120', list([], { removed: { id: 1, title: text(120) } }), true],
+    ['a removed title of 121', list([], { removed: { id: 1, title: text(121) } }), false],
     ['a day of 40', list([row({ day: text(40) })]), true],
     ['a day of 41', list([row({ day: text(41) })]), false],
     ['a time of 40', list([row({ time: text(40) })]), true],

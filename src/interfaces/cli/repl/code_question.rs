@@ -228,11 +228,13 @@ where
         show_what_was_sent(&record, presenter)?;
     }
     // A tap ends the question, not what was typed meanwhile. The typed line goes
-    // first, as it does when idle, so there is no listening after it. A new
-    // conversation is still wanted: the loop starts it before the line.
+    // first, as it does when idle, so there is no listening after it. Another
+    // conversation is still wanted: the loop turns to it before the line.
     if let Some(line) = held.take() {
         end.next_input = Some(line);
-        end.pressed = end.pressed.filter(|pressed| *pressed != Pressed::Orb);
+        end.pressed = end
+            .pressed
+            .filter(|pressed| !matches!(pressed, Pressed::Orb));
     }
     drop(voice);
 

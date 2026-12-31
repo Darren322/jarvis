@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { type MouseEvent, useEffect, useRef } from 'react';
+import type { ConversationWish } from '../../link/conversations';
 import type { Conversation, Exchange, OpenedConversation } from '../../link/protocol';
 import type { FrameScheduler } from '../../orb/Orb';
+import { BinIcon } from '../BinIcon';
 import { Chevron } from '../Chevron';
 import { keepNumbersWhole } from '../format';
 import { ScrollArea } from '../ScrollArea';
@@ -30,12 +32,29 @@ function Said({ asked, replied }: Exchange) {
 export interface OpenConversationProps {
   readonly conversation: Conversation;
   readonly opened: OpenedConversation;
+  /** What Jarvis is asked to do and has not done; nothing else can be asked meanwhile. */
+  readonly wish: ConversationWish | null;
   readonly onClose: () => void;
+  readonly onContinue: () => void;
+  readonly onDelete: () => void;
   readonly frames: FrameScheduler;
 }
 
-/** One conversation over the list, from its beginning. Back closes it, and so does Escape. */
-export function OpenConversation({ conversation: { title, day, time }, opened: { exchanges, hasMore }, onClose, frames }: OpenConversationProps) {
+/** The second tap of a double tap was meant for what stood there before, as a row of the list. */
+const once = (act: () => void) => (event: MouseEvent) => {
+  if (event.detail < 2) {
+    act();
+  }
+};
+
+/**
+ * One conversation over the list, from its beginning. Back closes it, and so does
+ * Escape. The one going on has no Continue: he is in it.
+ */
+export function OpenConversation({ conversation, opened, wish, onClose, onContinue, onDelete, frames }: OpenConversationProps) {
+  const { title, day, time, isPresent } = conversation;
+  const { exchanges, hasMore } = opened;
+  const isContinuing = wish?.kind === 'continue';
   const areaRef = useRef<HTMLDivElement>(null);
 
   // Escape and the arrow keys work at once.
@@ -66,18 +85,23 @@ export function OpenConversation({ conversation: { title, day, time }, opened: {
         </ol>
       </ScrollArea>
       <footer className="conversation-foot">
-        <button
-          type="button"
-          className="conversation-back"
-          onClick={({ detail }) => {
-            // The second tap of a double tap on the list would close it at once.
-            if (detail < 2) {
-              onClose();
-            }
-          }}
-        >
+        <button type="button" className="conversation-button conversation-back" onClick={once(onClose)}>
           <Chevron way="left" />
           Back
+        </button>
+        {isPresent ? null : (
+          <button
+            type="button"
+            className="conversation-button conversation-continue"
+            aria-busy={isContinuing}
+            disabled={wish !== null && !isContinuing}
+            onClick={once(onContinue)}
+          >
+            Continue
+          </button>
+        )}
+        <button type="button" className="conversation-button conversation-delete" aria-label={`Delete: ${title}`} disabled={wish !== null} onClick={once(onDelete)}>
+          <BinIcon />
         </button>
       </footer>
     </article>

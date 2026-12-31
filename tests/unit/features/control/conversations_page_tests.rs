@@ -231,6 +231,27 @@ async fn one_that_is_gone_or_cannot_be_read_is_refused_and_the_list_stays() {
 }
 
 #[tokio::test]
+async fn carrying_one_on_closes_the_page_and_a_refusal_is_told_on_it() {
+    let mut screen = Screen::new().await;
+    screen.talked(1).await;
+    let gone = Some("That conversation is gone.");
+    let id = SessionId(7);
+    assert!(!answer_continue(id, gone, &screen.panels).await);
+    assert!(screen.sent.try_recv().is_err(), "no page shows");
+
+    let _ = screen.show().await;
+    screen.page().await;
+    assert!(answer_continue(id, gone, &screen.panels).await);
+    assert_eq!(
+        screen.sent().await,
+        refused(7, "That conversation is gone.")
+    );
+
+    assert!(!answer_continue(id, None, &screen.panels).await);
+    assert_eq!(screen.sent().await, ToOrb::HidePanel {});
+}
+
+#[tokio::test]
 async fn a_conversation_read_too_late_does_not_open_the_page_again() {
     let mut screen = Screen::new().await;
     screen.talked(1).await;

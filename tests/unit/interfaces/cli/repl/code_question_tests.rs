@@ -922,7 +922,7 @@ async fn a_new_conversation_ends_the_wait_and_goes_before_the_line_typed_meanwhi
     let shown = run_code(
         &mut harness,
         &mut None::<FailingSpeech>,
-        ScreenTaps::new(Taps::none(), pressed),
+        ScreenTaps::new(Taps::none(), pressed, mpsc::channel(1).1),
         &code,
         async |user| {
             user.type_(format!("{QUESTION}\n").as_bytes()).await;

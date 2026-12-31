@@ -9,9 +9,9 @@ use crate::features::{
     board::Board,
     code_questions::CodeQuestions,
     control::{
-        self, AnswerOutcome, CloudFeatures, Command, MemoryCommand, MemoryControl, NO_SEARCH_LINE,
-        Notice, SEARCH_QUESTION, SearchConsent, SwitchedOn, TapAction, TimerAnswer, TimerReaction,
-        WaitingSearch, tap_action,
+        self, AnswerOutcome, CloudFeatures, Command, EndConversation, MemoryCommand, MemoryControl,
+        NO_SEARCH_LINE, Notice, SEARCH_QUESTION, SearchConsent, SwitchedOn, TapAction, TimerAnswer,
+        TimerReaction, WaitingSearch, tap_action,
     },
     conversation::ConversationSession,
     internet::InternetHandle,
@@ -30,7 +30,7 @@ use crate::interfaces::cli::input::{
     Announced, Announcements, InputLine, InputReader, read_input_line,
 };
 use crate::interfaces::cli::presentation::AssistantPresenter;
-use crate::storage::{Speaker, StorageError, TurnId};
+use crate::storage::{SessionId, Speaker, StorageError, TurnId};
 use crate::tools::OptionalTools;
 
 mod code_question;
@@ -45,8 +45,8 @@ use code_question::run_code_question;
 use idle::read_line_during_idle_work;
 use listen::{CallEnd, ListenEnd, ListenStop, NOT_CONFIGURED, hear_call, listen};
 use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, speak_lines};
-use taps::Pressed;
 pub(crate) use taps::ScreenTaps;
+use taps::{ConversationChange, Pressed};
 use turn::{FILLER_LINES, NextSearch, PromptEnd, PromptRequest, pending, run_prompt};
 use warmup::WarmupTask;
 
@@ -211,10 +211,13 @@ where
             let prompt_on_screen = prompt_is_visible;
             match pressed {
                 Pressed::Orb => Wake::Tap { prompt_on_screen },
-                Pressed::NewConversation => {
+                Pressed::Conversation(change) => {
                     // The state is still that of what it ended.
                     state_awaiting_idle = true;
-                    Wake::NewConversation { prompt_on_screen }
+                    Wake::Conversation {
+                        change,
+                        prompt_on_screen,
+                    }
                 }
             }
         } else if let Some(line) = next_input.take() {
@@ -252,7 +255,10 @@ where
                     Wake::Line(line, memory_warning)
                 }
                 pressed = taps.next() => match pressed {
-                    Pressed::NewConversation => Wake::NewConversation { prompt_on_screen: true },
+                    Pressed::Conversation(change) => Wake::Conversation {
+                        change,
+                        prompt_on_screen: true,
+                    },
                     Pressed::Orb => match tap_action(AssistantState::Idle) {
                         TapAction::Listen => Wake::Tap { prompt_on_screen: true },
                         // Only `Listen` belongs to the idle state.
@@ -293,13 +299,30 @@ where
         }
         // Set when the line is Jarvis's own and not one of Darren's.
         let mut own = None;
+        // Set when the conversations page asked for the line and waits for an answer.
+        let mut page = None;
         let (line, memory_warning) = match wake {
             Wake::Line(line, memory_warning) => (line, memory_warning),
-            Wake::NewConversation { prompt_on_screen } => {
+            Wake::Conversation {
+                change,
+                prompt_on_screen,
+            } => {
                 if prompt_on_screen {
                     println!();
                 }
-                (new_conversation_line(), None)
+                // It goes the way of the typed and the spoken request.
+                let line = match change {
+                    ConversationChange::New => "/reset".to_owned(),
+                    ConversationChange::Continue(id) => {
+                        page = Some(PageRequest::Continue(id));
+                        format!("/continue {}", id.0)
+                    }
+                    ConversationChange::End(end) => {
+                        page = Some(PageRequest::End(end));
+                        "/reset".to_owned()
+                    }
+                };
+                (InputLine::Prompt(line), None)
             }
             Wake::Reminder(prompt) => {
                 // Only the idle read takes one, so the prompt line is open: end it.
@@ -413,6 +436,7 @@ where
                             ListenStop::OnSilence,
                             &mut state_awaiting_idle,
                             &mut next_input,
+                            &mut pressed,
                         )
                         .await?;
                     }
@@ -459,6 +483,7 @@ where
                         state_awaiting_idle = from_speech;
                         next_input = Some(line);
                     }
+                    CallEnd::Left(change) => pressed = Some(Pressed::Conversation(change)),
                     // The second recording never asks again.
                     CallEnd::AskForTheQuestion | CallEnd::Rest => presenter.rest_quietly()?,
                     CallEnd::Over => {}
@@ -620,6 +645,7 @@ where
                                     ListenStop::OnRequest,
                                     &mut state_awaiting_idle,
                                     &mut next_input,
+                                    &mut pressed,
                                 )
                                 .await?;
                             }
@@ -812,7 +838,24 @@ where
                                 speech_available = false;
                             }
                         }
-                        reset_conversation(session, &mut warmup, &mut memory_control).await;
+                        match page.take() {
+                            Some(PageRequest::End(end)) => {
+                                if !leave_conversation(
+                                    end,
+                                    session,
+                                    &mut warmup,
+                                    &mut memory_control,
+                                )
+                                .await
+                                {
+                                    idle_work_due = true;
+                                    continue;
+                                }
+                            }
+                            Some(PageRequest::Continue(_)) | None => {
+                                reset_conversation(session, &mut warmup, &mut memory_control).await;
+                            }
+                        }
                         println!("Conversation context reset.");
                         tell(
                             None,
@@ -840,6 +883,14 @@ where
                         if let Some(cache_warmup) = back.cache_warmup {
                             warmup.start(assistant, cache_warmup);
                             memory_control.clear();
+                        }
+                        // The page first: the line is said to its end.
+                        if let Some(PageRequest::Continue(id)) = page.take()
+                            && control::answer_continue(id, back.refused, panels).await
+                        {
+                            presenter.notice(back.said.text())?;
+                            idle_work_due = true;
+                            continue;
                         }
                         tell(
                             None,
@@ -1181,6 +1232,28 @@ async fn reset_conversation(
     memory_control.clear();
 }
 
+/// Starts a new conversation so that the page can delete the one there is, and
+/// answers the page. Whether it did: on a failure that one goes on, untouched.
+async fn leave_conversation(
+    end: EndConversation,
+    session: &mut ConversationSession,
+    warmup: &mut WarmupTask,
+    memory_control: &mut MemoryControl,
+) -> bool {
+    let left = session.leave().await;
+    if let Err(error) = &left {
+        eprintln!(
+            "Warning: no new conversation could be started: {}",
+            error_chain(error)
+        );
+    } else {
+        warmup.cancel();
+        memory_control.clear();
+    }
+    end.answer(left.is_ok());
+    left.is_ok()
+}
+
 /// What a prompt from Darren may do with tools. A calendar question or a request
 /// to search the web forces a call only when there is such a tool to call, and
 /// never when the run searches memory: "did I tell you when my dentist
@@ -1320,6 +1393,12 @@ enum OwnLine {
     PromisedSearch,
 }
 
+/// What the conversations page asked for, to be answered there.
+enum PageRequest {
+    Continue(SessionId),
+    End(EndConversation),
+}
+
 /// What woke the loop: a line to handle, or a tap that starts listening.
 enum Wake {
     Line(InputLine, Option<String>),
@@ -1327,8 +1406,9 @@ enum Wake {
         /// Whether an open prompt line is on screen and must be ended first.
         prompt_on_screen: bool,
     },
-    /// The menu's "New conversation".
-    NewConversation {
+    /// Another conversation was asked for on the screen.
+    Conversation {
+        change: ConversationChange,
         /// As for a tap.
         prompt_on_screen: bool,
     },
@@ -1344,12 +1424,6 @@ enum Wake {
     Unasked(Telling),
     /// The name was said (wake-word).
     Call(NameHeard),
-}
-
-/// The line that starts a new conversation, for a tap that asks for one: it goes the
-/// way of the typed and the spoken request.
-fn new_conversation_line() -> InputLine {
-    InputLine::Prompt("/reset".to_owned())
 }
 
 /// The speech output, unless speech has been given up for this session.
@@ -1445,6 +1519,7 @@ async fn listen_once<R, S, P>(
     stop: ListenStop,
     state_awaiting_idle: &mut bool,
     next_input: &mut Option<InputLine>,
+    pressed: &mut Option<Pressed>,
 ) -> io::Result<()>
 where
     R: AsyncBufRead + Unpin,
@@ -1463,6 +1538,7 @@ where
             *next_input = Some(line);
         }
         ListenEnd::Interrupted(line) => *next_input = Some(line),
+        ListenEnd::Left(change) => *pressed = Some(Pressed::Conversation(change)),
     }
     Ok(())
 }

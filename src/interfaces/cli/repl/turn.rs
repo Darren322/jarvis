@@ -211,9 +211,9 @@ pub(super) struct PromptEnd {
 
 /// Whether `pressed` in `state` ends the prompt that is running. Only `Thinking` and
 /// `Speaking` occur while one runs.
-fn ends_prompt(pressed: Pressed, state: AssistantState) -> bool {
+fn ends_prompt(pressed: &Pressed, state: AssistantState) -> bool {
     match pressed {
-        Pressed::NewConversation => true,
+        Pressed::Conversation(_) => true,
         Pressed::Orb => match tap_action(state) {
             TapAction::DropAnswerThenListen | TapAction::StopSpeakingThenListen => true,
             TapAction::Listen | TapAction::SendNow | TapAction::Ignore => false,
@@ -436,7 +436,7 @@ where
                     } else {
                         AssistantState::Thinking
                     };
-                    if ends_prompt(pressed, state) {
+                    if ends_prompt(&pressed, state) {
                         ended_by = Some(pressed);
                         break SpeechExit::Tapped;
                     }
@@ -576,7 +576,7 @@ where
             };
             let item = match item {
                 Ok(item) => item,
-                Err(pressed) if !ends_prompt(pressed, AssistantState::Thinking) => continue,
+                Err(pressed) if !ends_prompt(&pressed, AssistantState::Thinking) => continue,
                 Err(pressed) => {
                     let end = if text.is_storing() {
                         text.land(

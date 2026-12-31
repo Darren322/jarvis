@@ -256,11 +256,30 @@ impl MemoryControl {
             .collect()
     }
 
+    /// Takes what is gone since out of the last listing, and the focus off it: a
+    /// conversation may have been deleted on the screen (sessions 05). The source
+    /// of the latest turn needs no look: ending its conversation clears the focus.
+    async fn drop_what_is_gone(&mut self, memory: &MemoryService) -> Result<(), Notice> {
+        let listed = std::mem::take(&mut self.recent);
+        self.recent = memory.still_there(listed).await.map_err(|error| {
+            Notice::Warning(format!("the last listing could not be checked: {error}"))
+        })?;
+        if let Some(Focus::Memory(id)) = self.focus
+            && !self.recent.iter().any(|record| record.id == id)
+        {
+            self.focus = None;
+        }
+        Ok(())
+    }
+
     async fn forget_focus(
         &mut self,
         memory: &MemoryService,
         session: &mut ConversationSession,
     ) -> Vec<Notice> {
+        if let Err(warning) = self.drop_what_is_gone(memory).await {
+            return vec![warning];
+        }
         let result = match self.focus {
             Some(Focus::Source(source_id)) => memory.forget_source(source_id).await,
             Some(Focus::Memory(memory_id)) => memory.forget(memory_id).await,
@@ -293,6 +312,9 @@ impl MemoryControl {
         let needle = detail.to_lowercase();
         let mut memory_ids = Vec::new();
         if let Some(memory) = memory {
+            if let Err(warning) = self.drop_what_is_gone(memory).await {
+                return vec![warning];
+            }
             memory_ids = self
                 .recent
                 .iter()

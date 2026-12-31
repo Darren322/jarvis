@@ -43,7 +43,11 @@ impl SpeechControl for HeardSpeech {
 fn screen() -> (mpsc::Sender<Tap>, mpsc::Sender<NewConversation>, ScreenTaps) {
     let (tap, taps) = tap_queue();
     let (button, pressed) = mpsc::channel(1);
-    (tap, button, ScreenTaps::new(taps, pressed))
+    (
+        tap,
+        button,
+        ScreenTaps::new(taps, pressed, mpsc::channel(1).1),
+    )
 }
 
 /// The conversation the model was sent with its `request`, as text.

@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use super::Notice;
+use super::{
+    Notice,
+    conversations_page::{GONE, NOT_READ},
+};
 use crate::features::assistant::CacheWarmup;
 use crate::features::conversation::{ConversationSession, Resumed, WhichConversation};
 
@@ -21,6 +24,8 @@ pub(crate) struct Continued {
     pub(crate) said: Notice,
     /// For the terminal and the log, never said.
     pub(crate) warning: Option<String>,
+    /// Why it was not carried on, as the conversations page says it.
+    pub(crate) refused: Option<&'static str>,
     /// Set when the conversation changed, and only then: the start of the next
     /// request, to send ahead.
     pub(crate) cache_warmup: Option<CacheWarmup>,
@@ -33,9 +38,10 @@ pub(crate) async fn continue_conversation(
     which: WhichConversation,
     over_after: Duration,
 ) -> Continued {
-    let unchanged = |said: &str, warning| Continued {
+    let unchanged = |said: &str, refused, warning| Continued {
         said: Notice::Info(said.to_owned()),
         warning,
+        refused,
         cache_warmup: None,
     };
     match session.resume(which, over_after).await {
@@ -45,20 +51,21 @@ pub(crate) async fn continue_conversation(
         }) => Continued {
             said: Notice::Info(back_to(which, title.as_deref())),
             warning: None,
+            refused: None,
             cache_warmup: Some(cache_warmup),
         },
-        Ok(Resumed::AlreadyThere) => unchanged(ALREADY_THERE, None),
+        Ok(Resumed::AlreadyThere) => unchanged(ALREADY_THERE, None, None),
         Ok(Resumed::NotFound) => {
             let said = match which {
                 WhichConversation::Last => NONE_EARLIER,
                 WhichConversation::Chosen(_) => NOT_FOUND,
             };
-            unchanged(said, None)
+            unchanged(said, Some(GONE), None)
         }
-        Ok(Resumed::NoArchive) => unchanged(UNREACHABLE, None),
+        Ok(Resumed::NoArchive) => unchanged(UNREACHABLE, Some(NOT_READ), None),
         Err(error) => {
             let warning = format!("the earlier conversation could not be read: {error}");
-            unchanged(UNREACHABLE, Some(warning))
+            unchanged(UNREACHABLE, Some(NOT_READ), Some(warning))
         }
     }
 }

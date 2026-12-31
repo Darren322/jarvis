@@ -5,7 +5,7 @@ use orb_protocol::{
     MAX_CONVERSATION_EXCHANGES, MAX_CONVERSATION_REASON_CHARS, MAX_CONVERSATION_TITLE_CHARS,
     MAX_CONVERSATION_WHEN_CHARS, MAX_CONVERSATIONS, MAX_EXCHANGE_ASKED_CHARS,
     MAX_EXCHANGE_REPLIED_CHARS, MAX_LINE_BYTES, MAX_TO_ORB_LINE_BYTES, MenuPanel,
-    OpenedConversation, OpenedConversationError, PanelName, ToOrb,
+    OpenedConversation, OpenedConversationError, PanelName, RemovedConversation, ToOrb,
 };
 
 /// The UI reads the same lines.
@@ -13,6 +13,10 @@ const SHOW_CONVERSATIONS: &str = concat!(
     r#"{"type":"show_conversations","conversations":[{"id":41,"#,
     r#""title":"what should i pack for korea","day":"Yesterday","time":"9:12 PM","present":false}],"#,
     r#""has_more":false}"#,
+);
+const SHOW_AFTER_A_DELETE: &str = concat!(
+    r#"{"type":"show_conversations","conversations":[],"has_more":false,"#,
+    r#""removed":{"id":41,"title":"what should i pack for korea"}}"#,
 );
 const SHOW_CONVERSATION: &str = concat!(
     r#"{"type":"show_conversation","id":41,"exchanges":["#,
@@ -30,6 +34,15 @@ fn conversation() -> Conversation {
     }
 }
 
+/// The conversation above once it is deleted, its title cut or padded to `chars`.
+fn removed(chars: usize) -> RemovedConversation {
+    let title = format!("{:é<chars$}", conversation().title);
+    RemovedConversation {
+        id: 41,
+        title: title.chars().take(chars).collect(),
+    }
+}
+
 fn exchange(asked: Option<&str>, replied: Option<&str>) -> Exchange {
     Exchange {
         asked: asked.map(str::to_owned),
@@ -39,7 +52,9 @@ fn exchange(asked: Option<&str>, replied: Option<&str>) -> Exchange {
 
 #[test]
 fn the_messages_are_read_and_written_as_they_stand() {
-    let list = ConversationsPanel::new(vec![conversation()], false).expect("within limits");
+    let list = ConversationsPanel::new(vec![conversation()], false, None).expect("within limits");
+    let after_a_delete =
+        ConversationsPanel::new(Vec::new(), false, Some(removed(28))).expect("within limits");
     let opened = OpenedConversation::new(
         41,
         vec![
@@ -55,6 +70,10 @@ fn the_messages_are_read_and_written_as_they_stand() {
     .expect("within limits");
     for (line, message) in [
         (SHOW_CONVERSATIONS, ToOrb::ShowConversations(list)),
+        (
+            SHOW_AFTER_A_DELETE,
+            ToOrb::ShowConversations(after_a_delete),
+        ),
         (SHOW_CONVERSATION, ToOrb::ShowConversation(opened)),
         (
             r#"{"type":"conversation_refused","id":41,"reason":"That conversation is gone."}"#,
@@ -78,11 +97,23 @@ fn the_messages_are_read_and_written_as_they_stand() {
             r#"{"type":"open_conversation","id":41}"#,
             FromOrb::OpenConversation { id: 41 },
         ),
+        (
+            r#"{"type":"continue_conversation","id":41}"#,
+            FromOrb::ContinueConversation { id: 41 },
+        ),
+        (
+            r#"{"type":"delete_conversation","id":41}"#,
+            FromOrb::DeleteConversation { id: 41 },
+        ),
+        (
+            r#"{"type":"restore_conversation","id":41}"#,
+            FromOrb::RestoreConversation { id: 41 },
+        ),
     ] {
         assert_eq!(FromOrb::decode(line).expect("decodes"), message);
         assert_eq!(message.encode().expect("encodes"), format!("{line}\n"));
     }
-    let widest = FromOrb::OpenConversation { id: u64::MAX };
+    let widest = FromOrb::ContinueConversation { id: u64::MAX };
     assert!(widest.encode().expect("it fits").len() <= MAX_LINE_BYTES + 1);
 }
 
@@ -93,6 +124,8 @@ fn unknown_fields_and_values_are_refused() {
         r#"{"type":"show_conversations","conversations":[]}"#,
         r#"{"type":"show_conversations","conversations":[{"id":1,"title":"a","day":"d","time":"t"}],"has_more":false}"#,
         r#"{"type":"show_conversations","conversations":[{"id":-1,"title":"a","day":"d","time":"t","present":true}],"has_more":false}"#,
+        r#"{"type":"show_conversations","conversations":[],"has_more":false,"removed":null}"#,
+        r#"{"type":"show_conversations","conversations":[],"has_more":false,"removed":{"id":1}}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[]}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[{"asked":null}],"has_more":false}"#,
         r#"{"type":"show_conversation","id":1,"exchanges":[{"asked":"a","x":1}],"has_more":false}"#,
@@ -110,9 +143,9 @@ fn unknown_fields_and_values_are_refused() {
 #[test]
 fn a_page_lists_at_most_50_conversations() {
     assert_eq!(MAX_CONVERSATIONS, 50);
-    assert!(ConversationsPanel::new(vec![conversation(); 50], true).is_ok());
+    assert!(ConversationsPanel::new(vec![conversation(); 50], true, None).is_ok());
     assert_eq!(
-        ConversationsPanel::new(vec![conversation(); 51], true),
+        ConversationsPanel::new(vec![conversation(); 51], true, None),
         Err(ConversationsPanelError::TooManyConversations { conversations: 51 })
     );
 }
@@ -130,7 +163,7 @@ fn a_title_a_day_and_a_time_have_their_limits() {
             time: "é".repeat(time),
             ..conversation()
         };
-        ConversationsPanel::new(vec![conversation(), row], false).map(|_| ())
+        ConversationsPanel::new(vec![conversation(), row], false, None).map(|_| ())
     };
     let conversation = 2;
     for (sent, answer) in [
@@ -158,6 +191,16 @@ fn a_title_a_day_and_a_time_have_their_limits() {
         ),
     ] {
         assert_eq!(sent, answer);
+    }
+    for (chars, answer) in [
+        (120, Ok(())),
+        (
+            121,
+            Err(ConversationsPanelError::RemovedTooLong { chars: 121 }),
+        ),
+    ] {
+        let page = ConversationsPanel::new(Vec::new(), false, Some(removed(chars)));
+        assert_eq!(page.map(|_| ()), answer);
     }
 }
 
@@ -226,7 +269,12 @@ fn the_widest_list_and_the_widest_conversation_fit_in_a_line() {
         time: wide(MAX_CONVERSATION_WHEN_CHARS),
         present: false,
     };
-    let list = ConversationsPanel::new(vec![row; MAX_CONVERSATIONS], false).expect("in limits");
+    let removed = RemovedConversation {
+        id: u64::MAX,
+        title: wide(MAX_CONVERSATION_TITLE_CHARS),
+    };
+    let list = ConversationsPanel::new(vec![row; MAX_CONVERSATIONS], false, Some(removed))
+        .expect("in limits");
     assert!(ToOrb::ShowConversations(list).encode().is_ok());
 
     let said = Exchange {

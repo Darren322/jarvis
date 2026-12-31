@@ -30,7 +30,9 @@ use crate::features::{
     board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
-    control::{answer_tap, serve_alerts, serve_board, serve_memory, serve_menu},
+    control::{
+        answer_tap, serve_alerts, serve_board, serve_conversations, serve_memory, serve_menu,
+    },
     conversation::{ConversationSession, ConversationTitler},
     event_warnings::{LastRead, warn_of_events},
     internet::{self, InternetHandle, InternetMonitor},
@@ -298,6 +300,7 @@ impl App {
             board_changes,
             memory_touches,
             wake_word_taps,
+            conversation_touches,
             taps,
         ) = match self.open_orb() {
             Some(door) => (
@@ -308,9 +311,15 @@ impl App {
                 Some(door.board),
                 Some(door.memory),
                 Some(door.wake_word),
-                ScreenTaps::new(Taps::new(tap_receiver), door.new_conversation),
+                Some((door.conversations, door.presses.0)),
+                ScreenTaps::new(
+                    Taps::new(tap_receiver),
+                    door.new_conversation,
+                    door.presses.1,
+                ),
             ),
             None => (
+                None,
                 None,
                 None,
                 None,
@@ -438,6 +447,7 @@ impl App {
         let activity = session.activity_repository();
         // Taken once: it follows which conversation is the present one.
         let conversations = session.conversations_repository();
+        let deletable = session.memory_repository();
         // Taken once: a new session keeps the same list and its changes.
         let facts = session.facts_repository();
         let serve_menu = async {
@@ -469,6 +479,21 @@ impl App {
         let serve_memory = async {
             if let Some(touches) = memory_touches {
                 serve_memory(touches, &self.panels, facts.as_ref()).await;
+            }
+            std::future::pending::<std::convert::Infallible>().await
+        };
+        // Deletes and undos of the conversations page, and the erase after them
+        // (sessions 05).
+        let serve_conversations = async {
+            if let Some((touches, presses)) = conversation_touches {
+                serve_conversations(
+                    touches,
+                    &self.panels,
+                    conversations.as_ref(),
+                    deletable.as_ref(),
+                    presses,
+                )
+                .await;
             }
             std::future::pending::<std::convert::Infallible>().await
         };
@@ -652,6 +677,7 @@ impl App {
             never = serve_menu => match never {},
             never = serve_board => match never {},
             never = serve_memory => match never {},
+            never = serve_conversations => match never {},
             never = serve_alerts => match never {},
             never = serve_camera => match never {},
             never = serve_pictures => match never {},

@@ -14,7 +14,7 @@ use crate::tools::{register, register_web_search};
 /// A sentence with a name from the facts: the model is run and asks for the search.
 const NAMED: &str = "Where does Mara live?";
 /// A sentence whose words call for a search, about his own life: no model run.
-const FORCED: &str = "How much is a present for my mum?";
+pub(super) const FORCED: &str = "How much is a present for my mum?";
 /// What a prompt that must be searched for ends with, for the model.
 const SEARCH_NOTE: &str =
     "\n\n(Call web_search for this. It also shows the results on the screen.)";
@@ -44,7 +44,7 @@ fn searches_and_says(text: &str) -> [Vec<MockStreamEvent>; 2] {
 
 /// A harness whose assistant has `web_search`, with the fact about Mara and a
 /// search server that finds one page.
-async fn searching(turns: Vec<Vec<MockStreamEvent>>) -> (Harness, MockServer) {
+pub(super) async fn searching(turns: Vec<Vec<MockStreamEvent>>) -> (Harness, MockServer) {
     let server = MockServer::start().await;
     let page = json!({"results": [
         {"title": "A page", "url": "https://example.com/page", "content": "Some text."}

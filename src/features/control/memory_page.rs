@@ -15,7 +15,7 @@ use crate::features::panel::{PanelHandle, Showing};
 use crate::storage::{Fact, FactError, FactId, FactOrigin, FactsRepository};
 
 const UNREADABLE: &str = "I cannot read what I remember.";
-const NOT_SAVED: &str = "I cannot save that right now.";
+pub(super) const NOT_SAVED: &str = "I cannot save that right now.";
 const LIST_FULL: &str = "The list is full. Tell me to forget something first.";
 const NOTHING: &str = "Nothing yet, sir.";
 /// The counts that are said as words, from two up.

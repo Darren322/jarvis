@@ -1,13 +1,14 @@
 //! The conversations page (sessions 02), without the model: "show my
 //! conversations", `/conversations`, the menu's button, and a tap on one of them.
-//! It only reads. What was said goes from the archive to this Pi's screen and
-//! nowhere else: not to the terminal, a log, a span or a model request.
+//! It only reads: a delete is `delete_conversation`. What was said goes from the
+//! archive to this Pi's screen and nowhere else: not to the terminal, a log, a span
+//! or a model request.
 
 use jiff::Zoned;
 use orb_protocol::{
     Conversation, ConversationsPanel, Exchange, MAX_CONVERSATION_EXCHANGES,
     MAX_CONVERSATION_TITLE_CHARS, MAX_CONVERSATIONS, MAX_EXCHANGE_ASKED_CHARS,
-    MAX_EXCHANGE_REPLIED_CHARS, OpenedConversation,
+    MAX_EXCHANGE_REPLIED_CHARS, OpenedConversation, RemovedConversation,
 };
 
 use super::{
@@ -20,12 +21,12 @@ use crate::storage::{
     ConversationsRepository, PastConversation, PastConversations, PastExchange, SessionId,
 };
 
-const UNREADABLE: &str = "I cannot read our conversations.";
+pub(super) const UNREADABLE: &str = "I cannot read our conversations.";
 const NOTHING: &str = "Nothing yet, sir.";
 const NO_SCREEN: &str = "No screen is connected to show them on.";
-/// Why one conversation did not open.
-const GONE: &str = "That conversation is gone.";
-const NOT_READ: &str = "I cannot read that conversation.";
+/// Why one conversation did not open, or was not carried on.
+pub(super) const GONE: &str = "That conversation is gone.";
+pub(super) const NOT_READ: &str = "I cannot read that conversation.";
 
 /// What is said of conversations that could not be read, and what the terminal is
 /// warned of.
@@ -64,7 +65,7 @@ pub(crate) async fn show_conversations(
             ConversationsUnread::new(format!("the conversations could not be read: {error}"))
         })?;
     let showing = panels
-        .show_conversations(conversations_panel(&read, &Zoned::now()))
+        .show_conversations(conversations_panel(&read, None, &Zoned::now()))
         .await
         .map_err(|error| {
             ConversationsUnread::new(format!("could not show the conversations: {error}"))
@@ -83,8 +84,7 @@ pub(super) async fn open_conversation(
     let Some(conversations) = conversations else {
         return;
     };
-    // One too large for storage names no conversation, like any other unknown id.
-    let session = SessionId(i64::try_from(id).unwrap_or(i64::MAX));
+    let session = session_id(id);
     // One more than is shown, to know whether older ones are left out.
     let read = conversations
         .exchanges(session, MAX_CONVERSATION_EXCHANGES + 1)
@@ -102,6 +102,42 @@ pub(super) async fn open_conversation(
     if let Err(error) = answered {
         eprintln!("Warning: could not answer the conversations page: {error}");
     }
+}
+
+/// Tells the page that shows what came of carrying on `id`: it closes, so that he
+/// sees the Orb, or it says why not. Whether it said why not: then nothing is said
+/// aloud.
+pub(crate) async fn answer_continue(
+    id: SessionId,
+    refused: Option<&'static str>,
+    panels: &PanelHandle,
+) -> bool {
+    if panels.conversations_opening().is_none() {
+        return false;
+    }
+    let answered = match refused {
+        None => panels.close().await,
+        Some(reason) => {
+            panels
+                .refuse_conversation(wire_id(id), reason.to_owned())
+                .await
+        }
+    };
+    if let Err(error) = answered {
+        eprintln!("Warning: could not answer the conversations page: {error}");
+    }
+    refused.is_some()
+}
+
+/// The id the screen sent, as storage keeps them. One too large for storage names
+/// no conversation, like any other unknown id.
+pub(crate) fn session_id(id: u64) -> SessionId {
+    SessionId(i64::try_from(id).unwrap_or(i64::MAX))
+}
+
+/// Storage gives ids from 1 up.
+fn wire_id(id: SessionId) -> u64 {
+    u64::try_from(id.0).unwrap_or_default()
 }
 
 /// How many there are, and where to see them.
@@ -122,8 +158,13 @@ fn said_of(read: &PastConversations, showing: Showing) -> String {
     format!("{count}, sir. {place}")
 }
 
-/// The page of `read`, its days named as seen at `now`.
-fn conversations_panel(read: &PastConversations, now: &Zoned) -> ConversationsPanel {
+/// The page of `read`, its days named as seen at `now`, with `removed` as the one
+/// that can be put back.
+pub(super) fn conversations_panel(
+    read: &PastConversations,
+    removed: Option<(SessionId, &str)>,
+    now: &Zoned,
+) -> ConversationsPanel {
     let conversations: Vec<Conversation> = read
         .newest
         .iter()
@@ -131,20 +172,27 @@ fn conversations_panel(read: &PastConversations, now: &Zoned) -> ConversationsPa
         .map(|past| row(past, now))
         .collect();
     let has_more = usize::try_from(read.total).is_ok_and(|total| total > conversations.len());
-    ConversationsPanel::new(conversations, has_more)
+    let removed = removed.map(|(id, title)| RemovedConversation {
+        id: wire_id(id),
+        title: title_line(title),
+    });
+    ConversationsPanel::new(conversations, has_more, removed)
         .expect("the list and each title are cut to their limits, and a day is short")
+}
+
+fn title_line(title: &str) -> String {
+    shown(
+        title.trim(),
+        MAX_CONVERSATION_TITLE_CHARS,
+        LineBreaks::Spaces,
+    )
 }
 
 fn row(past: &PastConversation, now: &Zoned) -> Conversation {
     let (day, time) = when(past.at_unix_ms, now);
     Conversation {
-        // Storage gives ids from 1 up.
-        id: u64::try_from(past.id.0).unwrap_or_default(),
-        title: shown(
-            past.title.trim(),
-            MAX_CONVERSATION_TITLE_CHARS,
-            LineBreaks::Spaces,
-        ),
+        id: wire_id(past.id),
+        title: title_line(&past.title),
         day,
         time,
         present: past.is_present,

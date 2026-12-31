@@ -667,3 +667,59 @@ async fn listing_facts_moves_the_focus_off_a_saved_fact() {
     assert!(says(&notices, "no current memory"));
     assert_eq!(fact_texts(&fixture.session).await, ["my cat is Miso"]);
 }
+
+/// "Forget that" after its memory's conversation was deleted on the screen, while
+/// it can still be put back and once another memory has its number.
+#[tokio::test]
+async fn what_a_listing_showed_of_a_deleted_conversation_is_not_forgotten() {
+    let mut fixture = Fixture::open("deleted-focus").await;
+    fixture.remember("My cat is Miso.").await;
+    let deleted = fixture.archive.session_id();
+    let repository = fixture.archive.memory_repository();
+    let listing = || MemoryCommand::List(Some("Miso".into()));
+    let mut focused = MemoryControl::default();
+    fixture.run(&mut focused, listing()).await;
+    let mut listed = MemoryControl::default();
+    fixture.run(&mut listed, listing()).await;
+    let Some(Focus::Memory(id)) = listed.focus else {
+        panic!("one memory is listed");
+    };
+    let nobody = tokio::sync::watch::channel(None).1;
+    let marked = repository.mark_conversation_deleted(deleted, nobody).await;
+    assert!(marked.is_ok());
+
+    let notices = fixture.run(&mut focused, MemoryCommand::ForgetFocus).await;
+    assert_eq!(focused.focus, None);
+    assert!(says(&notices, "nothing was forgotten"), "{notices:?}");
+    assert!(
+        repository
+            .restore_conversation(deleted)
+            .await
+            .expect("back")
+    );
+    let there = fixture.memory.list(Some("Miso".into()), 20).await;
+    assert_eq!(
+        there.expect("listed").len(),
+        1,
+        "an undo brings it back whole"
+    );
+
+    let nobody = tokio::sync::watch::channel(None).1;
+    let marked = repository.mark_conversation_deleted(deleted, nobody).await;
+    assert!(marked.is_ok());
+    repository
+        .erase_deleted_conversations()
+        .await
+        .expect("erased");
+    fixture.archive = fixture.archive.next_session().await.expect("a session");
+    fixture.remember("My dog is Rex.").await;
+    let other = fixture.memory.list(None, 20).await.expect("listed");
+    assert!(
+        other.iter().any(|memory| memory.id == id),
+        "the number is used again"
+    );
+
+    fixture.run(&mut listed, MemoryCommand::ForgetFocus).await;
+    let left = fixture.memory.list(None, 20).await.expect("listed");
+    assert_eq!(left, other);
+}

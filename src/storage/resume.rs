@@ -39,24 +39,33 @@ const WITHDRAWN: &str = "WITH RECURSIVE withdrawn(id) AS (
 ) ";
 
 impl ConversationArchive {
-    /// `session` and what can come back of it. `None` when there is none or it
-    /// was deleted.
-    pub(crate) async fn past_conversation(
+    /// `session` and what can come back of it, now the present conversation: from
+    /// here on it cannot be deleted before it has ended. `None`, with nothing
+    /// changed, when there is none or it was deleted.
+    pub(crate) async fn reopen(
         &self,
         session: SessionId,
     ) -> Result<Option<EarlierConversation>, StorageError> {
+        let present = self.present.clone();
         Ok(self
             .connection
-            .call(move |connection| read(connection, session))
+            .call(move |connection| {
+                let found = read(connection, session)?;
+                if found.is_some() {
+                    present.send_replace(Some(session));
+                }
+                Ok::<_, rusqlite::Error>(found)
+            })
             .await?)
     }
 
-    /// The conversation Darren talked in most recently, leaving out `except`,
-    /// that has something to come back to.
-    pub(crate) async fn last_conversation(
+    /// As [`reopen`](Self::reopen), for the conversation Darren talked in most
+    /// recently, leaving out `except`, that has something to come back to.
+    pub(crate) async fn reopen_last(
         &self,
         except: Option<SessionId>,
     ) -> Result<Option<EarlierConversation>, StorageError> {
+        let present = self.present.clone();
         Ok(self
             .connection
             .call(move |connection| {
@@ -74,6 +83,7 @@ impl ConversationArchive {
                     if let Some(conversation) = read(connection, session)?
                         && !conversation.exchanges.is_empty()
                     {
+                        present.send_replace(Some(session));
                         return Ok(Some(conversation));
                     }
                 }

@@ -4,7 +4,7 @@
 //! This reads what was said back out of the archive, so a forgotten exchange is
 //! left out by the query itself, as in `activity`.
 
-use rusqlite::params;
+use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
 use tokio::sync::watch;
 use tokio_rusqlite::Connection;
 
@@ -41,6 +41,24 @@ fn said() -> String {
              FROM turn
              WHERE NOT is_reminder OR assistant_text IS NOT NULL
          )"
+    )
+}
+
+/// What the list calls the conversation `id`. No row when it is not one of the list.
+pub(super) fn listed_title(
+    connection: &SqliteConnection,
+    id: SessionId,
+) -> rusqlite::Result<String> {
+    connection.query_row(
+        &format!(
+            "{} SELECT COALESCE(sessions.title, said.asked)
+             FROM said JOIN sessions ON sessions.id = said.session_id
+             WHERE said.session_id = ?1 AND said.asked IS NOT NULL
+             ORDER BY said.id LIMIT 1",
+            said()
+        ),
+        [id.0],
+        |row| row.get(0),
     )
 }
 
@@ -87,6 +105,20 @@ pub(crate) struct ConversationsRepository {
 }
 
 impl ConversationsRepository {
+    /// Follows which conversation is the present one.
+    pub(crate) fn present(&self) -> watch::Receiver<Option<SessionId>> {
+        self.present.clone()
+    }
+
+    /// Whether the list has this conversation, however long the list is.
+    pub(crate) async fn is_listed(&self, id: SessionId) -> Result<bool, StorageError> {
+        let title = self
+            .connection
+            .call(move |connection| listed_title(connection, id).optional())
+            .await?;
+        Ok(title.is_some())
+    }
+
     /// The newest `limit` conversations by what was said last, and how many there are.
     pub(crate) async fn newest(&self, limit: usize) -> Result<PastConversations, StorageError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);

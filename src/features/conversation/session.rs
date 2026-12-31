@@ -116,10 +116,28 @@ impl ConversationSession {
         self.history.clear();
         self.last_answer_at = None;
         let next = match self.archive.take() {
-            Some(archive) => archive.next_session().await,
+            Some(archive) => {
+                let next = archive.next_session().await;
+                if next.is_err() {
+                    archive.abandon();
+                }
+                next
+            }
             None => ConversationArchive::open(self.archive_path.clone()).await,
         };
         self.archive = Some(next?);
+        Ok(())
+    }
+
+    /// Starts a new conversation so that the one going on can be deleted (sessions
+    /// 05). Unlike [`reset`](Self::reset) it changes nothing on an error: he is
+    /// still in the old one, which is then not deleted.
+    pub(crate) async fn leave(&mut self) -> Result<(), StorageError> {
+        if let Some(archive) = self.archive.as_ref() {
+            self.archive = Some(archive.next_session().await?);
+        }
+        self.history.clear();
+        self.last_answer_at = None;
         Ok(())
     }
 
@@ -141,8 +159,8 @@ impl ConversationSession {
             WhichConversation::Chosen(id) if Some(id) == going_on => {
                 return Ok(Resumed::AlreadyThere);
             }
-            WhichConversation::Chosen(id) => archive.past_conversation(id).await?,
-            WhichConversation::Last => archive.last_conversation(going_on).await?,
+            WhichConversation::Chosen(id) => archive.reopen(id).await?,
+            WhichConversation::Last => archive.reopen_last(going_on).await?,
         };
         let Some(found) = found else {
             return Ok(Resumed::NotFound);

@@ -420,7 +420,11 @@ const WIDEST_CONVERSATIONS_LINE_BYTES: usize = r#"{"type":"show_conversations","
     .len()
     + MAX_CONVERSATIONS * WIDEST_CONVERSATION_BYTES
     + (MAX_CONVERSATIONS - 1)
-    + r#"],"has_more":false}"#.len();
+    + r#"],"has_more":false,"removed":{"id":"#.len()
+    + WIDEST_AMOUNT_BYTES
+    + r#","title":"#.len()
+    + widest_string(MAX_CONVERSATION_TITLE_CHARS)
+    + "}}".len();
 
 /// The widest exchange.
 const WIDEST_EXCHANGE_BYTES: usize = r#"{"asked":"#.len()
@@ -2284,6 +2288,14 @@ pub struct Conversation {
     pub present: bool,
 }
 
+/// The conversation deleted last, while it can still be put back.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemovedConversation {
+    pub id: u64,
+    pub title: String,
+}
+
 /// The conversations page: the past conversations, newest first. Within its
 /// limits by construction; decoding checks them too.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2292,6 +2304,8 @@ pub struct ConversationsPanel {
     conversations: Vec<Conversation>,
     /// Older conversations were left out.
     has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<RemovedConversation>,
 }
 
 /// A conversations page as it arrives, before its limits are checked.
@@ -2300,6 +2314,8 @@ pub struct ConversationsPanel {
 struct UncheckedConversationsPanel {
     conversations: Vec<Conversation>,
     has_more: bool,
+    #[serde(default, deserialize_with = "present")]
+    removed: Option<RemovedConversation>,
 }
 
 /// Why conversations are not a page. `conversation` counts from 1.
@@ -2319,12 +2335,17 @@ pub enum ConversationsPanelError {
         "conversation {conversation}: a time has at most {MAX_CONVERSATION_WHEN_CHARS} characters, not {chars}"
     )]
     TimeTooLong { conversation: usize, chars: usize },
+    #[error(
+        "the removed conversation: a title has at most {MAX_CONVERSATION_TITLE_CHARS} characters, not {chars}"
+    )]
+    RemovedTooLong { chars: usize },
 }
 
 impl ConversationsPanel {
     pub fn new(
         conversations: Vec<Conversation>,
         has_more: bool,
+        removed: Option<RemovedConversation>,
     ) -> Result<Self, ConversationsPanelError> {
         if conversations.len() > MAX_CONVERSATIONS {
             return Err(ConversationsPanelError::TooManyConversations {
@@ -2352,10 +2373,21 @@ impl ConversationsPanel {
                 });
             }
         }
+        if let Some(chars) = removed
+            .as_ref()
+            .and_then(|removed| over_limit(&removed.title, MAX_CONVERSATION_TITLE_CHARS))
+        {
+            return Err(ConversationsPanelError::RemovedTooLong { chars });
+        }
         Ok(Self {
             conversations,
             has_more,
+            removed,
         })
+    }
+
+    pub fn removed(&self) -> Option<&RemovedConversation> {
+        self.removed.as_ref()
     }
 
     pub fn conversations(&self) -> &[Conversation] {
@@ -2371,7 +2403,11 @@ impl TryFrom<UncheckedConversationsPanel> for ConversationsPanel {
     type Error = ConversationsPanelError;
 
     fn try_from(unchecked: UncheckedConversationsPanel) -> Result<Self, Self::Error> {
-        Self::new(unchecked.conversations, unchecked.has_more)
+        Self::new(
+            unchecked.conversations,
+            unchecked.has_more,
+            unchecked.removed,
+        )
     }
 }
 
@@ -2898,12 +2934,14 @@ pub enum ToOrb {
         count: u8,
     },
     /// Opens the conversations page over the orb, replacing any panel, with the
-    /// list as it was when it was asked for. `HidePanel` closes it.
+    /// list as it was when it was asked for. `HidePanel` closes it. With one that
+    /// was removed, or in answer to a delete or an undo, it is an update of the
+    /// page that shows.
     ShowConversations(ConversationsPanel),
     /// Opens one conversation on the page that shows. It opens no page.
     ShowConversation(OpenedConversation),
-    /// A conversation could not be opened: why, as a sentence. The list on the
-    /// screen stays.
+    /// A conversation could not be opened, carried on, deleted or put back: why,
+    /// as a sentence. The list on the screen stays.
     ConversationRefused {
         id: u64,
         #[serde(deserialize_with = "refusal_reason::<_, MAX_CONVERSATION_REASON_CHARS>")]
@@ -2970,6 +3008,9 @@ pub enum ToOrb {
 /// {"type":"open_panel","panel":"conversations"}
 /// {"type":"open_month","month":"2027-01"}
 /// {"type":"open_conversation","id":41}
+/// {"type":"continue_conversation","id":41}
+/// {"type":"delete_conversation","id":41}
+/// {"type":"restore_conversation","id":41}
 /// {"type":"cancel_timer","id":3}
 /// {"type":"move_card","card":"work-board/02-the-board-on-the-screen","to":"doing"}
 /// {"type":"tick_check","card":"work-board/02-the-board-on-the-screen","number":3,"met":true}
@@ -3002,6 +3043,16 @@ pub enum FromOrb {
     /// own storage, and answers with [`ToOrb::ShowConversation`] or
     /// [`ToOrb::ConversationRefused`] while the page shows.
     OpenConversation { id: u64 },
+    /// Darren tapped "Continue" on an open conversation. Jarvis ends what runs and
+    /// carries it on, and then closes the page, or answers with
+    /// [`ToOrb::ConversationRefused`].
+    ContinueConversation { id: u64 },
+    /// Darren tapped the bin of an open conversation. Answered with
+    /// [`ToOrb::ShowConversations`] or [`ToOrb::ConversationRefused`] while the
+    /// page shows.
+    DeleteConversation { id: u64 },
+    /// Darren tapped "Undo". Answered like a delete.
+    RestoreConversation { id: u64 },
     /// Darren tapped a timer's cancel (or an ended row). Jarvis checks the id
     /// against its own storage; the UI decides nothing.
     CancelTimer { id: u64 },

@@ -24,13 +24,14 @@
 //! conversation, or a turn of the calendar, has its own queue too
 //! (`features::control::serve_menu` reads it), and so has a move or a tick on the work board
 //! (`features::control::serve_board`), a delete or an undo on the memory page
-//! (`features::control::serve_memory`) and a tap on the microphone button
-//! ([`wake_word`]).
+//! (`features::control::serve_memory`), a delete or an undo on the conversations
+//! page (`features::control::serve_conversations`), "Continue" there, which the
+//! REPL reads, and a tap on the microphone button ([`wake_word`]).
 //!
 //! The orb is optional. No orb connected, an orb that disconnects, and an orb
 //! that sends rubbish are all normal and silent: orb input is untrusted, and the
 //! only thing it can cause is one `Tap` in a bounded queue or one event in a
-//! bounded handle, timer, menu, board, memory or wake word queue.
+//! bounded handle, timer, menu, board, memory, conversation or wake word queue.
 
 mod camera;
 mod hub;
@@ -56,7 +57,10 @@ use crate::{
     features::{
         board::BoardChange,
         camera::CameraFeed,
-        control::{MemoryTouch, MenuTap, NewConversation, Tap},
+        control::{
+            ConversationPress, ConversationTouch, MemoryTouch, MenuTap, NewConversation, Tap,
+            session_id,
+        },
         listening::LEVEL_INTERVAL,
         search_pictures::PictureFeed,
         speech::LevelReceiver,
@@ -99,6 +103,13 @@ const BOARD_QUEUE: usize = 8;
 /// Deletes and undos of the memory page waiting to be handled. None replaces
 /// another. When full, the newest are dropped: the fact is still on the screen.
 const MEMORY_QUEUE: usize = 8;
+/// Deletes and undos of the conversations page waiting to be handled, as
+/// [`MEMORY_QUEUE`].
+const CONVERSATION_QUEUE: usize = 8;
+/// What the conversations page asks of the loop: a "Continue", and the end of the
+/// conversation that is being deleted. The page waits for an answer after each, so
+/// a few are plenty; when full, a "Continue" is dropped.
+const CONVERSATION_PRESS_QUEUE: usize = 4;
 /// Taps on the microphone button waiting to be passed on. The button waits for
 /// an answer after each, so a few are plenty; when full, the newest are dropped.
 const WAKE_WORD_QUEUE: usize = 4;
@@ -153,6 +164,8 @@ struct Inbox {
     memory: mpsc::Sender<MemoryTouch>,
     wake_word: mpsc::Sender<WakeWordSwitch>,
     new_conversation: mpsc::Sender<NewConversation>,
+    conversations: mpsc::Sender<ConversationTouch>,
+    presses: mpsc::Sender<ConversationPress>,
     events: mpsc::Sender<FromOrb>,
 }
 
@@ -162,7 +175,8 @@ impl Inbox {
     /// the orb's problem.
     ///
     /// Taps, menu taps, turns of the calendar, taps on a conversation, board changes, the memory page's
-    /// taps, the microphone button, a new conversation and the three timer messages
+    /// and the conversations page's taps, the microphone button, a new
+    /// conversation and the three timer messages
     /// are told apart from the rest, so a new kind of message from the orb reaches the handle
     /// without this module changing.
     fn deliver(&self, message: FromOrb) {
@@ -207,6 +221,16 @@ impl Inbox {
             FromOrb::NewConversation {} => {
                 let _ = self.new_conversation.try_send(NewConversation);
             }
+            FromOrb::ContinueConversation { id } => {
+                let press = ConversationPress::Continue(session_id(id));
+                let _ = self.presses.try_send(press);
+            }
+            FromOrb::DeleteConversation { id } => {
+                let _ = self.conversations.try_send(ConversationTouch::Delete(id));
+            }
+            FromOrb::RestoreConversation { id } => {
+                let _ = self.conversations.try_send(ConversationTouch::Restore(id));
+            }
             message => {
                 if matches!(message, FromOrb::PanelClosed {}) {
                     let _ = self.menu.try_send(MenuTap::Left);
@@ -233,6 +257,14 @@ pub(crate) struct OrbDoor {
     pub(crate) wake_word: mpsc::Receiver<WakeWordSwitch>,
     /// Taps on the menu's "New conversation".
     pub(crate) new_conversation: mpsc::Receiver<NewConversation>,
+    /// Deletes and undos of the conversations page.
+    pub(crate) conversations: mpsc::Receiver<ConversationTouch>,
+    /// What the conversations page asks of the loop. The other end is for whoever
+    /// serves [`OrbDoor::conversations`].
+    pub(crate) presses: (
+        mpsc::Sender<ConversationPress>,
+        mpsc::Receiver<ConversationPress>,
+    ),
 }
 
 /// The WebSocket door, bound. Dropping it (or the `serve` future) closes every
@@ -260,6 +292,10 @@ pub(crate) struct OrbServer {
     wake_word: mpsc::Sender<WakeWordSwitch>,
     /// The other end of [`OrbDoor::new_conversation`].
     new_conversation: mpsc::Sender<NewConversation>,
+    /// The other end of [`OrbDoor::conversations`].
+    conversations: mpsc::Sender<ConversationTouch>,
+    /// A sending end of [`OrbDoor::presses`].
+    presses: mpsc::Sender<ConversationPress>,
 }
 
 impl OrbServer {
@@ -279,6 +315,8 @@ impl OrbServer {
         let (memory, memory_touches) = mpsc::channel(MEMORY_QUEUE);
         let (wake_word, wake_word_taps) = mpsc::channel(WAKE_WORD_QUEUE);
         let (new_conversation, new_conversations) = mpsc::channel(NEW_CONVERSATION_QUEUE);
+        let (conversations, conversation_touches) = mpsc::channel(CONVERSATION_QUEUE);
+        let presses = mpsc::channel(CONVERSATION_PRESS_QUEUE);
         let hub = Hub::new(OrbState::Idle);
         let screens = hub.screens();
         let server = Self {
@@ -293,6 +331,8 @@ impl OrbServer {
             memory,
             wake_word,
             new_conversation,
+            conversations,
+            presses: presses.0.clone(),
         };
         OrbDoor {
             server,
@@ -307,6 +347,8 @@ impl OrbServer {
             memory: memory_touches,
             wake_word: wake_word_taps,
             new_conversation: new_conversations,
+            conversations: conversation_touches,
+            presses,
         }
     }
 
@@ -328,6 +370,8 @@ impl OrbServer {
             memory,
             wake_word,
             new_conversation,
+            conversations,
+            presses,
         } = self;
         let states = feeds.states.observe();
         hub.publish(ToOrb::State {
@@ -341,6 +385,8 @@ impl OrbServer {
             memory,
             wake_word,
             new_conversation,
+            conversations,
+            presses,
             events,
         };
         // Both never complete. `biased` makes the hub hear of a state change

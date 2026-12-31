@@ -1,7 +1,7 @@
 # 03: Continue a conversation
 
 Status: in-progress
-Assignee: Claude (Sonnet agent; the part without a screen, beside 02)
+Assignee: Claude (the part without a screen beside 02, then the button)
 Stories: US2
 Blocked by: 02
 Traces to: C4
@@ -24,7 +24,9 @@ Traces to: C4
 
 ## Comments
 
-- 2026-12-31: the part without a button is joined (`515d94d`): "go back to our last conversation" and `/continue [number]`. The button is being built.
+- 2026-12-31: the part without a button is joined (`515d94d`): "go back to our last conversation" and `/continue [number]`.
 - What comes back: a conversation of at most 12 exchanges and 6 KiB comes back whole. A longer one is trimmed as a running one is, to its newest 6 or fewer, at most 3 KiB.
 - Tried on the Pi (`bffb5b9`, empty database, no voice): after "go back" Gemma knew what was talked about, and still called `current_time`.
 - The wait for the first word with 11 made-up exchanges of about 450 bytes: 16.0 s when he asks 1 s after going back, 1.2 s when he asks 30 s after it. A short conversation (two exchanges) took 3.5 s with no pause at all. One run each. The long one was probably trimmed to 3 KiB before it was read (the request grew by about 600 tokens), so one of nearly 6 KiB may take longer: not measured yet.
+- 2026-12-31: the button is built, not yet tried on the Pi. "Continue" is a press like the menu's "New conversation": in every state it ends what runs, then goes the way of the spoken request. The page closes before the line is said. The conversation going on has no button. One that is gone is refused on the page, and nothing is said aloud.
+- 2026-12-31: a conversation becomes the present one in the same step on the SQLite worker that finds it, so it cannot be deleted in between (05).

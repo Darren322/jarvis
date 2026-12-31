@@ -838,6 +838,24 @@ describe('the conversations Panel', () => {
     await receive(list(3, 2, 1));
     expect([page()?.querySelector('.scroll-content') === area, page()?.querySelectorAll('.conversations-row').length]).toEqual([false, 3]);
   });
+
+  test('the bin takes one off the list at once, which keeps its place, and Undo brings it back', async () => {
+    const { receive, socket } = await mountScreen();
+    await receive(list(3, 2, 1));
+    const area = page()?.querySelector('.scroll-content') as Element;
+    area.scrollTop = 120;
+    const titles = () => [...(page()?.querySelectorAll('.conversations-title') ?? [])].map((title) => title.textContent);
+    await click(page()?.querySelectorAll('.conversations-row')[1]);
+    await receive('{"type":"show_conversation","id":2,"exchanges":[{"asked":"hello"}],"has_more":false}');
+    await click(page()?.querySelector('.conversation-delete'));
+    expect([page()?.querySelector('article'), titles()]).toEqual([null, ['talk 3', 'talk 1']]);
+    await receive(list(3, 1).replace('"has_more":false', '"has_more":false,"removed":{"id":2,"title":"talk 2"}'));
+    await click(page()?.querySelector('.conversations-undo'));
+    await receive(list(3, 2, 1));
+    expect([titles(), page()?.querySelector('.conversations-undo')]).toEqual([['talk 3', 'talk 2', 'talk 1'], null]);
+    expect([page()?.querySelector('.scroll-content') === area, area.scrollTop]).toEqual([true, 120]);
+    expect(socket.sent.slice(-2)).toEqual(['{"type":"delete_conversation","id":2}', '{"type":"restore_conversation","id":2}']);
+  });
 });
 
 describe('the ring of days', () => {

@@ -108,11 +108,21 @@ function LiveAlerts({ source }: { readonly source: PanelSource }) {
   return panel === null ? null : <Alerts panel={panel} />;
 }
 
-/** The past conversations, fed from the source. Each time Jarvis sends the list it starts anew, at the newest, with none opened. */
+/** The past conversations, fed from the source. Each time the page is opened it starts anew, at the newest, with none opened; a list after a change keeps its place. */
 function LiveConversations({ source }: { readonly source: PanelSource }) {
   const view = useSyncExternalStore(source.subscribePanel, () => source.conversationsView ?? null);
-  const count = useSendCount(view?.list ?? null);
-  return view === null ? null : <Conversations key={count} view={view} onOpen={source.openConversation} onClose={source.closeConversation} />;
+  const count = useSendCount(view?.opening ?? null);
+  return view === null ? null : (
+    <Conversations
+      key={count}
+      view={view}
+      onOpen={source.openConversation}
+      onClose={source.closeConversation}
+      onContinue={source.continueConversation}
+      onDelete={source.deleteConversation}
+      onRestore={source.restoreConversation}
+    />
+  );
 }
 
 /** What a web search found, fed from the source. Another search starts anew, with nothing opened. */

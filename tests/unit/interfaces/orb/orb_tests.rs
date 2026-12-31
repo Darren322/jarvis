@@ -87,6 +87,8 @@ async fn serving_both<T>(
         memory: _memory_touches,
         wake_word: _wake_word_taps,
         new_conversation: _new_conversations,
+        conversations: _conversation_touches,
+        presses: _presses,
     } = OrbServer::open(websocket, vec![ALLOWED_ORIGIN.to_owned()]);
     let feeds = OrbFeeds {
         states: &states,
@@ -610,6 +612,8 @@ struct Queues {
     memory: mpsc::Receiver<MemoryTouch>,
     wake_word: mpsc::Receiver<WakeWordSwitch>,
     new_conversation: mpsc::Receiver<NewConversation>,
+    conversations: mpsc::Receiver<ConversationTouch>,
+    presses: mpsc::Receiver<ConversationPress>,
     events: mpsc::Receiver<FromOrb>,
 }
 
@@ -621,6 +625,8 @@ fn inbox() -> (Inbox, Queues) {
     let (memory, memory_queue) = mpsc::channel(MEMORY_QUEUE);
     let (wake_word, wake_word_queue) = mpsc::channel(WAKE_WORD_QUEUE);
     let (new_conversation, new_conversation_queue) = mpsc::channel(NEW_CONVERSATION_QUEUE);
+    let (conversations, conversation_queue) = mpsc::channel(CONVERSATION_QUEUE);
+    let (presses, press_queue) = mpsc::channel(CONVERSATION_PRESS_QUEUE);
     let (events, event_queue) = mpsc::channel(FROM_ORB_QUEUE);
     (
         Inbox {
@@ -631,6 +637,8 @@ fn inbox() -> (Inbox, Queues) {
             memory,
             wake_word,
             new_conversation,
+            conversations,
+            presses,
             events,
         },
         Queues {
@@ -641,6 +649,8 @@ fn inbox() -> (Inbox, Queues) {
             memory: memory_queue,
             wake_word: wake_word_queue,
             new_conversation: new_conversation_queue,
+            conversations: conversation_queue,
+            presses: press_queue,
             events: event_queue,
         },
     )
@@ -851,6 +861,40 @@ fn a_new_conversation_goes_to_its_own_queue_where_one_may_wait() {
 
     assert_eq!(queues.new_conversation.try_recv(), Ok(NewConversation));
     assert!(queues.new_conversation.try_recv().is_err());
+    assert!(queues.taps.try_recv().is_err() && queues.menu.try_recv().is_err());
+    assert!(queues.events.try_recv().is_err());
+}
+
+#[test]
+fn a_delete_and_an_undo_go_to_the_page_and_continue_goes_to_the_loop() {
+    let (inbox, mut queues) = inbox();
+    // Ids are untrusted: one too large for storage is one that names nothing.
+    let too_large = 1 << 63;
+
+    inbox.deliver(FromOrb::DeleteConversation { id: 41 });
+    inbox.deliver(FromOrb::RestoreConversation { id: 41 });
+    for id in [too_large - 1, too_large, 3, 4, 5] {
+        inbox.deliver(FromOrb::ContinueConversation { id });
+    }
+
+    let touches = [
+        ConversationTouch::Delete(41),
+        ConversationTouch::Restore(41),
+    ];
+    assert_eq!(
+        [(); 2].map(|()| queues.conversations.try_recv()),
+        touches.map(Ok)
+    );
+    let mut continued = Vec::new();
+    while let Ok(ConversationPress::Continue(id)) = queues.presses.try_recv() {
+        continued.push(id.0);
+    }
+    assert_eq!(
+        continued,
+        [i64::MAX, i64::MAX, 3, 4],
+        "the newest is dropped"
+    );
+    assert!(queues.conversations.try_recv().is_err());
     assert!(queues.taps.try_recv().is_err() && queues.menu.try_recv().is_err());
     assert!(queues.events.try_recv().is_err());
 }

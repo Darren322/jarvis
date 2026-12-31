@@ -22,8 +22,9 @@ pub(crate) struct ConversationArchive {
     /// Shared by every facts repository, across sessions.
     facts_changed: watch::Sender<()>,
     /// The session of the newest of these archives, shared by all of them; `None`
-    /// while the next one is not there yet, and for good when it cannot be made.
-    present: watch::Sender<Option<SessionId>>,
+    /// once there is no next one to archive in. It changes on the SQLite worker
+    /// (see `mark_conversation_deleted`).
+    pub(super) present: watch::Sender<Option<SessionId>>,
 }
 
 impl ConversationArchive {
@@ -134,10 +135,11 @@ impl ConversationArchive {
         }
     }
 
-    /// Opens a fresh archived session on the same SQLite worker.
+    /// Opens a fresh archived session on the same SQLite worker. On an error this
+    /// one is still the present one.
     pub(crate) async fn next_session(&self) -> Result<Self, StorageError> {
-        self.present.send_replace(None);
         let started_at_unix_ms = unix_time_ms()?;
+        let present = self.present.clone();
         let session_id = self
             .connection
             .call(move |connection| {
@@ -145,10 +147,10 @@ impl ConversationArchive {
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let session_id = schema::create_session(&transaction, started_at_unix_ms)?;
                 transaction.commit()?;
-                Ok(session_id)
+                present.send_replace(Some(SessionId(session_id)));
+                Ok::<_, rusqlite::Error>(session_id)
             })
             .await?;
-        self.present.send_replace(Some(SessionId(session_id)));
         Ok(Self {
             connection: self.connection.clone(),
             session_id,
@@ -157,11 +159,14 @@ impl ConversationArchive {
         })
     }
 
-    /// The same archive, appending to `session`, which
-    /// [`past_conversation`](Self::past_conversation) has found. It is the present
-    /// one from here on.
+    /// Nothing is archived from here on, so no conversation is the present one.
+    pub(crate) fn abandon(self) {
+        self.present.send_replace(None);
+    }
+
+    /// The same archive, appending to `session`, which [`reopen`](Self::reopen)
+    /// has found and made the present one.
     pub(crate) fn in_session(&self, session: SessionId) -> Self {
-        self.present.send_replace(Some(session));
         Self {
             connection: self.connection.clone(),
             session_id: session.0,

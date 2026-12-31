@@ -1,7 +1,7 @@
 # 05: Delete a conversation
 
 Status: in-progress
-Assignee: Claude (Sonnet agent; the part without a screen, beside 02)
+Assignee: Claude (the part without a screen beside 02, then the bin)
 Stories: US2
 Blocked by: 02 (not beside 04: both change the schema)
 Traces to: C8, C9
@@ -25,6 +25,12 @@ Traces to: C8, C9
 
 ## Comments
 
-- 2026-12-31: the storage side is joined (`bffb5b9`). The bin and the undo are being built.
+- 2026-12-31: the storage side is joined (`bffb5b9`).
 - On the Pi, on a copy of the live database (2.4 MB, 521 turns): the migration to schema 15 kept every row and the program was ready after 0.12 s. A start that erased a conversation of 52 turns was ready after 0.18 s, against 0.16 s for a plain start. `integrity_check` was ok and nothing of it was left in `turns` or `sessions`. One run each.
 - The words stay in the nightly backups, in hand-made `.bak` files, and in a timer label or an alert that repeats them.
+- 2026-12-31: the bin and the undo are built, not yet tried on the Pi. One task marks, restores and erases, one tap at a time. The undo ends when the page closes, when something else takes its place on the screen, or at the next delete.
+- 2026-12-31: at a second delete the first is erased before the second is marked, since the erase takes every marked one. When that erase fails, the first stays hidden and goes with the next erase or start.
+- 2026-12-31: when the page has closed, the taps that wait are handled before the erase, so an "Undo" tapped just before still counts.
+- 2026-12-31: for the one going on, the next conversation is opened first. When that fails he stays in the old one, and the page says that it could not be saved.
+- 2026-12-31: "forget that" looks up again what the last listing named, so it no longer points at a memory of a deleted conversation.
+- To measure on the Pi: how long the erase takes on a copy of the real database. A second delete waits for it, and so does the first sentence after "delete one, then Continue another": the page closes, the erase starts, and recall and archiving wait behind it.

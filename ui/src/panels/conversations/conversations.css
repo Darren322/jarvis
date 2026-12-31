@@ -106,14 +106,14 @@ li:first-child > .conversations-day {
 }
 
 .conversations-row:is(:active, [aria-busy='true']),
-.conversation-back:active {
+:is(.conversations-undo, .conversation-button):is(:active, [aria-busy='true']):not(:disabled) {
   border-color: var(--panel-reading);
   background: var(--panel-track);
   color: var(--panel-reading);
 }
 
 .conversations-row:focus-visible,
-.conversation-back:focus-visible,
+:is(.conversations-undo, .conversation-button):focus-visible,
 .conversation-open .scroll-content:focus-visible {
   outline: 2px solid var(--panel-reading);
   outline-offset: -2px;
@@ -142,8 +142,56 @@ li:first-child > .conversations-day {
   text-align: center;
 }
 
-/* The list has no foot to stand clear of. */
-.panel-conversations .panel-refusal {
+/* The one deleted last, while it can be put back: as on the memory page. */
+.conversations-foot {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.conversations-undo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 80%;
+  height: 48px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--panel-reading);
+  border-radius: 0;
+  background: rgb(0 0 0 / 60%);
+  color: var(--panel-label);
+  font: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conversations-undo strong {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--panel-reading);
+}
+
+/* Enough of the title to know it by. */
+.conversations-undo > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+:is(.conversations-undo, .conversation-button):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A list without a foot leaves nothing to stand clear of. */
+.panel-conversations:not(:has(footer)) .panel-refusal {
   bottom: 14px;
 }
 
@@ -233,20 +281,22 @@ li:first-child > .conversations-day {
   white-space: nowrap;
 }
 
-/* One row for what can be done with it. */
+/* One row for what can be done with it. The bin stands at the far end, where no hurried tap on the others lands. */
 .conversation-foot {
   flex: none;
   display: flex;
   gap: 10px;
 }
 
-.conversation-back {
+.conversation-button {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   box-sizing: border-box;
   min-height: 48px;
-  padding: 0 18px 0 8px;
+  margin: 0;
+  padding: 0 22px;
   border: 1px solid var(--panel-line);
   border-radius: 0;
   background: rgb(0 0 0 / 60%);
@@ -254,6 +304,25 @@ li:first-child > .conversations-day {
   font: inherit;
   font-size: 17px;
   cursor: pointer;
+}
+
+.conversation-back {
+  padding: 0 18px 0 8px;
+}
+
+.conversation-continue:not(:disabled) {
+  border-color: var(--panel-reading);
+  color: var(--panel-reading);
+}
+
+.conversation-delete {
+  width: 56px;
+  margin-left: auto;
+  padding: 0;
+}
+
+.conversation-delete:active:not(:disabled) .bin-icon {
+  stroke: var(--panel-reading);
 }
 
 @media (prefers-reduced-motion: reduce) {

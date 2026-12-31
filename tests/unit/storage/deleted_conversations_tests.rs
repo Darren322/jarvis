@@ -5,9 +5,9 @@ use tempfile::TempDir;
 use super::erase_rows;
 use crate::storage::sqlite_vec::{EMBEDDING_DIMENSIONS, vector_blob};
 use crate::storage::{
-    ArchiveOutcome, CodeRunReport, ConversationArchive, FactOrigin, MemoryEligibility, MemoryId,
-    MemoryRepository, ModelStageReport, SessionId, SourceId, Speaker, StorageError, ToolOutcome,
-    ToolReport, TurnKind, TurnReport,
+    ArchiveOutcome, CodeRunReport, ConversationArchive, FactOrigin, Marking, MemoryEligibility,
+    MemoryId, MemoryRepository, ModelStageReport, SessionId, SourceId, Speaker, StorageError,
+    ToolOutcome, ToolReport, TurnKind, TurnReport,
 };
 
 const MODEL: &str = "test-model";
@@ -172,18 +172,19 @@ impl Fixture {
         )
     }
 
-    async fn mark(&self, session: SessionId) {
+    /// Marks it as if nothing were going on, whatever was opened here last.
+    async fn mark(&self, session: SessionId) -> Marking {
         self.memory
-            .mark_conversation_deleted(session)
+            .mark_conversation_deleted(session, tokio::sync::watch::channel(None).1)
             .await
-            .expect("the session is marked");
+            .expect("the mark is asked for")
     }
 
-    async fn restore(&self, session: SessionId) {
+    async fn restore(&self, session: SessionId) -> bool {
         self.memory
             .restore_conversation(session)
             .await
-            .expect("the mark is taken away");
+            .expect("the mark is taken away")
     }
 
     async fn erase(&self) {
@@ -689,19 +690,43 @@ async fn unknown_ids_and_repeats_change_nothing() {
     let fixture = &story.fixture;
     let before = fixture.seen().await;
 
-    fixture.mark(SessionId(9_999)).await;
-    fixture.restore(SessionId(9_999)).await;
+    assert_eq!(fixture.mark(SessionId(9_999)).await, Marking::Gone);
+    assert!(!fixture.restore(SessionId(9_999)).await);
     fixture.erase().await;
     assert_eq!(fixture.seen().await, before);
 
     fixture.mark(story.deleted.session).await;
     fixture.erase().await;
     let after = fixture.seen().await;
-    fixture.mark(story.deleted.session).await;
+    assert_eq!(fixture.mark(story.deleted.session).await, Marking::Gone);
     fixture.erase().await;
-    fixture.restore(story.deleted.session).await;
+    assert!(!fixture.restore(story.deleted.session).await);
 
     assert_eq!(fixture.seen().await, after);
+}
+
+#[tokio::test]
+async fn the_mark_names_what_it_hid_and_the_present_conversation_takes_none() {
+    let mut fixture = Fixture::open().await;
+    let said = fixture.say("hello there", "Hello.", &[]).await;
+    let present = fixture.archive.conversations_repository().present();
+    let before = fixture.seen().await;
+    let mark = async |fixture: &Fixture| {
+        fixture
+            .memory
+            .mark_conversation_deleted(said.session, present.clone())
+            .await
+            .expect("the mark is asked for")
+    };
+
+    assert_eq!(mark(&fixture).await, Marking::Present);
+    assert_eq!(fixture.seen().await, before);
+
+    fixture.new_conversation().await;
+    let title = "hello there".to_owned();
+    assert_eq!(mark(&fixture).await, Marking::Marked { title });
+    assert_eq!(mark(&fixture).await, Marking::Gone);
+    assert!(fixture.restore(said.session).await);
 }
 
 #[tokio::test]

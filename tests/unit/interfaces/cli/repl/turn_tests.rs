@@ -687,7 +687,7 @@ async fn a_tap_while_thinking_drops_the_answer_and_nothing_is_archived() {
     assert!(!events.iter().any(|event| event.starts_with("delta:")));
     // No `Idle`: listening reports the next state.
     assert_eq!(states(&events), ["Thinking"]);
-    assert_eq!(run.end.pressed, Some(Pressed::Orb));
+    assert!(matches!(run.end.pressed, Some(Pressed::Orb)));
     assert!(!run.end.succeeded);
     assert_eq!(run.end.current_source_id, None);
     assert!(!run.end.prompt_shown);
@@ -709,7 +709,7 @@ async fn a_tap_before_the_voice_starts_drops_the_answer_and_cancels_speech() {
         SpeechWait::Tapped { cleanup_ok: true }
     ));
     assert_eq!(run.speech.expect("speech").cancel_calls, 1);
-    assert_eq!(run.end.pressed, Some(Pressed::Orb));
+    assert!(matches!(run.end.pressed, Some(Pressed::Orb)));
     assert!(!run.end.succeeded);
     assert_eq!(archived_turns, 0);
 }
@@ -731,7 +731,7 @@ async fn a_tap_while_speaking_a_finished_answer_stops_the_voice_and_keeps_the_an
         SpeechWait::Tapped { cleanup_ok: true }
     ));
     assert_eq!(run.speech.expect("speech").cancel_calls, 1);
-    assert_eq!(run.end.pressed, Some(Pressed::Orb));
+    assert!(matches!(run.end.pressed, Some(Pressed::Orb)));
     assert!(run.end.succeeded);
     assert!(run.end.prompt_shown);
     assert_eq!(archived_turns, 1);
@@ -753,7 +753,7 @@ async fn an_answer_dropped_by_a_tap_mid_speech_is_archived_only_if_it_had_finish
     assert_ne!(completed, dropped, "{events:?}");
     assert_eq!(run.end.succeeded, completed);
     assert_eq!(archived_turns, i64::from(completed));
-    assert_eq!(run.end.pressed, Some(Pressed::Orb));
+    assert!(matches!(run.end.pressed, Some(Pressed::Orb)));
     assert!(matches!(
         wait(&run),
         SpeechWait::Tapped { cleanup_ok: true }
@@ -764,7 +764,7 @@ async fn an_answer_dropped_by_a_tap_mid_speech_is_archived_only_if_it_had_finish
 #[tokio::test]
 async fn without_a_touch_front_end_a_prompt_never_asks_to_listen() {
     let run = run_with_input(answer_turn(), |_| None, "").await;
-    assert_eq!(run.end.pressed, None);
+    assert!(run.end.pressed.is_none());
     assert!(run.end.succeeded);
 }
 

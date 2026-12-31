@@ -1,7 +1,7 @@
 # Conversations he can start, find and continue
 
 Status: active
-Resume here: 01 is live since 2026-12-31. Darren agreed to C6 to C9 that day and asked for the tickets in parallel: 02 (the page) and the parts of 03, 04 and 05 that need no screen are being built, each in its own worktree. Schema 15 holds the columns for 04 and 05. The buttons of 03 and 05 come after 02 is joined. Back up the database before any of it goes live.
+Resume here: 01 is live since 2026-12-31. Darren agreed to C6 to C9 that day and asked for the tickets in parallel: 02 (the page) and the parts of 03, 04 and 05 that need no screen are being built, each in its own worktree. Schema 15 holds the columns for 04 and 05. 02 is joined, and the buttons of 03 and 05 are built and wait for a try on the Pi (the wait after Continue, and the time an erase takes). Back up the database before any of it goes live.
 
 ## Problem Statement
 

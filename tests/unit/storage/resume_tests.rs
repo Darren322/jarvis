@@ -54,7 +54,7 @@ async fn remember(archive: &ConversationArchive, words: &str, built_on: &[Source
 
 async fn words_of(archive: &ConversationArchive, session: SessionId) -> Vec<String> {
     archive
-        .past_conversation(session)
+        .reopen(session)
         .await
         .expect("readable")
         .expect("the conversation is there")
@@ -66,7 +66,7 @@ async fn words_of(archive: &ConversationArchive, session: SessionId) -> Vec<Stri
 
 async fn last(archive: &ConversationArchive) -> Option<SessionId> {
     archive
-        .last_conversation(Some(archive.session_id()))
+        .reopen_last(Some(archive.session_id()))
         .await
         .expect("readable")
         .map(|conversation| conversation.id)
@@ -93,7 +93,7 @@ async fn the_last_conversation_is_the_one_talked_in_most_recently() {
     remember(&first, "three", &[]).await;
     assert_eq!(last(&present).await, Some(first.session_id()));
     assert_eq!(last(&first).await, Some(second.session_id()));
-    let anything = present.last_conversation(None).await.expect("readable");
+    let anything = present.reopen_last(None).await.expect("readable");
     assert_eq!(anything.map(|found| found.id), Some(first.session_id()));
 }
 
@@ -169,7 +169,7 @@ async fn a_reminder_and_a_failed_turn_are_left_out_of_what_comes_back() {
     say(&first, "three", MemoryEligibility::ArchiveOnly, &[]).await;
 
     let found = first
-        .past_conversation(first.session_id())
+        .reopen(first.session_id())
         .await
         .expect("readable")
         .expect("it is there");
@@ -210,9 +210,9 @@ async fn a_deleted_conversation_is_neither_found_nor_read() {
     .await;
 
     assert_eq!(last(&present).await, Some(first.session_id()));
-    let by_id = present.past_conversation(second.session_id()).await;
+    let by_id = present.reopen(second.session_id()).await;
     assert_eq!(by_id.expect("readable"), None);
-    let unknown = present.past_conversation(SessionId(9_999)).await;
+    let unknown = present.reopen(SessionId(9_999)).await;
     assert_eq!(unknown.expect("readable"), None);
 }
 
@@ -227,7 +227,7 @@ async fn the_title_comes_as_stored() {
     )
     .await;
 
-    let found = first.past_conversation(first.session_id()).await;
+    let found = first.reopen(first.session_id()).await;
 
     let title = found.expect("readable").and_then(|found| found.title);
     assert_eq!(title.as_deref(), Some("Korea"));
@@ -267,7 +267,7 @@ async fn an_exchange_brings_its_own_source_alone() {
     say(&second, "three", MemoryEligibility::ArchiveOnly, &[]).await;
 
     let sources: Vec<_> = second
-        .past_conversation(second.session_id())
+        .reopen(second.session_id())
         .await
         .expect("readable")
         .expect("it is there")
@@ -277,6 +277,31 @@ async fn an_exchange_brings_its_own_source_alone() {
         .collect();
 
     assert_eq!(sources, [Some(one), Some(two), None]);
+}
+
+#[tokio::test]
+async fn reopening_makes_a_conversation_the_present_one_and_finding_none_does_not() {
+    let (first, _directory) = archive().await;
+    remember(&first, "one", &[]).await;
+    let second = first.next_session().await.expect("a session");
+    let present = second.conversations_repository().present();
+    let going_on = Some(second.session_id());
+
+    let missing = second.reopen(SessionId(9_999)).await.expect("readable");
+    assert!(missing.is_none());
+    let none = second.reopen_last(Some(first.session_id())).await;
+    assert!(none.expect("readable").is_none());
+    assert_eq!(*present.borrow(), going_on);
+
+    let by_id = second.reopen(first.session_id()).await.expect("readable");
+    assert!(by_id.is_some());
+    assert_eq!(*present.borrow(), Some(first.session_id()));
+
+    let third = second.next_session().await.expect("a session");
+    assert_eq!(*present.borrow(), Some(third.session_id()));
+    let last = third.reopen_last(None).await.expect("readable");
+    assert!(last.is_some());
+    assert_eq!(*present.borrow(), Some(first.session_id()));
 }
 
 #[tokio::test]

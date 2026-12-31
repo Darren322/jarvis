@@ -277,7 +277,7 @@ async fn a_conversation_that_is_not_there_has_no_exchanges() {
 }
 
 #[tokio::test]
-async fn none_is_marked_when_the_next_conversation_could_not_be_archived() {
+async fn a_next_conversation_that_fails_leaves_the_one_there_is_present_until_it_is_abandoned() {
     let fixture = Fixture::open().await;
     fixture.said("one").await;
     fixture
@@ -289,6 +289,9 @@ async fn none_is_marked_when_the_next_conversation_could_not_be_archived() {
         .await;
 
     assert!(fixture.archive.next_session().await.is_err());
+    assert_eq!(fixture.listed().await, [row("one", true)]);
+
+    fixture.archive.clone().abandon();
     assert_eq!(fixture.listed().await, [row("one", false)]);
 }
 
@@ -354,6 +357,8 @@ async fn one_gone_back_to_is_marked_and_comes_first_once_something_is_said_in_it
     fixture.new_conversation().await;
     fixture.said("set a timer").await;
 
+    let found = fixture.archive.reopen(packing).await.expect("readable");
+    assert!(found.is_some());
     fixture.archive = fixture.archive.in_session(packing);
     assert_eq!(
         fixture.listed().await,

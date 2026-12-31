@@ -286,6 +286,34 @@ impl MemoryRepository {
         Ok(hits)
     }
 
+    /// Those of `listed` that are still what they were. One of a deleted
+    /// conversation is not, and once that is erased its id can name another memory.
+    pub(crate) async fn still_there(
+        &self,
+        listed: Vec<MemorySummary>,
+    ) -> Result<Vec<MemorySummary>, StorageError> {
+        if listed.is_empty() {
+            return Ok(listed);
+        }
+        let there = self
+            .connection
+            .call(move |connection| {
+                let mut statement = connection.prepare(&format!(
+                    "SELECT 1 FROM memories WHERE id = ?1 AND source_id = ?2 AND text = ?3
+                       AND source_id NOT IN {HIDDEN_SOURCES}"
+                ))?;
+                let mut there = Vec::with_capacity(listed.len());
+                for memory in listed {
+                    if statement.exists(params![memory.id.0, memory.source_id.0, memory.text])? {
+                        there.push(memory);
+                    }
+                }
+                Ok::<_, rusqlite::Error>(there)
+            })
+            .await?;
+        Ok(there)
+    }
+
     /// Loads the listed memories that still exist, with source provenance. An
     /// exchange memory comes with its whole exchange, read from the turn: a long
     /// one is stored in chunks, and the matching one may not hold the reply.

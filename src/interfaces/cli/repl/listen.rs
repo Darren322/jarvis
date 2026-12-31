@@ -23,8 +23,7 @@ use crate::features::{
 use crate::interfaces::cli::input::{InputLine, InputReader, InputRejection, read_input_line};
 use crate::interfaces::cli::presentation::AssistantPresenter;
 
-use super::new_conversation_line;
-use super::taps::{Pressed, ScreenTaps};
+use super::taps::{ConversationChange, Pressed, ScreenTaps};
 
 /// Shown when `/listen` is used without the three speech-to-text settings.
 pub(super) const NOT_CONFIGURED: &str = "Voice input is not configured. Set JARVIS_STT_BASE_URL, JARVIS_STT_MODEL and JARVIS_CAPTURE_DEVICE to enable /listen.";
@@ -52,9 +51,10 @@ pub(super) enum ListenEnd {
     /// The transcript, to be handled exactly like a typed line. The state is still
     /// `Transcribing`; whatever handles the line moves it on.
     Heard(InputLine),
-    /// The user typed something else, or tapped "New conversation"; handle it as the
-    /// next input.
+    /// The user typed something else; handle it as the next input.
     Interrupted(InputLine),
+    /// The user asked for another conversation on the screen.
+    Left(ConversationChange),
     /// A call's recording in which no speech started in time: dropped, nothing
     /// transcribed, the state still `Listening`.
     NoSpeech,
@@ -161,10 +161,10 @@ where
                 }
             },
             pressed = taps.next() => {
-                if pressed == Pressed::NewConversation {
+                if let Pressed::Conversation(change) = pressed {
                     drop(listening);
                     presenter.state(AssistantState::Idle)?;
-                    return Ok(ListenEnd::Interrupted(new_conversation_line()));
+                    return Ok(ListenEnd::Left(change));
                 }
                 let state = if is_transcribing {
                     AssistantState::Transcribing
@@ -243,6 +243,8 @@ pub(super) enum CallEnd {
         line: InputLine,
         from_speech: bool,
     },
+    /// The user asked for another conversation on the screen.
+    Left(ConversationChange),
     AskForTheQuestion,
     /// Back to rest without a word.
     Rest,
@@ -273,6 +275,7 @@ where
                 from_speech: false,
             });
         }
+        ListenEnd::Left(change) => return Ok(CallEnd::Left(change)),
         ListenEnd::Heard(InputLine::Prompt(text)) => {
             transcript = text;
             Came::Transcript(&transcript)
