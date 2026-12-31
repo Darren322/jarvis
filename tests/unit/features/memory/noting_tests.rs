@@ -213,8 +213,13 @@ fn only_lines_that_start_with_the_marker_are_facts() {
 async fn a_name_is_noted_only_when_darren_gives_it_as_his_own() {
     let cases = [
         // From the Pi, 2026-11-22 and 2026-12-29: greetings, the second misheard.
-        ("Hi Jarvis", "The user's name is Jarvis.", false),
         ("Hi, Derbis.", "The user's name is Derbis.", false),
+        // "my name" is only in the question, which is taken out.
+        (
+            "Hi, Derbis. What's my name?",
+            "The user's name is Derbis.",
+            false,
+        ),
         ("Hello, Mia!", "The user is called Mia.", false),
         ("Thanks, Sam.", "the user is named Sam.", false),
         (
@@ -279,7 +284,7 @@ async fn a_turn_stating_a_fact_yields_a_noted_fact() {
 #[tokio::test]
 async fn a_turn_with_no_fact_yields_nothing_and_is_not_asked_about_again() {
     let fixture = Fixture::open("none").await;
-    fixture.say("What time is it?", "Nearly tea time.").await;
+    fixture.say("It is raining.", "Bring a coat.").await;
     let model = MockCompletionModel::from_stream_turns([answer("NONE")]);
     let handle = model.clone();
     let noter = fixture.noter(model);
@@ -293,6 +298,31 @@ async fn a_turn_with_no_fact_yields_nothing_and_is_not_asked_about_again() {
         1,
         "an examined turn is not re-asked"
     );
+}
+
+#[tokio::test]
+async fn a_turn_that_only_asks_is_examined_without_a_model_run() {
+    let fixture = Fixture::open("question").await;
+    fixture.say("anything I can do in Korea", "Plenty.").await;
+    fixture
+        .say("My sister moved to Perth. Is it warm there?", "It is.")
+        .await;
+    let model =
+        MockCompletionModel::from_stream_turns([answer("FACT: The user's sister lives in Perth.")]);
+    let handle = model.clone();
+    let noter = fixture.noter(model);
+
+    assert_eq!(examine(&noter).await, Some(Vec::new()));
+    assert_eq!(handle.request_count(), 0);
+
+    assert_eq!(
+        examine(&noter).await,
+        Some(vec!["The user's sister lives in Perth.".to_owned()])
+    );
+    let sent = format!("{:?}", handle.requests());
+    assert!(sent.contains("My sister moved to Perth."));
+    assert!(!sent.contains("Is it warm there"));
+    assert!(!fixture.turn_is_waiting().await);
 }
 
 #[tokio::test]

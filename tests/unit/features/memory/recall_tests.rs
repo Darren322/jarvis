@@ -2,9 +2,7 @@ use jiff::tz::{self, TimeZone};
 
 use crate::storage::{MemoryId, MemoryKind, RecalledMemory, SourceId, SourceKind, Speaker};
 
-use super::{
-    BGE_MIN_COSINE, Candidates, RecallMode, is_only_question, keyword_query, select_context, topic,
-};
+use super::{BGE_MIN_COSINE, Candidates, RecallMode, keyword_query, select_context, topic};
 
 const UTC: TimeZone = TimeZone::UTC;
 /// 14 December 2026, 23:30 UTC.
@@ -405,88 +403,6 @@ fn a_prompt_says_whose_words_a_search_reads() {
     }
     let film = topic("What film did you recommend last time?");
     assert_eq!(keyword_query(&film).as_deref(), Some("\"film\""));
-}
-
-#[rustfmt::skip]
-#[test]
-fn a_memory_is_only_a_question_when_it_states_nothing() {
-    let cases: &[(&str, bool)] = &[
-        // Questions, typed with and without "?".
-        ("Where did I park?", true),
-        ("where did I park", true),
-        ("Where did I park.", true),
-        ("what's my sister's name", true),
-        ("whats the time", true),
-        ("what film did you recommend", true),
-        ("which film did you say", true),
-        ("what time is it", true),
-        ("when is my dentist appointment", true),
-        ("when's my dentist appointment", true),
-        ("do you remember where I parked", true),
-        ("don't you remember my sister", true),
-        ("can you name a good film", true),
-        ("is the oven on", true),
-        ("does it rain in Perth", true),
-        ("Hey Jarvis, where did I park", true),
-        ("Hey Jarvis. Where did I park?", true),
-        ("Where did I park? Did I say?", true),
-        ("Really?! Are you sure??", true),
-        ("Really!? Are you sure?", true),
-        ("\"Where did I park?\"", true),
-        // A full stop inside a time or after a title ends no sentence.
-        ("Is the call at 3.30 pm?", true),
-        ("Did I see Dr. Lee on Monday?", true),
-        // Accepted losses: the statement is inside the question.
-        ("Did you know my sister moved to Perth?", true),
-        ("My sister moved to Perth, right?", true),
-        ("What's the weather, I'm off to Perth tomorrow", true),
-        // Statements.
-        ("I parked on level 4", false),
-        ("My sister is moving to Perth in March.", false),
-        // A statement beside a question is kept.
-        ("I parked on level 4. Where is my car?", false),
-        ("Where did I park? Level 4", false),
-        ("I parked on level 4.Where is my car?", false),
-        ("Where is it?I parked on level 4", false),
-        ("Where did I park?\nI parked on level 4", false),
-        ("where did I park\nI parked on level 4", false),
-        ("I parked on level B. Where is it?", false),
-        // Statements that open like a question.
-        ("When I was in Tokyo I lost my wallet", false),
-        ("When Mei was little she hated peas", false),
-        ("What a great day", false),
-        ("Where I parked is level 4", false),
-        ("What I want is a red bike", false),
-        ("Which reminds me, my sister is moving to Perth", false),
-        ("Which means I can't come on Friday", false),
-        ("Which is why I sold the bike", false),
-        ("What great news, Mei passed her exam", false),
-        ("How lovely that Mei is visiting", false),
-        ("Where Mei lives is Perth", false),
-        ("Don't forget my sister's birthday", false),
-        ("Can't wait to see Mei", false),
-        ("Did my taxes yesterday", false),
-        ("Had lunch with Mei", false),
-        ("Have a meeting at 3", false),
-        ("Do it before Friday", false),
-        ("Won the quiz last night", false),
-        ("Will is my brother", false),
-        ("May is my birthday month", false),
-        ("Was the best day of my life", false),
-        ("remember that I like tea", false),
-        ("", false),
-        ("Hey Jarvis", false),
-        // Questions that are kept, at the cost of one place.
-        ("so where did I park", false),
-        ("tell me where I parked", false),
-        ("did my sister call", false),
-        ("who called yesterday", false),
-        ("how old is my sister", false),
-        ("Can I come at 3 p.m. tomorrow?", false),
-    ];
-    for (text, expected) in cases {
-        assert_eq!(is_only_question(text), *expected, "{text:?}");
-    }
 }
 
 #[test]

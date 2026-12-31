@@ -2,6 +2,7 @@ mod embedder;
 mod facts;
 mod import;
 mod noting;
+mod question;
 mod recall;
 mod types;
 

@@ -13,6 +13,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use super::question::stated;
 use crate::features::assistant::{AssistantError, FactExtractor};
 use crate::storage::{Examination, FactsRepository, StorageError, TurnId};
 
@@ -98,7 +99,8 @@ impl FactNoter {
 
     /// Reads the oldest turn still to examine and asks the model for its facts.
     /// `None` when no turn is waiting. Only Darren's words go to the model: the turn
-    /// is read without Jarvis's answer.
+    /// is read without Jarvis's answer, and of them only what [`stated`] leaves. With
+    /// nothing left there is no model run, and the turn comes back without a fact.
     ///
     /// A failed or timed-out model run is an error, counted against the turn, and
     /// leaves the turn unexamined. Safe to drop at any `.await`: nothing is stored.
@@ -107,12 +109,19 @@ impl FactNoter {
         let Some(turn) = self.repository.next_unexamined_turn(&given_up).await? else {
             return Ok(None);
         };
-        match self.extractor.extract(&turn.user_text).await {
+        let said = stated(&turn.user_text);
+        if said.is_empty() {
+            return Ok(Some(ExtractedTurn {
+                turn: turn.id,
+                candidates: Vec::new(),
+            }));
+        }
+        match self.extractor.extract(&said).await {
             Ok(answer) => Ok(Some(ExtractedTurn {
                 turn: turn.id,
                 candidates: parse_candidates(&answer)
                     .into_iter()
-                    .filter(|fact| !is_name_from_a_greeting(fact, &turn.user_text))
+                    .filter(|fact| !is_name_from_a_greeting(fact, &said))
                     .collect(),
             })),
             Err(error) => {
