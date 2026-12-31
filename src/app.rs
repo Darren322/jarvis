@@ -15,6 +15,7 @@ use crate::clients::{
     health::HealthCheck,
     internet::{INTERNET_ADDRESSES, InternetCheck},
     local_llm::LocalLlm,
+    openrouter::OpenRouter,
     pictures::PictureClient,
     remote_embeddings::RemoteEmbeddings,
     speech_to_text::SpeechToText,
@@ -26,7 +27,9 @@ use crate::config::{
 };
 use crate::error_chain::error_chain;
 use crate::features::{
-    assistant::{Assistant, FactExtractor, SYSTEM_PREAMBLE, TitleWriter},
+    assistant::{
+        Assistant, FactExtractor, FactSorter, LimitExplainer, SYSTEM_PREAMBLE, TitleWriter,
+    },
     board::Board,
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
@@ -38,7 +41,7 @@ use crate::features::{
     event_warnings::{LastRead, warn_of_events},
     internet::{self, InternetHandle, InternetMonitor, serve_internet_sign, tell_of_internet},
     listening::{Listener, Recorder, run_level_meter},
-    memory::{FactNoter, MemoryService},
+    memory::{FactNoter, LimitNotes, MemoryService},
     morning_summary::Unprompted,
     panel::{self, PanelHandle, PanelInbox},
     search_pictures::SearchPictures,
@@ -63,6 +66,8 @@ use crate::interfaces::orb::{
 };
 use crate::tools::{self, calendar::CalendarAccess, system_status_tool::AnswerReports};
 
+/// Says what a limit of his means. A cheaper one named wrong foods on 2026-12-31.
+const LIMIT_MODEL: &str = "anthropic/claude-sonnet-5.6";
 /// The ALSA recording program; tests substitute a fake script.
 const CAPTURE_PROGRAM: &str = "arecord";
 
@@ -110,6 +115,8 @@ pub struct App {
     bge_health: HealthCheck,
     /// Questions about the code, off without an OpenRouter key.
     code_questions: CodeQuestions,
+    /// The way to a cloud model for a fact that limits him (memory-quality 18).
+    openrouter: Option<OpenRouter>,
     /// Loads the pictures of search results, and sends nothing before a search shows.
     picture_client: PictureClient,
     /// The login the menu opens the calendar with, shared with the tool.
@@ -187,6 +194,11 @@ impl App {
         if let Some(error) = code_questions.setup_error() {
             eprintln!("Warning: code questions are off: {}", error_chain(error));
         }
+        let openrouter = config.code_questions.as_ref().and_then(|cloud| {
+            OpenRouter::new(&cloud.api_key)
+                .map_err(|error| eprintln!("Warning: no limit notes: {}", error_chain(&error)))
+                .ok()
+        });
         // With nothing that needs the cloud all the time, nothing is sent out of
         // the house unless Darren asks whether he is online, or a web search of
         // his finds nothing or fails: the search then checks once.
@@ -219,6 +231,7 @@ impl App {
             llama_health: HealthCheck::new(&config.local_llm.base_url)?,
             bge_health: HealthCheck::new(&config.embedding.base_url)?,
             code_questions,
+            openrouter,
             picture_client: PictureClient::new()?,
             calendar,
             calendar_read,
@@ -672,6 +685,23 @@ impl App {
             std::future::pending::<std::convert::Infallible>().await
         };
 
+        // What an allergy or bad knees mean is asked once per fact (memory-quality 18).
+        let limit_notes = match (&self.openrouter, session.facts_repository()) {
+            (Some(cloud), Some(facts)) => Some(LimitNotes {
+                facts,
+                sorter: FactSorter::new(self.local_llm.model()),
+                explainer: LimitExplainer::new(cloud.model(LIMIT_MODEL)),
+                internet: self.internet.clone(),
+            }),
+            _ => None,
+        };
+        let write_limit_notes = async {
+            match limit_notes {
+                Some(notes) => notes.run(|line| eprintln!("{line}")).await,
+                None => std::future::pending().await,
+            }
+        };
+
         // Read before the loop borrows the session: the start of the first request,
         // sent ahead so the first question does not wait for a cold read.
         let startup_warmup = session.present_warmup().await;
@@ -709,6 +739,7 @@ impl App {
             never = serve_menu => match never {},
             never = serve_board => match never {},
             never = serve_memory => match never {},
+            never = write_limit_notes => match never {},
             never = serve_conversations => match never {},
             never = serve_alerts => match never {},
             never = serve_camera => match never {},

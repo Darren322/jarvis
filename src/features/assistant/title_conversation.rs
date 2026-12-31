@@ -37,7 +37,7 @@ impl TitleWriter {
         M: CompletionModel + 'static,
     {
         Self {
-            run: PlainRun::new(model, TITLE_TEMPERATURE),
+            run: PlainRun::new(model, Some(TITLE_TEMPERATURE)),
         }
     }
 

@@ -1,0 +1,343 @@
+//! What limits him: an allergy, a diet, bad knees (memory-quality 18). Gemma has such
+//! a fact in front of her and does not use it. So a cloud model says once what it
+//! means in daily life, and that goes beside the questions it matters to.
+//!
+//! The program alone decides what may leave the house: [`may_be_sent`].
+
+use std::{convert::Infallible, time::Duration};
+
+use crate::error_chain::error_chain;
+use crate::features::assistant::{AssistantError, FactSorter, LimitExplainer};
+use crate::features::internet::{Connectivity, InternetHandle};
+use crate::storage::{FactsRepository, LimitNote, StorageError};
+
+/// The most entries kept of each list.
+const MAX_ENTRIES: usize = 16;
+/// The longest entry, in bytes.
+const MAX_ENTRY_BYTES: usize = 40;
+const AVOID_LEAD: &str = "Avoid:";
+const REMIND_LEAD: &str = "Remind:";
+/// From a pass that failed to the next one, unless the facts change before.
+const RETRY_AFTER: Duration = Duration::from_secs(300);
+/// This many digits in a row can be a code, a phone number or a card.
+const DIGITS_OF_A_NUMBER: usize = 3;
+
+/// A fact with one of these stays here.
+const SECRETS: &[&str] = &[
+    "password",
+    "passwords",
+    "passcode",
+    "pin",
+    "otp",
+    "cvv",
+    "login",
+    "card",
+    "cards",
+    "credit",
+    "debit",
+    "bank",
+    "account",
+    "iban",
+    "payment",
+    "pay",
+    "salary",
+    "passport",
+    "nric",
+    "address",
+    "phone",
+    "email",
+];
+const HIMSELF: &[&str] = &["i", "i'm", "i've", "me", "my", "myself"];
+/// Someone else a fact may be about.
+const OTHERS: &[&str] = &[
+    "he",
+    "she",
+    "they",
+    "his",
+    "her",
+    "him",
+    "their",
+    "them",
+    "who",
+    "whose",
+    "we",
+    "our",
+    "wife",
+    "husband",
+    "partner",
+    "girlfriend",
+    "boyfriend",
+    "fiance",
+    "fiancee",
+    "mum",
+    "mom",
+    "mother",
+    "dad",
+    "father",
+    "parents",
+    "sister",
+    "brother",
+    "son",
+    "daughter",
+    "child",
+    "children",
+    "kid",
+    "kids",
+    "baby",
+    "aunt",
+    "uncle",
+    "cousin",
+    "niece",
+    "nephew",
+    "grandma",
+    "grandpa",
+    "grandmother",
+    "grandfather",
+    "friend",
+    "friends",
+    "colleague",
+    "boss",
+    "neighbour",
+    "roommate",
+    "flatmate",
+    "cat",
+    "dog",
+];
+/// The limits Gemma sorts wrongly at times ("I'm vegetarian" was "other").
+const PLAIN_LIMITS: &[&str] = &[
+    "allergic",
+    "allergy",
+    "intolerant",
+    "vegetarian",
+    "vegan",
+    "pescatarian",
+    "halal",
+    "kosher",
+    "coeliac",
+    "celiac",
+    "diabetic",
+    "diabetes",
+    "asthma",
+];
+/// Questions about eating that need no word for it.
+const ASKS_TO_HAVE: &[&str] = &[
+    "can i have",
+    "may i have",
+    "could i have",
+    "should i have",
+    "should i get",
+    "for me",
+];
+/// A note that lists one of these is about food.
+const FOOD_WORDS: &[&str] = &["eat", "food"];
+/// Words that say what kind of thing it is; what stands before them is its name.
+const KINDS: &[&str] = &[
+    "sauce", "dressing", "soup", "curry", "noodles", "salad", "stew", "bars",
+];
+
+/// Whether a fact may be sent to a cloud model, alone: it is about him, names nobody,
+/// and holds nothing of money, codes or where he can be reached. In doubt it is not,
+/// and then it is only a fact.
+pub(crate) fn may_be_sent(fact: &str) -> bool {
+    let words = words(fact);
+    let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    let is_about_him = has(HIMSELF)
+        || matches!(words.as_slice(), [the, user, ..] if the == "the" && user == "user");
+    let has_number = fact
+        .split(|letter: char| !letter.is_ascii_digit())
+        .any(|digits| digits.len() >= DIGITS_OF_A_NUMBER);
+    // A capital inside the sentence can be a name. "I" is none.
+    let has_name = fact.split_whitespace().skip(1).any(|word| {
+        let word = word.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        word.starts_with(char::is_uppercase)
+            && !HIMSELF.contains(&self::words(word).join(" ").as_str())
+    });
+    is_about_him
+        && !has(OTHERS)
+        && !has(SECRETS)
+        && !has_number
+        && !has_name
+        && !fact.contains(['@', '/'])
+}
+
+/// Whether the words alone say that it is a limit.
+fn is_plainly_a_limit(fact: &str) -> bool {
+    words(fact)
+        .iter()
+        .any(|word| PLAIN_LIMITS.contains(&word.as_str()))
+}
+
+/// The two lists in a cloud model's reply, or an empty note when it is anything but
+/// the two lines asked for. Untrusted: it can only become short plain names.
+fn note_in(reply: &str) -> LimitNote {
+    let lines: Vec<&str> = reply
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let [avoid, remind] = lines.as_slice() else {
+        return LimitNote::default();
+    };
+    match (
+        avoid.strip_prefix(AVOID_LEAD),
+        remind.strip_prefix(REMIND_LEAD),
+    ) {
+        (Some(avoid), Some(remind)) => LimitNote {
+            avoid: entries(avoid),
+            remind: entries(remind),
+        },
+        _ => LimitNote::default(),
+    }
+}
+
+fn entries(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|entry| entry.trim().trim_end_matches('.'))
+        .filter(|entry| {
+            !entry.is_empty()
+                && entry.len() <= MAX_ENTRY_BYTES
+                && entry
+                    .chars()
+                    .all(|letter| letter.is_alphabetic() || " -'’&".contains(letter))
+        })
+        .take(MAX_ENTRIES)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `prompt` with the limits it touches before it, or `None` when it touches none.
+/// Beside the question Gemma uses a fact; at the start of the request she often did
+/// not.
+pub(crate) fn with_limits(prompt: &str, limits: &[(String, LimitNote)]) -> Option<String> {
+    let asked = format!(" {} ", words(prompt).join(" "));
+    let asks_to_have = ASKS_TO_HAVE
+        .iter()
+        .any(|question| asked.contains(&format!(" {question} ")));
+    let told: Vec<String> = limits
+        .iter()
+        .filter(|(_, note)| {
+            let is_food = note
+                .remind
+                .iter()
+                .any(|word| FOOD_WORDS.contains(&word.as_str()));
+            (asks_to_have && is_food)
+                || note
+                    .avoid
+                    .iter()
+                    .chain(&note.remind)
+                    .any(|name| names(&asked, name))
+        })
+        .map(|(fact, note)| {
+            format!(
+                "{}. {AVOID_LEAD} {}.",
+                fact.trim_end_matches('.'),
+                note.avoid.join(", ")
+            )
+        })
+        .collect();
+    (!told.is_empty()).then(|| {
+        format!(
+            "(Saved fact: {} Answer with it in mind.)\n{prompt}",
+            told.join(" ")
+        )
+    })
+}
+
+/// Whether `asked` names `name`, one or many of it, with or without its kind.
+fn names(asked: &str, name: &str) -> bool {
+    let name = words(name);
+    let name = match name.as_slice() {
+        [name @ .., kind] if !name.is_empty() && KINDS.contains(&kind.as_str()) => name.join(" "),
+        whole => whole.join(" "),
+    };
+    let one = name.strip_suffix('s').unwrap_or(&name);
+    !one.is_empty()
+        && [one.to_owned(), format!("{one}s"), format!("{one}es")]
+            .iter()
+            .any(|name| asked.contains(&format!(" {name} ")))
+}
+
+/// The words in small letters, without punctuation around them.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split(|letter: char| letter.is_whitespace() || letter == '-')
+        .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Debug, thiserror::Error)]
+enum LimitError {
+    #[error("the facts could not be read or changed")]
+    Storage(#[from] StorageError),
+    #[error("a model did not answer")]
+    Model(#[from] AssistantError),
+}
+
+/// Writes the note of each new fact, once. The only task that sends a fact out.
+pub(crate) struct LimitNotes {
+    pub(crate) facts: FactsRepository,
+    pub(crate) sorter: FactSorter,
+    pub(crate) explainer: LimitExplainer,
+    pub(crate) internet: InternetHandle,
+}
+
+impl LimitNotes {
+    /// Runs until dropped, which is safe: a note is stored whole or not at all.
+    pub(crate) async fn run(self, warn: impl Fn(String)) -> Infallible {
+        let mut changes = self.facts.changes();
+        loop {
+            changes.borrow_and_update();
+            let is_done = match self.write_all().await {
+                Ok(is_done) => is_done,
+                Err(error) => {
+                    warn(format!(
+                        "Warning: a fact has no limit note yet: {}",
+                        error_chain(&error)
+                    ));
+                    false
+                }
+            };
+            let changed = async {
+                if changes.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            if is_done {
+                changed.await;
+            } else {
+                // The return of the internet is seen at the next retry at the latest.
+                let _ = tokio::time::timeout(RETRY_AFTER, changed).await;
+            }
+        }
+    }
+
+    /// Looks at every fact without a note. `false` when some have to wait for the
+    /// internet: a fact he saves offline is saved all the same.
+    async fn write_all(&self) -> Result<bool, LimitError> {
+        let mut is_done = true;
+        for fact in self.facts.without_limit_note().await? {
+            let is_a_limit = may_be_sent(&fact.text)
+                && (is_plainly_a_limit(&fact.text) || self.sorter.is_a_limit(&fact.text).await?);
+            let note = if !is_a_limit {
+                LimitNote::default()
+            } else if matches!(
+                self.internet.state(),
+                Connectivity::NoInternet | Connectivity::NoNetwork
+            ) {
+                is_done = false;
+                continue;
+            } else {
+                note_in(&self.explainer.explain(&fact.text).await?)
+            };
+            self.facts.save_limit_note(fact.id, &note).await?;
+        }
+        Ok(is_done)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/features/memory/limits_tests.rs"]
+mod tests;

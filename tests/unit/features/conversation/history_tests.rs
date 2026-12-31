@@ -310,15 +310,15 @@ fn only_the_last_exchange_is_dropped_for_its_search_and_only_if_it_asked_that() 
     history.record_success(Some(&exchange(1)), &[], None, false);
     history.record_success(Some(&exchange(3)), &[], None, true);
 
-    assert!(!history.drop_last_if_asked(&user_message("question 1")));
+    assert!(!history.drop_last_if_asked("question 1"));
     assert_eq!(history.stored_messages().len(), 6, "not the last one");
 
-    assert!(history.drop_last_if_asked(&user_message("question 3")));
+    assert!(history.drop_last_if_asked("question 3"));
     assert_eq!(history.stored_messages(), exchange(1), "with its tool call");
     assert!(!history.holds_answer_not_to_recall());
 
-    assert!(history.drop_last_if_asked(&user_message("question 1")));
-    assert!(!history.drop_last_if_asked(&user_message("question 1")));
+    assert!(history.drop_last_if_asked("question 1"));
+    assert!(!history.drop_last_if_asked("question 1"));
     assert_eq!(history.stored_messages(), Vec::<Message>::new());
 }
 

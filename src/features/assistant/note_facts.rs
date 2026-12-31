@@ -41,7 +41,7 @@ impl FactExtractor {
         M: CompletionModel + 'static,
     {
         Self {
-            run: PlainRun::new(model, NOTE_FACTS_TEMPERATURE),
+            run: PlainRun::new(model, Some(NOTE_FACTS_TEMPERATURE)),
         }
     }
 

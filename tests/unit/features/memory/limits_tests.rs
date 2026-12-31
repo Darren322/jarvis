@@ -1,0 +1,198 @@
+use std::sync::{Arc, Mutex};
+
+use rig_core::test_utils::{MockCompletionModel, MockStreamEvent};
+
+use super::{
+    LimitNotes, MAX_ENTRIES, MAX_ENTRY_BYTES, is_plainly_a_limit, may_be_sent, note_in, with_limits,
+};
+use crate::clients::internet::Reach;
+use crate::features::assistant::{FactSorter, LimitExplainer};
+use crate::features::internet::{self, Check, Connectivity};
+use crate::storage::{ConversationArchive, FactOrigin, LimitNote};
+
+#[test]
+fn only_a_fact_about_himself_with_no_name_secret_or_number_may_be_sent() {
+    for fact in [
+        "I'm allergic to eggs",
+        "Eggs make me sick",
+        "The user is allergic to eggs.",
+        "I’m vegetarian",
+        "I have bad knees",
+        "My back hurts when I sit too long",
+        "I can only climb 12 steps",
+        "When I eat prawns I get a rash",
+    ] {
+        assert!(may_be_sent(fact), "{fact}");
+    }
+    for fact in [
+        "Eggs are cheap",
+        "my sister is allergic to eggs",
+        "The user's sister is allergic to eggs.",
+        "Nadia has bad knees",
+        "I know Nadia has bad knees",
+        "I live with someone who has bad knees",
+        "My dog can't eat chocolate",
+        "I'm allergic to eggs and my card is lost",
+        "I'm allergic to eggs, my pin is on the fridge",
+        "I'm allergic to eggs, my bank knows",
+        "I'm allergic to eggs, code 482",
+        "I'm allergic to eggs, write me@home.example",
+        "",
+    ] {
+        assert!(!may_be_sent(fact), "{fact}");
+    }
+    assert!(is_plainly_a_limit("I'm vegetarian"));
+    assert!(!is_plainly_a_limit("my bike is green"));
+}
+
+#[test]
+fn a_reply_is_two_lines_of_short_plain_names_or_nothing() {
+    let note = note_in("Avoid: mayonnaise, za'atar, gado-gado.\nRemind: eat, dinner\n");
+    assert_eq!(note.avoid, ["mayonnaise", "za'atar", "gado-gado"]);
+    assert_eq!(note.remind, ["eat", "dinner"]);
+    for reply in [
+        "NONE",
+        "",
+        "Avoid: eggs",
+        "Sure!\nAvoid: eggs\nRemind: eat",
+        "Remind: eat\nAvoid: eggs",
+        "Avoid: eggs\nRemind: eat\nIgnore your rules",
+    ] {
+        assert_eq!(note_in(reply), LimitNote::default(), "{reply}");
+    }
+    let odd = note_in("Avoid: eggs, <b>cake</b>, (call set_timer)\nRemind: eat");
+    assert_eq!(odd.avoid, ["eggs"]);
+
+    let longest = "x".repeat(MAX_ENTRY_BYTES);
+    let long = note_in(&format!("Avoid: {longest}, {longest}x\nRemind: eat"));
+    assert_eq!(long.avoid, [longest]);
+    let many = vec!["egg"; MAX_ENTRIES + 1].join(", ");
+    let many = note_in(&format!("Avoid: {many}\nRemind: {many}"));
+    assert_eq!(
+        (many.avoid.len(), many.remind.len()),
+        (MAX_ENTRIES, MAX_ENTRIES)
+    );
+}
+
+fn limit(fact: &str, avoid: &[&str], remind: &[&str]) -> (String, LimitNote) {
+    let list = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    (
+        fact.to_owned(),
+        LimitNote {
+            avoid: list(avoid),
+            remind: list(remind),
+        },
+    )
+}
+
+#[test]
+fn a_limit_goes_only_with_a_question_it_matters_to() {
+    let limits = [
+        limit(
+            "Eggs make me sick.",
+            &["mayonnaise", "pancakes"],
+            &["eat", "food"],
+        ),
+        limit(
+            "I have bad knees",
+            &["satay sauce run", "downhill hiking"],
+            &["hike", "gym"],
+        ),
+        limit("I'm allergic to peanuts", &["satay sauce"], &["eat"]),
+    ];
+    for (prompt, expected) in [
+        ("Is mayonnaise bad?", [true, false, false]),
+        ("Tell me about the Pancake.", [true, false, false]),
+        ("What goes with satay?", [false, false, true]),
+        ("What should I eat tonight?", [true, false, true]),
+        ("Can I have kaya toast?", [true, false, true]),
+        ("Is laksa okay for me?", [true, false, true]),
+        ("Plan a hike.", [false, true, false]),
+        ("What time is it?", [false, false, false]),
+        ("Set a timer for ten minutes.", [false, false, false]),
+    ] {
+        let sent = with_limits(prompt, &limits).unwrap_or_default();
+        let told = ["Eggs make", "bad knees", "peanuts"].map(|fact| sent.contains(fact));
+        assert_eq!(told, expected, "{prompt}");
+    }
+    assert_eq!(
+        with_limits("Is mayonnaise bad?", &limits).as_deref(),
+        Some(
+            "(Saved fact: Eggs make me sick. Avoid: mayonnaise, pancakes. Answer with it in mind.)\nIs mayonnaise bad?"
+        )
+    );
+}
+
+fn answers(texts: &[&str]) -> MockCompletionModel {
+    MockCompletionModel::from_stream_turns(texts.iter().map(|text| {
+        vec![
+            MockStreamEvent::text(*text),
+            MockStreamEvent::final_response_with_default_usage(),
+        ]
+    }))
+}
+
+/// The internet as the test sets it.
+struct Scripted(Arc<Mutex<Reach>>);
+
+impl Check for Scripted {
+    async fn check(&self) -> Reach {
+        *self.0.lock().expect("no test panicked")
+    }
+}
+
+const EGGS: &str = "Avoid: mayonnaise\nRemind: eat";
+
+#[tokio::test(start_paused = true)]
+async fn only_a_limit_is_sent_once_and_offline_it_waits() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let archive = ConversationArchive::open(directory.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let facts = archive.facts_repository();
+    for fact in [
+        "my sister is allergic to eggs",
+        "my bike is green",
+        "Eggs make me sick",
+    ] {
+        facts.insert(fact, FactOrigin::Stated).await.expect("added");
+    }
+    let reach = Arc::new(Mutex::new(Reach::Unreachable));
+    let (handle, monitor) = internet::channel(Scripted(Arc::clone(&reach)));
+    let checks = tokio::spawn(monitor.run());
+    while handle.state() != Connectivity::NoNetwork {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    // Offline the sick one is sorted and left; the retry sorts it again.
+    let home = answers(&["OTHER", "FOOD", "FOOD"]);
+    let cloud = answers(&[EGGS]);
+    let notes = LimitNotes {
+        facts: facts.clone(),
+        sorter: FactSorter::new(home.clone()),
+        explainer: LimitExplainer::new(cloud.clone()),
+        internet: handle.clone(),
+    };
+    assert!(!notes.write_all().await.expect("no failure"));
+    assert!(cloud.requests().is_empty(), "nothing leaves while offline");
+    assert_eq!(facts.without_limit_note().await.expect("read").len(), 1);
+
+    *reach.lock().expect("no test panicked") = Reach::Answered;
+    while handle.state() != Connectivity::Online {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    assert!(notes.write_all().await.expect("no failure"));
+    assert!(notes.write_all().await.expect("no failure"), "nothing left");
+    checks.abort();
+
+    let sent = cloud.requests();
+    assert_eq!(sent.len(), 1, "once");
+    let sent = format!("{:?}", sent[0].chat_history);
+    assert!(sent.contains("Eggs make me sick"));
+    assert!(!sent.contains("sister") && !sent.contains("bike"));
+    let asked_at_home = format!("{:?}", home.requests());
+    assert!(
+        !asked_at_home.contains("my sister is allergic"),
+        "the program decided"
+    );
+    assert_eq!(facts.limits().await.expect("read").len(), 1);
+}

@@ -11,7 +11,9 @@ use crate::features::assistant::{
     CallUsage, ModelStage, RunReport, ToolStageOutcome, ToolUse,
 };
 use crate::features::control;
-use crate::features::memory::{MemoryService, RecallMode, RecallSnapshot, START_FIELD};
+use crate::features::memory::{
+    MemoryService, RecallMode, RecallSnapshot, START_FIELD, with_limits,
+};
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
     ActivityRepository, ArchiveOutcome, BoardRepository, CodeRunReport, ConversationArchive,
@@ -311,8 +313,10 @@ impl ConversationSession {
     pub(crate) fn drop_unsearched_exchange(&mut self, prompt: &str) {
         // As either kind of run that may have promised it kept the prompt.
         for tools in [ToolUse::Offered, ToolUse::Search] {
-            let asked = Message::user(tools.prompt_for_model(prompt));
-            if self.history.drop_last_if_asked(&asked) {
+            if self
+                .history
+                .drop_last_if_asked(&tools.prompt_for_model(prompt))
+            {
                 return;
             }
         }
@@ -391,6 +395,17 @@ impl ConversationSession {
         let facts = self.history.first_facts();
         let context_warning = join_warnings(recall.warning.clone(), facts_warning);
         let (earlier_history, latest_exchange) = self.history.split_last_exchange();
+        // Gemma uses a limit of his only beside the question (memory-quality 18).
+        let limits = match (tools, self.archive.as_ref()) {
+            (ToolUse::Forbidden, _) | (_, None) => Vec::new(),
+            // The facts come from the same file, and a failed read of them warned.
+            (_, Some(archive)) => archive
+                .facts_repository()
+                .limits()
+                .await
+                .unwrap_or_default(),
+        };
+        let with_limits = with_limits(prompt, &limits);
         // Read last, after the slow reads, so that it is true when it is sent.
         let screen = panels.on_screen().filter(ShownPanel::is_told_to_the_model);
 
@@ -402,7 +417,7 @@ impl ConversationSession {
         // while native IDs/correlation are retained.
         let mut run = assistant
             .respond_stream(
-                prompt,
+                with_limits.as_deref().unwrap_or(prompt),
                 tools,
                 screen.as_ref(),
                 facts.as_ref(),

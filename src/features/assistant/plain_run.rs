@@ -46,12 +46,17 @@ pub(super) struct PlainRun {
 }
 
 impl PlainRun {
-    pub(super) fn new<M>(model: M, temperature: f64) -> Self
+    /// Without a `temperature` the model's own is used.
+    pub(super) fn new<M>(model: M, temperature: Option<f64>) -> Self
     where
         M: CompletionModel + 'static,
     {
+        let builder = AgentBuilder::new(model);
         Self {
-            agent: AgentBuilder::new(model).temperature(temperature).build(),
+            agent: match temperature {
+                Some(temperature) => builder.temperature(temperature).build(),
+                None => builder.build(),
+            },
         }
     }
 

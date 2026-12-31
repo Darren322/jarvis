@@ -8,6 +8,7 @@ mod conversations;
 mod deleted_conversations;
 mod error;
 mod facts;
+mod limit_notes;
 mod memory_repository;
 mod noting;
 mod resume;
@@ -38,6 +39,7 @@ pub(crate) use error::StorageError;
 pub(crate) use facts::{
     FACT_LINE_OVERHEAD_BYTES, Fact, FactError, FactId, FactOrigin, FactsRepository, MAX_FACT_BYTES,
 };
+pub(crate) use limit_notes::LimitNote;
 pub(crate) use memory_repository::*;
 pub(crate) use noting::{Examination, TurnId};
 pub(crate) use resume::EarlierExchange;

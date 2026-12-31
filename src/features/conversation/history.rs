@@ -154,11 +154,18 @@ impl History {
     }
 
     /// Drops the last whole batch, if `prompt` is what it asked, and says whether it did.
-    pub(super) fn drop_last_if_asked(&mut self, prompt: &Message) -> bool {
+    /// A limit of his may stand before it (`memory::with_limits`).
+    pub(super) fn drop_last_if_asked(&mut self, prompt: &str) -> bool {
         let asked_it = self
             .batches
             .back()
-            .is_some_and(|batch| batch.messages.first() == Some(prompt));
+            .and_then(|batch| batch.messages.first())
+            .and_then(Message::rag_text)
+            .is_some_and(|asked| {
+                asked
+                    .strip_suffix(prompt)
+                    .is_some_and(|before| before.is_empty() || before.ends_with(")\n"))
+            });
         if asked_it {
             self.batches.pop_back();
         }

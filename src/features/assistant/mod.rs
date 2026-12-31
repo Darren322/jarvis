@@ -1,4 +1,5 @@
 mod error;
+mod fact_limits;
 mod name_label;
 mod note_facts;
 mod plain_run;
@@ -34,6 +35,7 @@ use crate::tools::{
 };
 
 pub(crate) use error::AssistantError;
+pub(crate) use fact_limits::{FactSorter, LimitExplainer};
 use name_label::TurnText;
 pub(crate) use note_facts::FactExtractor;
 pub(crate) use run_report::{

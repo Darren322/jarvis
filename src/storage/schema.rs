@@ -2,7 +2,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::chunking::{MAX_CHUNK_BYTES, split};
 
-pub(super) const SCHEMA_VERSION: i64 = 15;
+pub(super) const SCHEMA_VERSION: i64 = 16;
 
 const CREATE_SCHEMA_V1: &str = include_str!("migrations/v1.sql");
 
@@ -87,6 +87,7 @@ const MIGRATE_V13_TO_V14: &str = include_str!("migrations/v14.sql");
 /// that made none, and `deleted_at_unix_ms` is set from the tap on the bin until the
 /// conversation is erased or put back.
 const MIGRATE_V14_TO_V15: &str = include_str!("migrations/v15.sql");
+const MIGRATE_V15_TO_V16: &str = include_str!("migrations/v16.sql");
 
 pub(super) enum OpenResult {
     Ready(i64),
@@ -152,6 +153,9 @@ pub(super) fn initialize(
     }
     if version < 15 {
         transaction.execute_batch(MIGRATE_V14_TO_V15)?;
+    }
+    if version < 16 {
+        transaction.execute_batch(MIGRATE_V15_TO_V16)?;
     }
     let session_id = create_session(&transaction, started_at_unix_ms)?;
 

@@ -439,7 +439,7 @@ fn a_database_from_a_newer_version_is_unsupported() {
             OpenResult::Unsupported(found) if found == version
         ));
     }
-    assert_eq!(SCHEMA_VERSION + 1, 16);
+    assert_eq!(SCHEMA_VERSION + 1, 17);
 }
 
 #[test]
@@ -1138,4 +1138,27 @@ fn migrates_v14_to_v15_keeping_every_row_with_no_title_and_nothing_deleted() {
         ),
         0
     );
+}
+
+#[test]
+fn migrates_v15_to_v16_keeping_every_fact_with_nothing_said_of_it_yet() {
+    let mut connection = v13_database();
+    for step in [super::MIGRATE_V13_TO_V14, super::MIGRATE_V14_TO_V15] {
+        connection.execute_batch(step).expect("schema builds");
+    }
+    assert_eq!(count(&connection, "PRAGMA user_version"), 15);
+    let tables = [
+        "SELECT * FROM turns ORDER BY id",
+        "SELECT * FROM facts ORDER BY id",
+    ];
+    let before = tables.map(|sql| rows(&connection, sql));
+    assert!(before.iter().all(|table| !table.is_empty()));
+
+    let OpenResult::Ready(_) = initialize(&mut connection, 800).expect("migration runs") else {
+        panic!("version 15 is supported");
+    };
+
+    assert_eq!(count(&connection, "PRAGMA user_version"), SCHEMA_VERSION);
+    assert_eq!(tables.map(|sql| rows(&connection, sql)), before);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM limit_notes"), 0);
 }
