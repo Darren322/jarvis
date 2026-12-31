@@ -1,7 +1,7 @@
 # Memory quality
 
 Status: active
-Resume here: 01 to 14 are built and live (13 since 2026-12-31 19:19, `31243e7`). 16 (the calendar before an old chat) is being built. 15 waits for Darren (Claude recommends no cloud model). 05 waits for his voice check, 10 for him to hear "sir".
+Resume here: 01 to 14 and 16 are built and live (13 since 2026-12-31 19:19, `31243e7`; 16 since that evening, `c246bf3`). 17 (no facts from requests) is live since 20:26 (`a61ccc2`). 15 waits for Darren (Claude recommends no cloud model). 05 waits for his voice check, 10 for him to hear "sir".
 
 Written 2026-12-28 from round 1 of the grilling (Darren: "yes to all"). It is roadmap step 4. Tickets are in `issues/`; their `Status:` lines are the progress record.
 

@@ -1,6 +1,6 @@
 # 07: Remember more of a long conversation
 
-Status: ready-for-agent
+Status: in-progress (1 is live since 2026-12-31 20:26, `a61ccc2`; 2 is not started)
 Stories: US2
 Blocked by: 03 and 05 live
 Traces to: C10
@@ -24,3 +24,9 @@ Traces to: C10
 - [ ] The first word after a cut, after going back to a conversation of nearly 6 KiB, and in a normal turn.
 
 ## Comments
+
+2026-12-31 (Claude), part 1:
+- **Built.** 20 exchanges instead of 12, cut back to 10 instead of 6, in the same 6 KiB. A turn may rest on 40 sources instead of 32, so `MAX_SOURCES_TO_LOOK_BACK` stays 18. The largest request does not grow: the byte limits are as they were.
+- **Pi, real Gemma, one made-up conversation of 24 messages, 6 s apart.** Asked twice each for a name given at the start and a budget: with 12 the name was lost both times and the budget came from a look back; with 20 all four were right. First words together 56 s with 12, 53 s with 20.
+- **The slow answers in it** (7 to 11 s, both versions) came after a noted fact: fast-memory 11, now built.
+- **Not measured:** going back to a conversation of nearly 6 KiB; anything by voice.

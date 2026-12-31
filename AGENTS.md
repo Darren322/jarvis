@@ -20,7 +20,9 @@ Jarvis is a local-first voice assistant written in Rust 2024. It runs on a Raspb
 - Live since 2026-12-31 (`2ad7caa`, no schema change): no facts from questions (memory-quality 12) and a new conversation by voice or from the menu (`sessions` 01). Memory-quality 14 is the score for what he notes (`note_check.py`, docs/agents/pi.md). Going back needs `~/jarvis-8a33302.bak` with `~/jarvis-ui-dist-8a33302.bak`.
 - Live since 2026-12-31 16:34 (`01f6793`, schema 15): the Conversations page with Continue, titles by Gemma, a bin with undo and a real erase (`sessions` 02 to 05), and he says it when the internet goes and is back (`offline` 02, without the sign on the screen). How to go back is in the `sessions` spec. Gemma has 8,192 tokens a request since that day (`docs/agents/pi.md`).
 - Live since 2026-12-31 19:19 (`31243e7`, no schema change): he looks back at old chats without "remember" (memory-quality 13), "delete all our conversations" by voice and on the page (`sessions` 08), and the sign for no internet (`offline` 02). Going back needs `~/jarvis-01f6793.bak` with `~/jarvis-ui-dist-01f6793.bak`.
-- Next: memory-quality 16 (the calendar before an old chat, agreed with Darren, being built), `sessions` 07, `offline` 04. **With Darren:** memory-quality 15 (Claude recommends no cloud model), web-search 05 needs its idea chosen, `planners` 01 needs its grilling and opt-in P1.
+- Live since the evening of 2026-12-31 (`c246bf3`, no schema change): the calendar before an old chat (memory-quality 16). Going back needs `~/jarvis-31243e7.bak`. Open: Gemma leaves out an event's time or misses an event (model check C3, C5, C7), also before this change.
+- Live since 2026-12-31 20:26 (`a61ccc2`, no schema change): 20 exchanges in a conversation (`sessions` 07, part 1), the conversation read ahead after a noted fact (fast-memory 11, reopened by Darren) and no facts from requests (memory-quality 17). Going back needs `~/jarvis-c246bf3.bak`.
+- Next: the event times Gemma leaves out (C3, C5, C7), `sessions` 07 part 2 (the summary), `offline` 04. **With Darren:** memory-quality 15 (Claude recommends no cloud model), web-search 05 needs its idea chosen, `planners` 01 needs its grilling and opt-in P1.
 - After that: speaks-first 04 to 06, `offline` 02 and on, the rest of `observability`.
 - `self-knowledge` (step 9): 01 to 04 are done and live since the same deploy.
 - `scripts/model-check/` asks the real model a scored list of questions (see `docs/agents/pi.md`). It replaces the one-off scripts in `notes/`.
@@ -216,11 +218,11 @@ Read `ui/CLAUDE.md` before working in `ui/`. Every npm package needs Darren's ap
   No test code, helpers, or mocks in `src/`, and no visibility widened for tests.
 - Workspace member crates under `crates/` keep their tests in `crates/<name>/tests/`; `tests/unit/` mirrors the root crate's `src/` only.
 - **Integration tests** run the compiled binary and live in `tests/integration/`. Each is registered with a `[[test]]` entry in `Cargo.toml`. Never include unit tests in them.
-- **Test limits at their boundaries.** For every limit, test the last accepted value and the first rejected one (2,048 vs 2,049 input bytes, 1,500 vs 1,501 chunk bytes, 32 vs 33 recalled sources, 383/384/385 dimensions). Group cases into a table instead of writing near-identical functions.
+- **Test limits at their boundaries.** For every limit, test the last accepted value and the first rejected one (2,048 vs 2,049 input bytes, 1,500 vs 1,501 chunk bytes, 40 vs 41 recalled sources, 383/384/385 dimensions). Group cases into a table instead of writing near-identical functions.
 - **Test each rule once, in the layer that owns it.** The pure policy function covers every rule; hook tests cover only what the hook adds; HTTP tests cover only transport and wire format.
 - **Use the production path.** Model tests always stream: script Rig mocks with `MockCompletionModel::from_stream_turns`, and have Wiremock return OpenAI-style SSE (`set_body_raw(body, "text/event-stream")`). Don't test through Rig's `.run()` or `.completion()`, and don't re-implement production logic inside a test helper.
 - **Determinism.** No real LLM or external network. Use Wiremock on localhost, temporary SQLite files cleaned up by a `Drop` fixture, and `#[tokio::test(start_paused = true)]` instead of wall-clock sleeps.
-- **Names** describe the behaviour, e.g. `a_turn_may_depend_on_at_most_32_recalled_sources`.
+- **Names** describe the behaviour, e.g. `a_turn_may_depend_on_at_most_40_recalled_sources`.
 - **When moving tests,** compare `cargo test --locked --offline -- --list` before and after; the inventory changes only where you intend it to.
 - **Spot-check a new boundary test** by temporarily breaking the limit by one and confirming it fails.
 

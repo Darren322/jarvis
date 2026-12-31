@@ -1,6 +1,6 @@
 # 17: No facts from requests
 
-Status: in-progress
+Status: done, live since 2026-12-31 20:26 (`a61ccc2`)
 Stories: US as 12
 Blocked by: 12, 14
 Traces to: D20, D23
@@ -14,6 +14,16 @@ Traces to: D20, D23
 
 ## Acceptance criteria
 - [x] A table of requests and wishes through the production noting.
-- [ ] The score of 14 with twelve more sentences, before and after, on the real Gemma.
+- [x] The score of 14 with twelve more sentences, before and after, on the real Gemma.
 
 ## Comments
+
+2026-12-31 (Claude), `note_check.py` with 56 conversations, Gemma on the 16 GB Pi:
+
+| | Facts noted, of 28 | Too many |
+| --- | --- | --- |
+| Before | 25 | 3 |
+| Requests only (`e35db38`) | 25 | 2 |
+| And nothing without himself (`a61ccc2`) | 25 | 1 |
+
+Missed in all three: F10, F22, F25 ("We need a new sofa"). Too many: "The user might take up climbing." The new sentences and the rule have the same author, so the score flatters it.

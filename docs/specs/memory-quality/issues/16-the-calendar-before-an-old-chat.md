@@ -1,6 +1,6 @@
 # 16: The calendar before an old chat
 
-Status: ready-for-agent
+Status: done, live since 2026-12-31 (`c246bf3`); Darren has not heard it
 Stories: US as 13
 Blocked by: 13 live
 Traces to: 13, calendar Q3 (an event by its name)
@@ -23,8 +23,17 @@ Traces to: 13, calendar Q3 (an event by its name)
 - An answer that read the calendar is not kept as a memory (calendar 05).
 
 ## Acceptance criteria
-- [ ] Each row of the table, with the real Gemma on the Pi and the fake Google of `model_check.py`.
-- [ ] A question that is not about when is byte for byte as in 13.
+- [x] Each row of the table, with the real Gemma on the Pi and the fake Google of `model_check.py` (O1 to O4; "cannot be reached" by a build pointed at a fake Google that was not running).
+- [x] A question that is not about when is byte for byte as in 13.
 - [ ] The wait for the first word, against 13.
 
 ## Comments
+
+2026-12-31 (Claude): built (`c246bf3`).
+- **How.** The words of Darren's question name the event, not the model's `about`. The first request holds no memory; what he said reaches Gemma only inside the calendar's result (`src/tools/calendar/first.rs`), and only when the event is missing or the read failed. A question that names no event ("When is my next meeting?") is as before.
+- **On the 8 GB Pi, real Gemma, made-up chats and events.** O1 to O4 right. With no calendar to reach, four of five gave "I cannot check your calendar now, sir, but on 19 December you told me ..."; "When is the plumber coming?" did not reach the look-back bar, so no old chat was found and she answered without one. "What day is the plumber coming to fix the sink?" did reach it.
+- **C3, C5 and C7 of the calendar questions fail**, and fail the same way on the build without this ticket, so they are not from it.
+- **Limits.** One read holds 100 events, repeated ones counted, so with a full calendar he says "not in your calendar before <day>". A title in other words ("SIN-KIX") is not found, and the old chat is told in its place.
+- **Not heard by voice.**
+- **Model check.** Web questions 24 of 24 (X22 is known wrong). The other 82: 80 right in the first run ("Who are you?" and "Make me a list" failed), then both right three times of three on this build and on the one before, so chance is likely; the cause was not found.
+- **Live** on the 8 GB Pi, no schema change. Going back: `~/jarvis-31243e7.bak`.
