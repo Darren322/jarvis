@@ -38,3 +38,10 @@ Status: in-progress (live since 2026-12-31 22:46, `b3da1d9`; left: the Memory pa
 - About $0.003 a fact. Not reliable enough to rest an allergy on: a food in no list and no such question gets no note.
 - `preamble.txt` still says nothing but the calendar uses the internet. That was untrue since web search and is more so now; changing it needs a model check.
 - Going back: `~/jarvis-64eaed3.bak` and `data/jarvis.sqlite3.bak-2026-12-31-64eaed3` together.
+
+2026-12-31 (Claude), after Darren's first try by voice: "Is mayonnaise okay for me?" got "Mayonnaise is not on the list of things to avoid, so it should be fine", though it was the first on it.
+- **Cause.** The program had matched mayonnaise, then handed Gemma the whole list to look it up again. The trials before had always asked after a few messages; in a fresh chat it failed each time.
+- **Fix** (`290db94` the failing test, `72a47d3`, live since 23:04): what the question names is told outright ("So mayonnaise is not okay for the user. Say so."). "Mayo" counts as mayonnaise.
+- **Checked** in the real program in fresh chats, with a wrong fact "I am okay with mayonnaise" beside it as he had: the old one called mayonnaise fine or okay in all three of the questions, the new one in none. Two answers stay weak with that wrong fact there: "I do not know that mayonnaise is okay for you", and "I understand your assurance, sir" to "I assure mayonnaise is okay for me". Model check 82 of 82; the 51 calendar and web questions were not run again.
+- **Open.** A thing that is not on the list is still for Gemma to judge. A sentence said by the program itself would make a listed one certain.
+- A misheard sentence became the fact "The user is okay with mayonnaise".
