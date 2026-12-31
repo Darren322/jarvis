@@ -207,14 +207,9 @@ impl ConversationSession {
         self.archive = Some(next);
         self.last_answer_at = Some(Instant::now());
 
-        let (facts, _warning) = self.facts_for_request().await;
-        let cache_warmup = match self.cache_warmup(facts) {
-            Some(warmup) => warmup,
-            None => self.startup_warmup().await,
-        };
         Ok(Resumed::Back {
             title: found.title,
-            cache_warmup,
+            cache_warmup: self.present_warmup().await,
         })
     }
 
@@ -562,6 +557,16 @@ impl ConversationSession {
     pub(crate) async fn startup_warmup(&self) -> CacheWarmup {
         let (facts, _warning) = self.facts_for_request().await;
         CacheWarmup::new(Vec::new(), Message::user(STARTUP_WARMUP_PROMPT)).with_facts(facts)
+    }
+
+    /// How the next request begins with the facts as they are now: for when they, or
+    /// the whole conversation, changed between two turns.
+    pub(crate) async fn present_warmup(&self) -> CacheWarmup {
+        let (facts, _warning) = self.facts_for_request().await;
+        match self.cache_warmup(facts) {
+            Some(warmup) => warmup,
+            None => self.startup_warmup().await,
+        }
     }
 
     /// How the next request begins: the facts message, then every stored message up

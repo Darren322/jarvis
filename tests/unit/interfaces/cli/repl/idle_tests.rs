@@ -1,8 +1,12 @@
 use std::{io, sync::Arc};
 
-use rig_agent::prelude::{CompletionError, CompletionModel};
+use rig_agent::{
+    agent::AgentBuilder,
+    prelude::{CompletionError, CompletionModel},
+};
 use rig_core::{
     completion::{CompletionRequest, CompletionResponse, Usage},
+    message::Message,
     streaming::StreamingCompletionResponse,
     test_utils::{MockCompletionModel, MockStreamEvent},
 };
@@ -20,9 +24,10 @@ use crate::{
     clients::remote_embeddings::RemoteEmbeddings,
     config::EmbeddingConfig,
     features::{
-        assistant::{FactExtractor, TitleWriter},
-        conversation::{ConversationTitler, Titling},
-        memory::{FactNoter, MemoryService},
+        assistant::{Assistant, FactExtractor, TitleWriter, ToolUse},
+        conversation::{ConversationSession, ConversationTitler, Titling},
+        memory::{FactNoter, MemoryService, RecallMode},
+        panel,
         state::AssistantState,
     },
     storage::{
@@ -35,7 +40,8 @@ use super::super::super::{
     input::{InputLine, InputReader},
     presentation::AssistantPresenter,
 };
-use super::{read_line_during_idle_work, show_noted};
+use super::{FactsWarmup, read_line_during_idle_work, show_noted};
+use crate::interfaces::cli::repl::warmup::WarmupTask;
 
 /// Collects the notices the idle read shows, and tells the test about each as it comes.
 struct Notices(mpsc::UnboundedSender<String>);
@@ -221,6 +227,7 @@ async fn a_fact_noted_while_idle_is_shown_at_once_stored_and_the_turn_examined()
         None,
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         // The notice arrives before anything is typed: it is shown while idle.
@@ -259,6 +266,92 @@ async fn a_fact_noted_while_idle_is_shown_at_once_stored_and_the_turn_examined()
     assert!(!format!("{:?}", handle.requests()[0]).contains("ANSWER-JARVIS-GAVE"));
 }
 
+/// Answers one prompt, then lets the idle time read what `extracted` says of it.
+/// Returns what the assistant's own model was sent.
+async fn conversation_after_idle(extracted: &str) -> Vec<CompletionRequest> {
+    let harness = Harness::open("Good morning.").await;
+    let model = MockCompletionModel::from_stream_turns([answer("Noted, sir."), answer("x")]);
+    let requests = model.clone();
+    let assistant = Assistant::new(
+        crate::tools::register(
+            AgentBuilder::new(model),
+            panel::channel().0,
+            crate::features::timers::channel().0,
+            Default::default(),
+        )
+        .build(),
+    );
+    let mut session = ConversationSession::new(harness._directory.path().join("jarvis.sqlite3"));
+    assert!(session.reset().await.is_ok());
+    let (deltas, _shown) = mpsc::channel(8);
+    let turn = session
+        .respond_stream(
+            &assistant,
+            None,
+            RecallMode::Skip,
+            ToolUse::Offered,
+            &panel::channel().0,
+            "My cat is called Miso.",
+            deltas,
+        )
+        .await;
+    assert!(turn.run.is_ok());
+
+    // Two turns wait to be examined; only the first gives what `extracted` holds.
+    let memory = harness
+        .memory(MockCompletionModel::from_stream_turns([
+            answer(extracted),
+            answer("NONE"),
+        ]))
+        .await;
+    let (mut typing, mut input) = typed_input();
+    let (sender, _notices) = mpsc::unbounded_channel();
+    let mut presenter = Notices(sender);
+    let mut last_noted = None;
+    let mut task = WarmupTask::default();
+    let read = read_line_during_idle_work(
+        &mut input,
+        Some(&memory),
+        None,
+        &mut presenter,
+        &mut last_noted,
+        Some(FactsWarmup {
+            task: &mut task,
+            assistant: &assistant,
+            session: &session,
+        }),
+    );
+    let driver = async {
+        while harness.turn_is_waiting().await {
+            tokio::task::yield_now().await;
+        }
+        let_others_run().await;
+        typing.write_all(b"hello\n").await.expect("typing works");
+    };
+    let (result, ()) = tokio::join!(read, driver);
+    assert_line(&result.expect("the read succeeds").0, "hello");
+    requests.requests()
+}
+
+#[tokio::test]
+async fn a_noted_fact_sends_the_conversation_ahead_with_it_and_nothing_noted_sends_nothing() {
+    let sent = conversation_after_idle("FACT: The user's cat is called Miso.").await;
+
+    assert_eq!(sent.len(), 2, "the answer, then one warm-up");
+    let warmup = &sent[1];
+    assert_eq!(warmup.max_tokens, Some(1), "a warm-up only reads");
+    assert!(
+        format!("{:?}", warmup.chat_history.first()).contains("The user's cat is called Miso."),
+        "it starts with the facts as they are now"
+    );
+    assert_eq!(
+        warmup.chat_history.last(),
+        Some(&Message::user("My cat is called Miso."))
+    );
+
+    assert_eq!(conversation_after_idle("NONE").await.len(), 1);
+}
+
 #[tokio::test]
 async fn a_turn_with_nothing_to_note_shows_nothing() {
     let harness = Harness::open("What time is it?").await;
@@ -276,6 +369,7 @@ async fn a_turn_with_nothing_to_note_shows_nothing() {
         None,
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         while harness.turn_is_waiting().await {
@@ -311,6 +405,7 @@ async fn a_line_typed_during_the_model_run_is_handled_at_once_and_the_turn_is_ex
             None,
             &mut presenter,
             &mut last_noted,
+            None,
         );
         tokio::pin!(read);
         // The model has the request and is still working when the line is typed.
@@ -339,6 +434,7 @@ async fn a_line_typed_during_the_model_run_is_handled_at_once_and_the_turn_is_ex
         None,
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         assert_eq!(
@@ -367,7 +463,7 @@ async fn dropping_the_whole_idle_read_during_the_model_run_leaves_the_turn_unexa
     let mut last_noted = None;
 
     tokio::select! {
-        _ = read_line_during_idle_work(&mut input, Some(&memory), None, &mut presenter, &mut last_noted) => {
+        _ = read_line_during_idle_work(&mut input, Some(&memory), None, &mut presenter, &mut last_noted, None) => {
             panic!("the model never answers, so the read is still idle")
         }
         () = started.notified() => {}
@@ -397,6 +493,7 @@ async fn a_failing_model_costs_one_warning_and_one_request_not_a_loop() {
         None,
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         while handle.request_count() == 0 {
@@ -440,6 +537,7 @@ async fn without_a_noting_pass_the_idle_time_is_just_waiting_for_input() {
         None,
         &mut presenter,
         &mut last_noted,
+        None,
     )
     .await
     .expect("the read succeeds");
@@ -565,6 +663,7 @@ async fn facts_are_noted_before_the_conversation_is_titled_and_no_title_is_print
         }),
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         while untitled(&harness, &titling).await {
@@ -608,6 +707,7 @@ async fn a_line_typed_during_the_title_run_drops_it_and_stores_nothing() {
         }),
         &mut presenter,
         &mut last_noted,
+        None,
     );
     tokio::pin!(read);
     tokio::select! {
@@ -645,6 +745,7 @@ async fn dropping_the_whole_idle_read_during_the_title_run_stores_nothing() {
             Some(titling),
             &mut presenter,
             &mut last_noted,
+            None,
         ) => panic!("the model never answers, so the read is still idle"),
         () = started.notified() => {}
     }
@@ -674,6 +775,7 @@ async fn a_failing_title_run_costs_one_warning_and_one_request() {
         Some(titling),
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         while model.request_count() == 0 {
@@ -710,6 +812,7 @@ async fn a_failed_noting_run_leaves_the_titles_for_later() {
         Some(titling),
         &mut presenter,
         &mut last_noted,
+        None,
     );
     let driver = async {
         while model.request_count() == 0 {

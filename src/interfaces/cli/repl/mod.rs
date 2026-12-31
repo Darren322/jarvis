@@ -49,7 +49,7 @@ use speech::{SpeechControl, SpeechWait, SpokenOutcome, report_speech_cleanup, sp
 pub(crate) use taps::ScreenTaps;
 use taps::{ConversationChange, Pressed};
 use turn::{FILLER_LINES, NextSearch, PromptEnd, PromptRequest, pending, run_prompt};
-use warmup::WarmupTask;
+use warmup::{FactsWarmup, WarmupTask};
 
 /// How long Jarvis must have heard nothing before the next prompt starts a new
 /// conversation. Measured from the last recorded answer (see
@@ -237,6 +237,11 @@ where
                         titling,
                         presenter,
                         &mut last_noted,
+                        Some(FactsWarmup {
+                            task: &mut warmup,
+                            assistant,
+                            session: &*session,
+                        }),
                     )
                     .await
                 } else {

@@ -9,6 +9,7 @@ use crate::interfaces::cli::presentation::AssistantPresenter;
 use crate::storage::{Examination, FactId};
 
 use super::InputFuture;
+use super::warmup::FactsWarmup;
 
 /// Waits for the next input line, using the wait to embed pending memories, then
 /// to note facts from turns not yet examined, then to title ended conversations. A
@@ -20,12 +21,14 @@ use super::InputFuture;
 /// terminal lines, not spoken. `last_noted` is set to the last fact shown, so the
 /// caller can make it the "forget that" focus; it is an out-parameter, not part of the
 /// result, so it still holds the fact when a tap drops this future before it returns.
+/// `warmup` is started after each turn that changed the facts, and outlives this future.
 pub(super) async fn read_line_during_idle_work<R, P>(
     input: &mut InputReader<R>,
     memory: Option<&MemoryService>,
     titling: Option<Titling>,
     presenter: &mut P,
     last_noted: &mut Option<FactId>,
+    mut warmup: Option<FactsWarmup<'_>>,
 ) -> io::Result<(InputLine, Option<String>)>
 where
     R: AsyncBufRead + Unpin,
@@ -106,6 +109,11 @@ where
                     show_noted(presenter, &examination)?;
                     if let Some(fact) = examination.noted.last() {
                         *last_noted = Some(fact.id);
+                    }
+                    let facts_changed =
+                        !examination.noted.is_empty() || !examination.dropped.is_empty();
+                    if facts_changed && let Some(warmup) = &mut warmup {
+                        warmup.start().await;
                     }
                 }
                 Err(error) => {

@@ -2,6 +2,7 @@ use tokio::task::JoinHandle;
 
 use crate::error_chain::error_chain;
 use crate::features::assistant::{Assistant, CacheWarmup};
+use crate::features::conversation::ConversationSession;
 
 /// The cache warm-up in flight, if any.
 ///
@@ -36,6 +37,22 @@ impl WarmupTask {
         if let Some(task) = self.task.take() {
             task.abort();
         }
+    }
+}
+
+/// Sends the conversation ahead again once a fact is noted while idle. The facts
+/// stand before the conversation, so without this the next answer waits for the
+/// model to read all of it again (fast-memory 11).
+pub(super) struct FactsWarmup<'a> {
+    pub(super) task: &'a mut WarmupTask,
+    pub(super) assistant: &'a Assistant,
+    pub(super) session: &'a ConversationSession,
+}
+
+impl FactsWarmup<'_> {
+    pub(super) async fn start(&mut self) {
+        let warmup = self.session.present_warmup().await;
+        self.task.start(self.assistant, warmup);
     }
 }
 
