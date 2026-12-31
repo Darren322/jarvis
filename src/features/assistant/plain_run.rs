@@ -27,6 +27,7 @@ use rig_agent::{
 use rig_core::completion::FinishReason;
 
 use super::AssistantError;
+use super::server_slot::ServerSlot;
 
 /// How much one chore may take and give back.
 #[derive(Clone, Copy)]
@@ -46,17 +47,26 @@ pub(super) struct PlainRun {
 }
 
 impl PlainRun {
-    /// Without a `temperature` the model's own is used.
-    pub(super) fn new<M>(model: M, temperature: Option<f64>) -> Self
+    /// For the model at home, out of the way of the conversation.
+    pub(super) fn at_home<M>(model: M, temperature: f64) -> Self
     where
         M: CompletionModel + 'static,
     {
-        let builder = AgentBuilder::new(model);
         Self {
-            agent: match temperature {
-                Some(temperature) => builder.temperature(temperature).build(),
-                None => builder.build(),
-            },
+            agent: AgentBuilder::new(model)
+                .temperature(temperature)
+                .additional_params(ServerSlot::Side.params())
+                .build(),
+        }
+    }
+
+    /// For a cloud model, with nothing set: every host must honour what is sent.
+    pub(super) fn in_the_cloud<M>(model: M) -> Self
+    where
+        M: CompletionModel + 'static,
+    {
+        Self {
+            agent: AgentBuilder::new(model).build(),
         }
     }
 

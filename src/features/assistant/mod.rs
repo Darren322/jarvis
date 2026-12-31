@@ -7,22 +7,24 @@ mod policy;
 mod policy_hook;
 mod run_observer;
 mod run_report;
+mod server_slot;
 mod title_conversation;
 
 use std::{
     future::Future,
+    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 
 use futures_util::StreamExt;
 use rig_agent::{
-    Agent,
+    Agent, AgentBuilder,
     agent::{AgentRunner, MultiTurnStreamItem, PromptResponse, StreamingResult},
     streaming::StreamedAssistantContent,
     tool::ToolContext,
 };
 use rig_core::{
-    completion::Document,
+    completion::{CompletionModel, Document},
     message::{DocumentMediaType, Message, UserContent},
 };
 use tokio::sync::mpsc;
@@ -47,6 +49,7 @@ pub(crate) use title_conversation::TitleWriter;
 use policy_hook::JarvisPolicyHook;
 use run_observer::RunObserver;
 use run_report::RunOutcome;
+use server_slot::ServerSlot;
 
 /// Jarvis's system prompt. Kept as text so it can be edited without touching code.
 pub(crate) const SYSTEM_PREAMBLE: &str = include_str!("preamble.txt");
@@ -111,6 +114,12 @@ const MAX_RESPONSE_TOKENS: u64 = 1024;
 /// read of the request's start (system prompt, tools and facts, about 1,600
 /// tokens at about 58 a second) is close to 30 s on its own (fast-memory 13).
 const WARMUP_DEADLINE: Duration = Duration::from_secs(60);
+/// llama-server stores what a slot holds, and looks for something better it stored
+/// before, only when the slot's text and the request differ by more than half. Two
+/// conversations share the long system prompt and tools, so it never does. This tiny
+/// request is unlike both: it makes the server store the slot, and look at the next
+/// request (sessions 09: 15 s to 0.4 s).
+const NUDGE: &str = "Hi";
 /// A warm-up needs the model server to read the prompt, not to answer it.
 const WARMUP_RESPONSE_TOKENS: u64 = 1;
 
@@ -124,10 +133,13 @@ const WARMUP_RESPONSE_TOKENS: u64 = 1;
 ///
 /// The facts message (see `request_history`) is part of that start, so a warm-up
 /// carries the facts the session sent: without them it would warm another prefix.
+#[derive(Debug)]
 pub(crate) struct CacheWarmup {
     facts: Option<Message>,
     history: Vec<Message>,
     prompt: Message,
+    /// Whether the server is to look for it among what it read before.
+    goes_back: bool,
 }
 
 impl CacheWarmup {
@@ -136,7 +148,23 @@ impl CacheWarmup {
             facts: None,
             history,
             prompt,
+            goes_back: false,
         }
+    }
+
+    /// For a conversation gone back to, which may have been read ahead (see
+    /// [`Assistant::read_ahead`]).
+    pub(crate) fn going_back(mut self) -> Self {
+        self.goes_back = true;
+        self
+    }
+
+    /// Two warm-ups with the same one send the same text.
+    pub(crate) fn fingerprint(&self) -> Result<u64, serde_json::Error> {
+        let sent = serde_json::to_vec(&(&self.facts, &self.history, &self.prompt))?;
+        let mut hasher = DefaultHasher::new();
+        sent.hash(&mut hasher);
+        Ok(hasher.finish())
     }
 
     /// Adds the facts message the next request will carry, `None` for no facts.
@@ -210,6 +238,9 @@ enum Memories {
 // configures a fresh runner for one bounded conversation turn.
 pub(crate) struct Assistant {
     agent: Agent,
+    /// Sends [`NUDGE`], with no system prompt and no tools. `None` when the server
+    /// stores nothing to go back to.
+    nudge: Option<Agent>,
     /// Which of the optional tools `agent` has.
     optional: OptionalTools,
     /// Set only on a copy made for one run (see [`Self::for_search`]), so two
@@ -224,10 +255,21 @@ impl Assistant {
     pub(crate) fn new(agent: Agent) -> Self {
         Self {
             agent,
+            nudge: None,
             optional: OptionalTools::default(),
             search: None,
             memories: Memories::Asked,
         }
+    }
+
+    /// Says that `model`, the agent's own, is on a server that stores what it read.
+    pub(crate) fn with_stored_prompts<M: CompletionModel + 'static>(mut self, model: M) -> Self {
+        self.nudge = Some(AgentBuilder::new(model).build());
+        self
+    }
+
+    pub(crate) fn can_read_ahead(&self) -> bool {
+        self.nudge.is_some()
     }
 
     /// Says that the agent also has the `calendar` tool
@@ -268,6 +310,7 @@ impl Assistant {
     fn for_run(&self, search: RunSearch) -> Option<Self> {
         self.optional.web_search.then(|| Self {
             agent: self.agent.clone(),
+            nudge: self.nudge.clone(),
             optional: self.optional,
             search: Some(search),
             memories: self.memories.clone(),
@@ -291,6 +334,7 @@ impl Assistant {
     fn with_memories(&self, memories: Memories) -> Self {
         Self {
             agent: self.agent.clone(),
+            nudge: self.nudge.clone(),
             optional: self.optional,
             search: None,
             memories,
@@ -386,33 +430,55 @@ impl Assistant {
         &self,
         warmup: CacheWarmup,
     ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
-        let runner = self
-            .agent
-            .runner(warmup.prompt)
-            .history(request_history(
-                warmup.facts.as_ref(),
-                &warmup.history,
-                &[],
-                &[],
-            ))
-            .max_turns(1)
-            .tool_concurrency(1)
-            .max_tokens(WARMUP_RESPONSE_TOKENS)
-            .max_invalid_tool_call_retries(0)
-            .without_memory();
+        let slot = ServerSlot::Conversation;
+        let nudge = warmup.goes_back.then(|| self.nudge(slot)).flatten();
+        let warming = self.reading(warmup, slot);
         async move {
-            let read = async {
-                let mut stream = runner.stream().await;
-                while let Some(item) = stream.next().await {
-                    item.map_err(AssistantError::Stream)?;
-                }
-                Ok(())
-            };
-            match tokio::time::timeout(WARMUP_DEADLINE, read).await {
-                Ok(result) => result,
-                Err(_) => Err(AssistantError::RunTimeout),
+            // Without it the conversation is read from the start, as it always was.
+            if let Some(nudge) = nudge {
+                let _ = nudge.await;
+            }
+            warming.await
+        }
+    }
+
+    /// Has the model server read a conversation nobody is in and store it, so that
+    /// going back to it is fast. As [`Self::warm_cache`], but beside the conversation.
+    pub(crate) fn read_ahead(
+        &self,
+        warmup: CacheWarmup,
+    ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
+        let nudge = self.nudge(ServerSlot::Side);
+        let reading = self.reading(warmup, ServerSlot::Side);
+        async move {
+            reading.await?;
+            match nudge {
+                Some(nudge) => nudge.await,
+                None => Ok(()),
             }
         }
+    }
+
+    fn nudge(
+        &self,
+        slot: ServerSlot,
+    ) -> Option<impl Future<Output = Result<(), AssistantError>> + Send + 'static> {
+        let agent = self.nudge.as_ref()?;
+        Some(read_only(agent.runner(NUDGE), slot))
+    }
+
+    fn reading(
+        &self,
+        warmup: CacheWarmup,
+        slot: ServerSlot,
+    ) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
+        let runner = self.agent.runner(warmup.prompt).history(request_history(
+            warmup.facts.as_ref(),
+            &warmup.history,
+            &[],
+            &[],
+        ));
+        read_only(runner, slot)
     }
 
     #[expect(
@@ -495,11 +561,39 @@ impl Assistant {
                 later_prompt,
                 calendar_first,
             })
+            .replace_additional_params(ServerSlot::Conversation.params())
             .max_turns(2)
             .tool_concurrency(1)
             .max_tokens(MAX_RESPONSE_TOKENS)
             .max_invalid_tool_call_retries(0)
             .without_memory()
+    }
+}
+
+/// Has the model server read a request and discards what comes back.
+fn read_only(
+    runner: AgentRunner,
+    slot: ServerSlot,
+) -> impl Future<Output = Result<(), AssistantError>> + Send + 'static {
+    let runner = runner
+        .replace_additional_params(slot.params())
+        .max_turns(1)
+        .tool_concurrency(1)
+        .max_tokens(WARMUP_RESPONSE_TOKENS)
+        .max_invalid_tool_call_retries(0)
+        .without_memory();
+    async move {
+        let read = async {
+            let mut stream = runner.stream().await;
+            while let Some(item) = stream.next().await {
+                item.map_err(AssistantError::Stream)?;
+            }
+            Ok(())
+        };
+        match tokio::time::timeout(WARMUP_DEADLINE, read).await {
+            Ok(result) => result,
+            Err(_) => Err(AssistantError::RunTimeout),
+        }
     }
 }
 

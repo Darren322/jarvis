@@ -35,7 +35,7 @@ pub(crate) struct FactSorter {
 impl FactSorter {
     pub(crate) fn new<M: CompletionModel + 'static>(model: M) -> Self {
         Self {
-            run: PlainRun::new(model, Some(0.0)),
+            run: PlainRun::at_home(model, 0.0),
         }
     }
 
@@ -55,8 +55,7 @@ pub(crate) struct LimitExplainer {
 impl LimitExplainer {
     pub(crate) fn new<M: CompletionModel + 'static>(model: M) -> Self {
         Self {
-            // Every host must honour every setting sent, and some take none.
-            run: PlainRun::new(model, None),
+            run: PlainRun::in_the_cloud(model),
         }
     }
 

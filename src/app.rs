@@ -174,7 +174,7 @@ impl App {
             }
             None => builder,
         };
-        let mut assistant = Assistant::new(builder.build());
+        let mut assistant = Assistant::new(builder.build()).with_stored_prompts(local_llm.model());
         if calendar.is_some() {
             assistant = assistant.with_calendar();
         }

@@ -2,6 +2,7 @@ use std::io;
 
 use tokio::io::AsyncBufRead;
 
+use crate::error_chain::error_chain;
 use crate::features::conversation::Titling;
 use crate::features::memory::{EmbedError, IdlePass, MemoryError, MemoryService};
 use crate::interfaces::cli::input::{InputLine, InputReader, read_input_line};
@@ -12,8 +13,8 @@ use super::InputFuture;
 use super::warmup::FactsWarmup;
 
 /// Waits for the next input line, using the wait to embed pending memories, then
-/// to note facts from turns not yet examined, then to title ended conversations. A
-/// typed line always wins: it is returned at once, and whatever was left undone is
+/// to note facts from turns not yet examined, then to title ended conversations and
+/// to have the last ones read ahead. A typed line always wins: it is returned at once, and whatever was left undone is
 /// done in a later idle.
 /// Returns the line and an optional warning to print.
 ///
@@ -141,6 +142,20 @@ where
             if let Err(error) = committed {
                 warnings.push(format!("conversation titling paused: {error}"));
                 break;
+            }
+        }
+    }
+
+    // Last, as it helps only when he goes back to a conversation.
+    if let Some(warmup) = &mut warmup {
+        tokio::select! {
+            biased;
+            line = &mut input_future => return with_warnings(line, warnings),
+            read = warmup.read_ahead() => if let Err(error) = read {
+                warnings.push(format!(
+                    "reading conversations ahead paused: {}",
+                    error_chain(&error)
+                ));
             }
         }
     }

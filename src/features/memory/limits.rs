@@ -255,11 +255,16 @@ pub(crate) async fn limits_for(
 ) -> Result<Vec<(String, LimitNote)>, StorageError> {
     if asks_about_himself(&format!(" {} ", words(prompt).join(" "))) {
         let started = Instant::now();
-        while started.elapsed() < NOTE_WAIT && facts.has_new_without_limit_note(NEW_FACT).await? {
+        while started.elapsed() < NOTE_WAIT && has_new_limit_waiting(facts).await? {
             tokio::time::sleep(NOTE_POLL).await;
         }
     }
     facts.limits().await
+}
+
+/// Whether a fact he has just told has not been looked at yet.
+pub(crate) async fn has_new_limit_waiting(facts: &FactsRepository) -> Result<bool, StorageError> {
+    facts.has_new_without_limit_note(NEW_FACT).await
 }
 
 /// A question that touches a limit of his.

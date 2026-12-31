@@ -22,7 +22,7 @@ use crate::storage::{
 
 pub(crate) use embedder::{EmbedError, EmbedderState};
 pub(crate) use facts::{facts_message, new_facts_message};
-pub(crate) use limits::{LimitNotes, limits_for, with_limits};
+pub(crate) use limits::{LimitNotes, has_new_limit_waiting, limits_for, with_limits};
 pub(crate) use noting::FactNoter;
 pub(crate) use recall::{MAX_CONTEXT_DOCUMENTS, RecallMode};
 pub(crate) use types::{IdlePass, MemoryError, MemoryStatus, RecallSnapshot};

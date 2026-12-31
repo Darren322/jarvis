@@ -74,7 +74,7 @@ pub(super) fn listed_ids(connection: &SqliteConnection) -> rusqlite::Result<Vec<
 }
 
 /// A conversation: one row of `sessions`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct SessionId(pub(crate) i64);
 
 /// A conversation Darren said something in. What was said is for this Pi's screen

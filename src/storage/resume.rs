@@ -69,17 +69,7 @@ impl ConversationArchive {
         Ok(self
             .connection
             .call(move |connection| {
-                let newest_first = connection
-                    .prepare(&format!(
-                        "SELECT t.session_id FROM turns t
-                             WHERE t.outcome = 'completed' AND t.session_id IS NOT ?1
-                               AND {HIS_PROMPT}
-                             GROUP BY t.session_id
-                             ORDER BY MAX(t.id) DESC"
-                    ))?
-                    .query_map([except.map(|id| id.0)], |row| row.get(0).map(SessionId))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                for session in newest_first {
+                for session in newest_first(connection, except)? {
                     if let Some(conversation) = read(connection, session)?
                         && !conversation.exchanges.is_empty()
                     {
@@ -91,6 +81,48 @@ impl ConversationArchive {
             })
             .await?)
     }
+
+    /// The `limit` conversations [`reopen_last`](Self::reopen_last) would come to one
+    /// after the other. The present one stays the present one.
+    pub(crate) async fn latest(
+        &self,
+        except: Option<SessionId>,
+        limit: usize,
+    ) -> Result<Vec<EarlierConversation>, StorageError> {
+        Ok(self
+            .connection
+            .call(move |connection| {
+                let mut found = Vec::new();
+                for session in newest_first(connection, except)? {
+                    if found.len() == limit {
+                        break;
+                    }
+                    found.extend(
+                        read(connection, session)?
+                            .filter(|conversation| !conversation.exchanges.is_empty()),
+                    );
+                }
+                Ok::<_, rusqlite::Error>(found)
+            })
+            .await?)
+    }
+}
+
+/// The conversations with an answered prompt of his, the one last talked in first.
+fn newest_first(
+    connection: &Connection,
+    except: Option<SessionId>,
+) -> rusqlite::Result<Vec<SessionId>> {
+    connection
+        .prepare(&format!(
+            "SELECT t.session_id FROM turns t
+                 WHERE t.outcome = 'completed' AND t.session_id IS NOT ?1
+                   AND {HIS_PROMPT}
+                 GROUP BY t.session_id
+                 ORDER BY MAX(t.id) DESC"
+        ))?
+        .query_map([except.map(|id| id.0)], |row| row.get(0).map(SessionId))?
+        .collect()
 }
 
 /// Leaves out what did not come to an answer, what Jarvis asked itself (a timer's

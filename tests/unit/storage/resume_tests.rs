@@ -315,3 +315,31 @@ async fn the_archive_in_another_session_appends_there() {
 
     assert_eq!(words_of(&present, first.session_id()).await, ["one", "two"]);
 }
+
+#[tokio::test]
+async fn the_latest_are_read_newest_first_without_becoming_the_present_one() {
+    let (first, _directory) = archive().await;
+    remember(&first, "one", &[]).await;
+    let second = first.next_session().await.expect("a new session");
+    remember(&second, "two", &[]).await;
+    let third = second.next_session().await.expect("a new session");
+    remember(&third, "three", &[]).await;
+    let present = third.next_session().await.expect("a new session");
+    let is_present = present.present.borrow().to_owned();
+
+    for (limit, expected) in [
+        (2, vec![third.session_id(), second.session_id()]),
+        (
+            3,
+            vec![third.session_id(), second.session_id(), first.session_id()],
+        ),
+    ] {
+        let latest = present
+            .latest(Some(present.session_id()), limit)
+            .await
+            .expect("readable");
+        let ids: Vec<SessionId> = latest.iter().map(|found| found.id).collect();
+        assert_eq!(ids, expected);
+    }
+    assert_eq!(present.present.borrow().to_owned(), is_present);
+}
