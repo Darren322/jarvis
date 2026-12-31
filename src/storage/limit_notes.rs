@@ -1,6 +1,8 @@
 //! What a fact about a limit of his (an allergy, a diet, bad knees) means in daily
 //! life (memory-quality 18). It goes when the fact goes.
 
+use std::time::Duration;
+
 use rusqlite::params;
 
 use super::error::StorageError;
@@ -34,6 +36,29 @@ impl FactsRepository {
             })
             .await?;
         Ok(facts)
+    }
+
+    /// Whether a fact saved less than `age` ago has not been looked at yet.
+    pub(crate) async fn has_new_without_limit_note(
+        &self,
+        age: Duration,
+    ) -> Result<bool, StorageError> {
+        let age_ms = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+        let is_waiting = self
+            .connection
+            .call(move |connection| {
+                connection.query_row(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM facts
+                         WHERE created_at_unix_ms > unixepoch('subsec') * 1000 - ?1
+                           AND id NOT IN (SELECT fact_id FROM limit_notes)
+                     )",
+                    params![age_ms],
+                    |row| row.get(0),
+                )
+            })
+            .await?;
+        Ok(is_waiting)
     }
 
     /// Keeps `note` with the fact, unless the fact is gone by now. An empty one is

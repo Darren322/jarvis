@@ -6,6 +6,8 @@
 
 use std::{convert::Infallible, time::Duration};
 
+use tokio::time::Instant;
+
 use crate::error_chain::error_chain;
 use crate::features::assistant::{AssistantError, FactSorter, LimitExplainer};
 use crate::features::internet::{Connectivity, InternetHandle};
@@ -19,6 +21,12 @@ const AVOID_LEAD: &str = "Avoid:";
 const REMIND_LEAD: &str = "Remind:";
 /// From a pass that failed to the next one, unless the facts change before.
 const RETRY_AFTER: Duration = Duration::from_secs(300);
+/// How long a question about himself waits for the note of a fact he has just told.
+/// Sorting the fact and the cloud model take up to about this long together.
+const NOTE_WAIT: Duration = Duration::from_secs(8);
+/// An older fact without a note waits for the internet, and no question waits for that.
+const NEW_FACT: Duration = Duration::from_secs(30);
+const NOTE_POLL: Duration = Duration::from_millis(200);
 /// This many digits in a row can be a code, a phone number or a card.
 const DIGITS_OF_A_NUMBER: usize = 3;
 
@@ -207,6 +215,21 @@ fn entries(list: &str) -> Vec<String> {
         .take(MAX_ENTRIES)
         .map(str::to_owned)
         .collect()
+}
+
+/// His limits, for `prompt`. "I'm allergic to eggs" and then "is mayonnaise good for
+/// me?" came 8 s apart, before the note was there, and Gemma did not know (2026-12-31).
+pub(crate) async fn limits_for(
+    prompt: &str,
+    facts: &FactsRepository,
+) -> Result<Vec<(String, LimitNote)>, StorageError> {
+    if asks_about_himself(&format!(" {} ", words(prompt).join(" "))) {
+        let started = Instant::now();
+        while started.elapsed() < NOTE_WAIT && facts.has_new_without_limit_note(NEW_FACT).await? {
+            tokio::time::sleep(NOTE_POLL).await;
+        }
+    }
+    facts.limits().await
 }
 
 /// A question that touches a limit of his.

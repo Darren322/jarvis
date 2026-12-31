@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::storage::{ConversationArchive, FactOrigin, LimitNote};
 
 fn note(avoid: &[&str], remind: &[&str]) -> LimitNote {
@@ -45,4 +47,29 @@ async fn a_note_is_kept_with_its_fact_and_goes_with_it() {
     // One that was deleted while the models were asked.
     facts.save_limit_note(eggs, &kept).await.expect("no error");
     assert!(facts.limits().await.expect("read").is_empty());
+}
+
+#[tokio::test]
+async fn only_a_new_fact_without_a_note_counts_as_waiting() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let archive = ConversationArchive::open(directory.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let facts = archive.facts_repository();
+    let waits = async |age| facts.has_new_without_limit_note(age).await.expect("read");
+    const LONG: Duration = Duration::from_secs(60);
+    assert!(!waits(LONG).await, "no fact");
+    let eggs = facts
+        .insert("I'm allergic to eggs", FactOrigin::Stated)
+        .await
+        .expect("added")
+        .id;
+    assert!(waits(LONG).await);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!waits(Duration::from_millis(5)).await, "too old");
+    facts
+        .save_limit_note(eggs, &LimitNote::default())
+        .await
+        .expect("saved");
+    assert!(!waits(LONG).await, "looked at");
 }

@@ -12,7 +12,7 @@ use crate::features::assistant::{
 };
 use crate::features::control;
 use crate::features::memory::{
-    MemoryService, RecallMode, RecallSnapshot, START_FIELD, with_limits,
+    MemoryService, RecallMode, RecallSnapshot, START_FIELD, limits_for, with_limits,
 };
 use crate::features::panel::{PanelHandle, ShownPanel};
 use crate::storage::{
@@ -399,9 +399,7 @@ impl ConversationSession {
         let limits = match (tools, self.archive.as_ref()) {
             (ToolUse::Forbidden, _) | (_, None) => Vec::new(),
             // The facts come from the same file, and a failed read of them warned.
-            (_, Some(archive)) => archive
-                .facts_repository()
-                .limits()
+            (_, Some(archive)) => limits_for(prompt, &archive.facts_repository())
                 .await
                 .unwrap_or_default(),
         };

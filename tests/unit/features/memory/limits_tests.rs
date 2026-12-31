@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex};
 use rig_core::test_utils::{MockCompletionModel, MockStreamEvent};
 
 use super::{
-    LimitNotes, MAX_ENTRIES, MAX_ENTRY_BYTES, is_plainly_a_limit, may_be_sent, note_in, with_limits,
+    LimitNotes, MAX_ENTRIES, MAX_ENTRY_BYTES, is_plainly_a_limit, limits_for, may_be_sent, note_in,
+    with_limits,
 };
 use crate::clients::internet::Reach;
 use crate::features::assistant::{FactSorter, LimitExplainer};
@@ -246,4 +247,30 @@ async fn only_a_limit_is_sent_once_and_offline_it_waits() {
         "the program decided"
     );
     assert_eq!(facts.limits().await.expect("read").len(), 1);
+}
+
+#[tokio::test]
+async fn a_question_about_himself_waits_for_the_note_of_a_fact_just_told() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let archive = ConversationArchive::open(directory.path().join("jarvis.sqlite3"))
+        .await
+        .expect("archive opens");
+    let facts = archive.facts_repository();
+    let eggs = facts
+        .insert("I'm allergic to eggs", FactOrigin::Stated)
+        .await
+        .expect("added")
+        .id;
+    let limits = async |prompt: &str| limits_for(prompt, &facts).await.expect("read").len();
+    assert_eq!(limits("What time is it?").await, 0, "no wait");
+
+    let note = LimitNote {
+        avoid: vec!["mayonnaise".to_owned()],
+        remind: vec!["eat".to_owned()],
+    };
+    let (found, ()) = tokio::join!(limits("Is mayonnaise good for me?"), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        facts.save_limit_note(eggs, &note).await.expect("saved");
+    });
+    assert_eq!(found, 1);
 }
