@@ -130,6 +130,8 @@ const ASKS_TO_HAVE: &[&str] = &[
 ];
 /// A note that lists one of these is about food.
 const FOOD_WORDS: &[&str] = &["eat", "food"];
+/// What he may say for a thing a list has by its whole name.
+const SHORT_NAMES: &[(&str, &str)] = &[("mayo", "mayonnaise")];
 /// Words that say what kind of thing it is; what stands before them is its name.
 const KINDS: &[&str] = &[
     "sauce", "dressing", "soup", "curry", "noodles", "salad", "stew", "bars",
@@ -207,38 +209,44 @@ fn entries(list: &str) -> Vec<String> {
 
 /// `prompt` with the limits it touches before it, or `None` when it touches none.
 /// Beside the question Gemma uses a fact; at the start of the request she often did
-/// not.
+/// not. What the question names from a list is told outright: handed the list, she
+/// said that the first thing on it was not there.
 pub(crate) fn with_limits(prompt: &str, limits: &[(String, LimitNote)]) -> Option<String> {
     let asked = format!(" {} ", words(prompt).join(" "));
+    let told: Vec<String> = limits
+        .iter()
+        .filter_map(|(fact, note)| told(&asked, fact.trim_end_matches('.'), note))
+        .collect();
+    (!told.is_empty()).then(|| format!("({})\n{prompt}", told.join(" ")))
+}
+
+/// What one limit has to say to a question, if anything.
+fn told(asked: &str, fact: &str, note: &LimitNote) -> Option<String> {
+    let named: Vec<&str> = note
+        .avoid
+        .iter()
+        .filter(|thing| names(asked, thing))
+        .map(String::as_str)
+        .collect();
+    if !named.is_empty() {
+        let are = if named.len() == 1 { "is" } else { "are" };
+        return Some(format!(
+            "The user told you: {fact}. So {} {are} not okay for the user. Say so.",
+            named.join(" and ")
+        ));
+    }
+    let is_food = note
+        .remind
+        .iter()
+        .any(|word| FOOD_WORDS.contains(&word.as_str()));
     let asks_to_have = ASKS_TO_HAVE
         .iter()
         .any(|question| asked.contains(&format!(" {question} ")));
-    let told: Vec<String> = limits
-        .iter()
-        .filter(|(_, note)| {
-            let is_food = note
-                .remind
-                .iter()
-                .any(|word| FOOD_WORDS.contains(&word.as_str()));
-            (asks_to_have && is_food)
-                || note
-                    .avoid
-                    .iter()
-                    .chain(&note.remind)
-                    .any(|name| names(&asked, name))
-        })
-        .map(|(fact, note)| {
-            format!(
-                "{}. {AVOID_LEAD} {}.",
-                fact.trim_end_matches('.'),
-                note.avoid.join(", ")
-            )
-        })
-        .collect();
-    (!told.is_empty()).then(|| {
+    let matters = (asks_to_have && is_food) || note.remind.iter().any(|word| names(asked, word));
+    matters.then(|| {
         format!(
-            "(Saved fact: {} Answer with it in mind.)\n{prompt}",
-            told.join(" ")
+            "Saved fact: {fact}. {AVOID_LEAD} {}. Answer with it in mind.",
+            note.avoid.join(", ")
         )
     })
 }
@@ -264,7 +272,10 @@ fn words(text: &str) -> Vec<String> {
         .split(|letter: char| letter.is_whitespace() || letter == '-')
         .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()))
         .filter(|word| !word.is_empty())
-        .map(str::to_owned)
+        .map(|word| {
+            let whole = SHORT_NAMES.iter().find(|(short, _)| *short == word);
+            whole.map_or(word, |(_, whole)| whole).to_owned()
+        })
         .collect()
 }
 
