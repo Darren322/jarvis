@@ -51,7 +51,10 @@ const WANTS: [&str; 9] = [
     "would like",
     "is looking for",
 ];
-/// With one of these anywhere in his words, such a fact can be of himself.
+/// Without any of these in his words nothing in them is of himself: "Name one lawn
+/// game" was noted as "The user knows a lawn game." (memory-quality 17).
+const FIRST_PERSON: [&str; 9] = ["i", "me", "my", "mine", "myself", "we", "us", "our", "ours"];
+/// With one of these anywhere in his words, a fact of [`WANTS`] can be of himself.
 const SPEAKS_OF_HIMSELF: [&str; 2] = ["i", "we"];
 /// With one of these at the start of a sentence too: "My dream is to learn
 /// Korean", but not "Name a gift for my mum".
@@ -119,7 +122,7 @@ impl FactNoter {
     /// Reads the oldest turn still to examine and asks the model for its facts.
     /// `None` when no turn is waiting. Only Darren's words go to the model: the turn
     /// is read without Jarvis's answer, and of them only what [`stated`] leaves. With
-    /// nothing left there is no model run, and the turn comes back without a fact.
+    /// nothing of himself left there is no model run, and the turn comes back without a fact.
     ///
     /// A failed or timed-out model run is an error, counted against the turn, and
     /// leaves the turn unexamined. Safe to drop at any `.await`: nothing is stored.
@@ -129,7 +132,7 @@ impl FactNoter {
             return Ok(None);
         };
         let said = stated(&turn.user_text);
-        if said.is_empty() {
+        if !names_himself(&said) {
             return Ok(Some(ExtractedTurn {
                 turn: turn.id,
                 candidates: Vec::new(),
@@ -238,6 +241,12 @@ fn is_name_from_a_greeting(fact: &str, said: &str) -> bool {
     let said = plain(said);
     name.trim_end_matches('.') == ASSISTANT_NAME
         || !GIVES_A_NAME.iter().any(|words| said.contains(words))
+}
+
+fn names_himself(said: &str) -> bool {
+    lowercase_words(said)
+        .iter()
+        .any(|word| FIRST_PERSON.contains(&word.as_str()))
 }
 
 /// Whether `fact` says what Darren wants when `said` only told Jarvis to do it.

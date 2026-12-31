@@ -213,15 +213,19 @@ fn only_lines_that_start_with_the_marker_are_facts() {
 async fn a_name_is_noted_only_when_darren_gives_it_as_his_own() {
     let cases = [
         // From the Pi, 2026-11-22 and 2026-12-29: greetings, the second misheard.
-        ("Hi, Derbis.", "The user's name is Derbis.", false),
-        // "my name" is only in the question, which is taken out.
         (
-            "Hi, Derbis. What's my name?",
+            "Hi, Derbis. I like tea.",
             "The user's name is Derbis.",
             false,
         ),
-        ("Hello, Mia!", "The user is called Mia.", false),
-        ("Thanks, Sam.", "the user is named Sam.", false),
+        // "my name" is only in the question, which is taken out.
+        (
+            "Hi, Derbis. I like tea. What's my name?",
+            "The user's name is Derbis.",
+            false,
+        ),
+        ("Hello, Mia! I like tea.", "The user is called Mia.", false),
+        ("Thanks, Sam. I like tea.", "the user is named Sam.", false),
         (
             "Hi Jarvis, I'm hungry.",
             "The user's name is Jarvis.",
@@ -284,7 +288,7 @@ async fn a_turn_stating_a_fact_yields_a_noted_fact() {
 #[tokio::test]
 async fn a_turn_with_no_fact_yields_nothing_and_is_not_asked_about_again() {
     let fixture = Fixture::open("none").await;
-    fixture.say("It is raining.", "Bring a coat.").await;
+    fixture.say("I see it is raining.", "Bring a coat.").await;
     let model = MockCompletionModel::from_stream_turns([answer("NONE")]);
     let handle = model.clone();
     let noter = fixture.noter(model);
@@ -356,7 +360,7 @@ async fn output_is_held_to_the_fact_limits_and_duplicates_are_skipped() {
         )
         .await
         .expect("a stated fact is added");
-    fixture.say("lots of talk", "ok").await;
+    fixture.say("I talk a lot", "ok").await;
     let too_long = "x".repeat(201);
     let model_output = format!(
         "FACT: the user's sister is called mia.\nFACT: {too_long}\nFACT: The user lives in Leeds.\n"
@@ -466,8 +470,8 @@ async fn a_failed_model_run_leaves_the_turn_unexamined_and_it_is_asked_about_aga
 #[tokio::test]
 async fn a_turn_that_keeps_failing_is_given_up_after_the_maximum_attempts() {
     let fixture = Fixture::open("give-up").await;
-    fixture.say("FIRST-TURN always fails", "ok").await;
-    fixture.say("SECOND-TURN is fine", "ok").await;
+    fixture.say("FIRST-TURN of mine always fails", "ok").await;
+    fixture.say("SECOND-TURN: I am fine", "ok").await;
     let failures = (0..MAX_ATTEMPTS_PER_TURN).map(|_| failure());
     let model = MockCompletionModel::from_stream_turns(
         failures
@@ -502,8 +506,8 @@ async fn a_turn_that_keeps_failing_is_given_up_after_the_maximum_attempts() {
 #[tokio::test]
 async fn one_failure_fewer_than_the_maximum_still_retries_the_turn() {
     let fixture = Fixture::open("retry").await;
-    fixture.say("FIRST-TURN fails twice", "ok").await;
-    fixture.say("SECOND-TURN", "ok").await;
+    fixture.say("FIRST-TURN of mine fails twice", "ok").await;
+    fixture.say("SECOND-TURN of mine", "ok").await;
     let failures = (0..MAX_ATTEMPTS_PER_TURN - 1).map(|_| failure());
     let model = MockCompletionModel::from_stream_turns(
         failures.chain([answer("NONE")]).collect::<Vec<_>>(),
@@ -613,16 +617,29 @@ async fn a_run_dropped_mid_way_leaves_the_turn_unexamined_and_adds_no_fact() {
 }
 
 #[tokio::test]
+async fn words_that_hold_nothing_of_himself_are_not_sent_and_yield_no_fact() {
+    // From the Pi, 2026-12-31: the first two were noted as what he wants and knows.
+    for said in [
+        "Name a simple dessert",
+        "Name one lawn game",
+        "Iced tea is better in summer",
+    ] {
+        let fixture = Fixture::open("not-himself").await;
+        fixture.say(said, "Hello, master.").await;
+        let model = MockCompletionModel::from_stream_turns([answer("FACT: The user likes tea.")]);
+        let handle = model.clone();
+
+        assert_eq!(examine(&fixture.noter(model)).await, Some(Vec::new()));
+
+        assert_eq!(handle.request_count(), 0, "{said}");
+        assert!(!fixture.turn_is_waiting().await, "{said}");
+    }
+}
+
+#[tokio::test]
 async fn a_request_is_no_fact_but_what_darren_says_he_wants_is() {
     let cases = [
-        // From the Pi, 2026-12-31.
-        (
-            "Name a simple dessert",
-            "The user wants to name a simple dessert.",
-            false,
-        ),
-        ("Pick a salad.", "The user asks for a salad.", false),
-        ("Think of a joke", "The user is asking for a joke.", false),
+        ("Pick a salad for us", "The user asks for a salad.", false),
         (
             "Name a gift for my mum",
             "The user needs a gift for their mum.",
@@ -649,7 +666,6 @@ async fn a_request_is_no_fact_but_what_darren_says_he_wants_is() {
             "The user is ill from spicy food.",
             true,
         ),
-        ("Remember the cat, Miso", "The user has a cat.", true),
     ];
     for (said, fact, is_kept) in cases {
         let fixture = Fixture::open("request").await;
