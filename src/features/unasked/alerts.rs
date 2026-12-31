@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::features::timers::WallClock;
 use crate::storage::{Alert, AlertId, AlertKind, AlertsRepository, NewAlert, StorageError};
 
-use super::Telling;
+use super::{InternetKey, Telling};
 
 /// How long an alert is kept. An older one goes when one is added, and at start.
 pub(crate) const ALERTS_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -72,21 +72,25 @@ impl Alerts {
     }
 
     /// Keeps what [`Unasked::next`](super::Unasked::next) chose, said or only
-    /// shown, under its saying's key, so it is one row either way. Every saying
-    /// there is comes from the calendar ([`Topic::Events`](super::Topic)).
+    /// shown, under its saying's key, so it is one row either way. What is said of
+    /// the internet is a notice; everything else comes from the calendar.
     pub(crate) async fn keep_telling(&self, telling: &Telling) -> Result<(), StorageError> {
         let (key, panel, line) = match telling {
-            Telling::Say(saying) => (&saying.key, saying.panel.as_ref(), Some(&saying.line)),
-            Telling::Show { key, panel, .. } => (key, Some(panel), None),
+            Telling::Say(saying) => (&saying.key, saying.panel.as_ref(), &saying.line),
+            Telling::Show {
+                key, panel, line, ..
+            } => (key, Some(panel), line),
         };
-        let Some((text, aloud)) = panel
+        let kind = match InternetKey::of(key) {
+            Some(InternetKey::Gone { .. } | InternetKey::Back { .. }) => AlertKind::Notice,
+            None => AlertKind::Event,
+        };
+        // An event's Panel is a list, which says more than its line.
+        let (text, aloud) = panel
             .and_then(event_texts)
-            .or_else(|| line.map(|line| (line.clone(), line.clone())))
-        else {
-            return Ok(());
-        };
+            .unwrap_or_else(|| (line.clone(), line.clone()));
         self.keep(NewAlert {
-            kind: AlertKind::Event,
+            kind,
             key: key.0.clone(),
             text,
             aloud,

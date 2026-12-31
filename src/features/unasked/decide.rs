@@ -1,22 +1,22 @@
 //! The choice itself, as a pure function of what is published, what was told and
 //! one "now", so every limit is tested with plain numbers.
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::storage::{ToldHow, ToldRows};
 
-use super::{BETWEEN_SAYINGS, QUIET_UNTIL_HOUR, Saying, SayingKey, Sayings, Telling, Urgency};
+use super::{
+    BETWEEN_SAYINGS, QUIET_UNTIL_HOUR, SHOWN_FOR_AT_MOST, Saying, SayingKey, Sayings, Telling,
+    Urgency,
+};
 
-/// What was told before.
+/// What was told before, with when.
 #[derive(Debug, Default)]
-pub(super) struct Told {
+pub(crate) struct Told {
     said: HashMap<SayingKey, i64>,
-    shown: HashSet<SayingKey>,
+    shown: HashMap<SayingKey, i64>,
 }
 
 impl Told {
@@ -26,13 +26,23 @@ impl Told {
                 self.said.insert(key, at_unix_ms);
             }
             ToldHow::Shown => {
-                self.shown.insert(key);
+                self.shown.insert(key, at_unix_ms);
             }
         }
     }
 
-    pub(super) fn was_said(&self, key: &SayingKey) -> bool {
+    pub(crate) fn was_said(&self, key: &SayingKey) -> bool {
         self.said.contains_key(key)
+    }
+
+    /// When the thing under `key` was last said or shown, in unix milliseconds.
+    pub(crate) fn told_at(&self, key: &SayingKey) -> Option<i64> {
+        self.said.get(key).max(self.shown.get(key)).copied()
+    }
+
+    /// The key of everything told, one said and shown twice.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &SayingKey> {
+        self.said.keys().chain(self.shown.keys())
     }
 
     /// Whether a sentence was said less than [`BETWEEN_SAYINGS`] ago. One said in
@@ -54,7 +64,11 @@ impl From<ToldRows> for Told {
                 .into_iter()
                 .map(|(key, at)| (SayingKey(key), at))
                 .collect(),
-            shown: rows.shown.into_iter().map(SayingKey).collect(),
+            shown: rows
+                .shown
+                .into_iter()
+                .map(|(key, at)| (SayingKey(key), at))
+                .collect(),
         }
     }
 }
@@ -78,13 +92,15 @@ pub(super) fn choose(
     if is_quiet(now_unix_ms, zone) {
         return open
             .into_iter()
-            .filter(|saying| !told.shown.contains(&saying.key))
+            .filter(|saying| !told.shown.contains_key(&saying.key))
             .find_map(|saying| {
                 let left_ms = saying.until_unix_ms.saturating_sub(now_unix_ms);
+                let left = Duration::from_millis(u64::try_from(left_ms).ok()?);
                 Some(Telling::Show {
                     key: saying.key.clone(),
+                    line: saying.line.clone(),
                     panel: saying.panel.clone()?,
-                    stays: Duration::from_millis(u64::try_from(left_ms).ok()?),
+                    stays: left.min(SHOWN_FOR_AT_MOST),
                 })
             });
     }

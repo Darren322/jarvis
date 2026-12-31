@@ -84,6 +84,7 @@ fn saying(key: &str, panel: Option<BuiltPanel>) -> Telling {
 fn shown(key: &str, panel: BuiltPanel) -> Telling {
     Telling::Show {
         key: SayingKey(key.to_owned()),
+        line: LINE.to_owned(),
         panel,
         stays: Duration::from_secs(1),
     }

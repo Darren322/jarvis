@@ -31,11 +31,12 @@ use crate::features::{
     camera::{CAMERA_PROGRAM, Camera, FAILURE_QUEUE},
     code_questions::CodeQuestions,
     control::{
-        answer_tap, serve_alerts, serve_board, serve_conversations, serve_memory, serve_menu,
+        CloudFeatures, answer_tap, serve_alerts, serve_board, serve_conversations, serve_memory,
+        serve_menu,
     },
     conversation::{ConversationSession, ConversationTitler},
     event_warnings::{LastRead, warn_of_events},
-    internet::{self, InternetHandle, InternetMonitor},
+    internet::{self, InternetHandle, InternetMonitor, tell_of_internet},
     listening::{Listener, Recorder, run_level_meter},
     memory::{FactNoter, MemoryService},
     morning_summary::Unprompted,
@@ -574,6 +575,25 @@ impl App {
                 error_chain(&error)
             );
         }
+        // What he says by himself of the internet (offline 02): it follows the
+        // checks, and what was told of it before.
+        let internet_waits = CloudFeatures {
+            calendar: self.calendar.is_some(),
+            code_questions: self.code_questions.is_ready(),
+            web_search: self.assistant.optional_tools().web_search,
+        }
+        .must_wait();
+        let proven = self.internet.follow();
+        let told = unasked.follow_told();
+        let internet_sayings = sayings.clone();
+        let tell_of_internet = async {
+            match internet_waits {
+                Some(waits) => {
+                    tell_of_internet(waits, proven, told, SystemClock, internet_sayings).await
+                }
+                None => std::future::pending().await,
+            }
+        };
         // The morning summary reads the events the warnings read (speaks-first 03).
         let unprompted = Unprompted {
             unasked: unasked.with_alerts(alerts.clone()),
@@ -686,6 +706,7 @@ impl App {
             never = ring_timers => match never {},
             never = warn_of_events => match never {},
             never = check_internet => match never {},
+            never = tell_of_internet => match never {},
             never = listen_for_the_name => match never {},
             never = serve_wake_word_screen => match never {},
         }

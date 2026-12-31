@@ -183,6 +183,48 @@ async fn a_second_failure_in_a_row_ends_online_and_one_answer_brings_it_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_failing_began_when_the_first_failed_check_ended() {
+    let (handle, checks, _monitor) = run([
+        (0, Answered),
+        (2, Unanswered),
+        (0, Unreachable),
+        (0, Answered),
+        (0, Unanswered),
+    ]);
+    let failing = || handle.follow().borrow().failing_since;
+    let at = |secs| checks.origin + Duration::from_secs(secs);
+    until(&checks, 1).await;
+    assert_eq!(failing(), None);
+    // The check at 30 takes 2 s. It is not proven yet, but it is the first.
+    until(&checks, 33).await;
+    assert_eq!(
+        (handle.state(), failing()),
+        (Connectivity::Online, Some(at(32)))
+    );
+    // The second failure proves it and does not move the start.
+    until(&checks, 43).await;
+    assert_eq!(
+        (handle.state(), failing()),
+        (Connectivity::NoNetwork, Some(at(32)))
+    );
+    until(&checks, 53).await;
+    assert_eq!(failing(), None);
+    until(&checks, 83).await;
+    assert_eq!(failing(), Some(at(82)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_checks_of_its_own_no_failing_is_dated() {
+    let (handle, monitor) = channel(Scripted::new([(0, Unanswered), (0, Unanswered)]));
+    let _monitor = tokio::spawn(monitor.only_when_asked().run());
+    for _ in 0..2 {
+        handle.check_now().await.expect("the monitor runs");
+    }
+    assert_eq!(handle.state(), Connectivity::NoInternet);
+    assert_eq!(handle.follow().borrow().failing_since, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn check_now_checks_at_once_and_says_what_that_check_found() {
     let (handle, checks, _monitor) = run([(0, Answered), (1, Unreachable)]);
     until(&checks, 5).await;

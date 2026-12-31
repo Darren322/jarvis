@@ -26,3 +26,10 @@ Traces to: O2, N1, N2
 - [ ] Darren hears both.
 
 ## Comments
+
+- 2026-12-31: the voice part is built and joined, not yet tried on the Pi. The producer is `src/features/internet/notices.rs`; it follows the one checker and what was told.
+- "It is back" waits for the ten minutes between two unasked sentences: after a short outage it can come up to ten minutes late, and it is dropped once the return is 30 minutes old. An outage that starts before it was said counts as the same one.
+- At night a card shows for at most 30 minutes, and the Alerts page has a row. What is still so at 8:00 is said then.
+- A restart during an outage does not say it again. "Gone" told more than 24 hours before a start is forgotten.
+- With web search alone set up nothing is checked by itself (as in 01), so nothing is said.
+- Expect "gone" 60 to 100 seconds after the cut, because the checks are 30 seconds apart.

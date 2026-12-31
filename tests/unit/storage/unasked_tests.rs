@@ -39,7 +39,7 @@ async fn what_was_told_is_there_after_a_restart_with_its_first_time() {
         told,
         ToldRows {
             said: vec![("event:1".to_owned(), 20)],
-            shown: vec!["event:1".to_owned(), "event:2".to_owned()],
+            shown: vec![("event:1".to_owned(), 10), ("event:2".to_owned(), 40)],
         }
     );
 }

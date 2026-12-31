@@ -145,8 +145,27 @@ fn at_night_the_panel_stays_until_the_thing_is_over_and_nothing_shows_without_on
         choose(&night, &Told::default(), at(7, 10), &zone()),
         Some(Telling::Show {
             key: SayingKey("b".to_owned()),
+            line: "Line of b.".to_owned(),
             panel: panel(),
             stays: Duration::from_secs(20 * 60),
         })
     );
+}
+
+#[test]
+fn a_panel_of_the_night_stays_30_minutes_at_most() {
+    let cases = [
+        (30 * MINUTE, 30 * 60),
+        (30 * MINUTE + 1, 30 * 60),
+        (i64::MAX, 30 * 60),
+    ];
+    for (left_ms, stays_secs) in cases {
+        let now = at(1, 0);
+        let lasting = saying("a", Urgency::CanWait, now, now.saturating_add(left_ms));
+        let telling = choose(&published(vec![lasting]), &Told::default(), now, &zone());
+        let Some(Telling::Show { stays, .. }) = telling else {
+            panic!("shown: {telling:?}");
+        };
+        assert_eq!(stays, Duration::from_secs(stays_secs), "{left_ms}");
+    }
 }

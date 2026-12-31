@@ -15,7 +15,7 @@ pub(crate) struct CloudFeatures {
 
 impl CloudFeatures {
     /// What has to wait without internet, if anything does.
-    fn must_wait(self) -> Option<String> {
+    pub(crate) fn must_wait(self) -> Option<String> {
         let waiting: Vec<&str> = [
             (self.calendar, "the calendar"),
             (self.web_search, "web searches"),

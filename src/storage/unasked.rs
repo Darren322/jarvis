@@ -31,7 +31,8 @@ impl ToSql for ToldHow {
 pub(crate) struct ToldRows {
     /// With when it was said, in unix milliseconds.
     pub(crate) said: Vec<(String, i64)>,
-    pub(crate) shown: Vec<String>,
+    /// With when it was shown.
+    pub(crate) shown: Vec<(String, i64)>,
 }
 
 /// SQL for what was told unasked.
@@ -55,8 +56,8 @@ impl UnaskedRepository {
                     .query_map([ToldHow::Said], |row| Ok((row.get(0)?, row.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 let shown = connection
-                    .prepare("SELECT key FROM unasked_told WHERE how = ?1")?
-                    .query_map([ToldHow::Shown], |row| row.get(0))?
+                    .prepare("SELECT key, at_unix_ms FROM unasked_told WHERE how = ?1")?
+                    .query_map([ToldHow::Shown], |row| Ok((row.get(0)?, row.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 Ok::<_, rusqlite::Error>(ToldRows { said, shown })
             })

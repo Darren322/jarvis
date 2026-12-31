@@ -3,18 +3,24 @@
 //!
 //! One task, [`InternetMonitor::run`], owns every check, so the state has one
 //! writer and two checks never run at once. Others use an [`InternetHandle`]:
-//! the proven state and "check now".
+//! the proven state and "check now". What Jarvis says of it by himself is in
+//! `notices` (offline 02).
 
+mod notices;
 mod standing;
 
 use std::{convert::Infallible, future::Future, pin::pin, time::Duration};
 
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::Instant,
+};
 
 use crate::clients::internet::{CONNECT_TIMEOUT, InternetCheck, Reach};
 use standing::Standing;
 
+pub(crate) use notices::tell_of_internet;
 pub(crate) use standing::Connectivity;
 
 /// From the end of a check that answered to the next one.
@@ -43,6 +49,16 @@ impl Check for InternetCheck {
     }
 }
 
+/// What the monitor publishes after every check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Proven {
+    pub(crate) connectivity: Connectivity,
+    /// When the first of the failed checks since the last answer ended. It is
+    /// there before the failure is proven. `None` when the last check answered,
+    /// and always without checks of its own, where nothing would see the return.
+    pub(crate) failing_since: Option<Instant>,
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum InternetError {
     #[error("the internet check is not running")]
@@ -53,13 +69,18 @@ pub(crate) enum InternetError {
 #[derive(Clone)]
 pub(crate) struct InternetHandle {
     asks: mpsc::Sender<oneshot::Sender<Reach>>,
-    state: watch::Receiver<Connectivity>,
+    state: watch::Receiver<Proven>,
 }
 
 impl InternetHandle {
     /// What the checks so far prove, without waiting.
     pub(crate) fn state(&self) -> Connectivity {
-        *self.state.borrow()
+        self.state.borrow().connectivity
+    }
+
+    /// Follows what the checks prove.
+    pub(crate) fn follow(&self) -> watch::Receiver<Proven> {
+        self.state.clone()
     }
 
     /// Checks now, or joins the check under way, and returns what **that check**
@@ -89,7 +110,7 @@ impl InternetHandle {
 pub(crate) struct InternetMonitor<C> {
     check: C,
     asks: mpsc::Receiver<oneshot::Sender<Reach>>,
-    state: watch::Sender<Connectivity>,
+    state: watch::Sender<Proven>,
     /// Whether checks also follow each other on their own.
     polls: bool,
 }
@@ -98,7 +119,10 @@ pub(crate) struct InternetMonitor<C> {
 /// until the monitor runs.
 pub(crate) fn channel<C: Check>(check: C) -> (InternetHandle, InternetMonitor<C>) {
     let (ask_sender, asks) = mpsc::channel(REQUEST_QUEUE);
-    let (state, state_receiver) = watch::channel(Connectivity::Unknown);
+    let (state, state_receiver) = watch::channel(Proven {
+        connectivity: Connectivity::Unknown,
+        failing_since: None,
+    });
     (
         InternetHandle {
             asks: ask_sender,
@@ -128,6 +152,7 @@ impl<C: Check> InternetMonitor<C> {
     /// told the monitor is gone.
     pub(crate) async fn run(mut self) -> Infallible {
         let mut standing = Standing::Unknown;
+        let mut failing_since = None;
         let mut waiting = Vec::new();
         // `None`: nothing but an ask starts the next check.
         let mut pause = self.polls.then_some(Duration::ZERO);
@@ -152,8 +177,17 @@ impl<C: Check> InternetMonitor<C> {
                 }
             };
             standing = standing.after(reached);
+            failing_since = match reached {
+                Reach::Answered => None,
+                Reach::Unanswered | Reach::Unreachable => self
+                    .polls
+                    .then(|| failing_since.unwrap_or_else(Instant::now)),
+            };
             // Published before anyone is answered, so they read the new state.
-            self.state.send_replace(standing.internet());
+            self.state.send_replace(Proven {
+                connectivity: standing.internet(),
+                failing_since,
+            });
             for reply in waiting.drain(..) {
                 // An asker that stopped waiting is no matter.
                 let _ = reply.send(reached);

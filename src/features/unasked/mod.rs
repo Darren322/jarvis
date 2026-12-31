@@ -23,9 +23,10 @@ use tokio::sync::watch;
 use crate::features::timers::WallClock;
 use crate::storage::{StorageError, ToldHow, UnaskedRepository};
 
-use decide::{Told, choose};
+use decide::choose;
 
 pub(crate) use alerts::Alerts;
+pub(crate) use decide::Told;
 
 /// How long after one unasked sentence the next may come (S7), unless it is
 /// [`Urgency::Near`].
@@ -34,6 +35,10 @@ pub(crate) const BETWEEN_SAYINGS: Duration = Duration::from_secs(10 * 60);
 /// The first hour of the day in which Jarvis may speak unasked: before it, from
 /// midnight on, he only shows (S4).
 const QUIET_UNTIL_HOUR: i8 = 8;
+
+/// The longest a Panel of the quiet hours stays by itself. What is still so then,
+/// such as no internet, is said after them.
+const SHOWN_FOR_AT_MOST: Duration = Duration::from_secs(30 * 60);
 
 /// How often the clock is read while nothing is due, so a thing is told at most
 /// this long after its time. Only memory is read.
@@ -44,6 +49,8 @@ const RECHECK: Duration = Duration::from_secs(10);
 pub(crate) enum Topic {
     /// A calendar event that is near.
     Events,
+    /// The internet going, and coming back (offline 02).
+    Internet,
 }
 
 /// Names one thing to say, so it is never said twice, also after a restart. It is
@@ -51,19 +58,41 @@ pub(crate) enum Topic {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct SayingKey(pub(crate) String);
 
+/// The keys of what is said of the internet (offline 02). An outage is named by
+/// when its first check failed, in unix milliseconds, so each is told once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InternetKey {
+    Gone { outage: i64 },
+    Back { outage: i64 },
+}
+
+impl InternetKey {
+    const GONE: &str = "internet:gone:";
+    const BACK: &str = "internet:back:";
+
+    pub(crate) fn key(self) -> SayingKey {
+        SayingKey(match self {
+            Self::Gone { outage } => format!("{}{outage}", Self::GONE),
+            Self::Back { outage } => format!("{}{outage}", Self::BACK),
+        })
+    }
+
+    /// `None` for the key of anything else.
+    pub(crate) fn of(key: &SayingKey) -> Option<Self> {
+        if let Some(outage) = key.0.strip_prefix(Self::GONE) {
+            return outage.parse().ok().map(|outage| Self::Gone { outage });
+        }
+        let outage = key.0.strip_prefix(Self::BACK)?.parse().ok()?;
+        Some(Self::Back { outage })
+    }
+}
+
 /// Whether a thing to say keeps its distance from the last one (S7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Urgency {
     /// Said as soon as Jarvis is idle: an event that is near.
     Near,
     /// Waits until the last unasked sentence is long enough ago.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the board and finished work (speaks-first 04) is the first"
-        )
-    )]
     CanWait,
 }
 
@@ -117,6 +146,8 @@ pub(crate) enum Telling {
     /// Quiet hours: only open the Panel, for as long as it matters.
     Show {
         key: SayingKey,
+        /// Not said: it is what the Alerts page keeps of a Panel without a list.
+        line: String,
         panel: BuiltPanel,
         stays: Duration,
     },
@@ -127,7 +158,8 @@ pub(crate) struct Unasked {
     published: watch::Receiver<Sayings>,
     /// `None` without the archive: what was told is then forgotten at the end.
     repository: Option<UnaskedRepository>,
-    told: Told,
+    /// Followed by a producer whose next sentence depends on the last one.
+    told: watch::Sender<Told>,
     clock: Box<dyn WallClock>,
     zone: TimeZone,
     /// Where the words of what is told are kept (speaks-first 07).
@@ -154,7 +186,7 @@ impl Unasked {
         let unasked = Self {
             published,
             repository,
-            told,
+            told: watch::Sender::new(told),
             clock: Box::new(clock),
             zone,
             alerts: Alerts::default(),
@@ -172,6 +204,11 @@ impl Unasked {
         &self.alerts
     }
 
+    /// Follows what was told, what was read at [`Self::open`] included.
+    pub(crate) fn follow_told(&self) -> watch::Receiver<Told> {
+        self.told.subscribe()
+    }
+
     /// Waits until there is something to tell. It is chosen as this returns, from
     /// what is published then. Safe to drop at any `.await`: nothing changes
     /// before [`Self::record`], and until then it is chosen again.
@@ -180,7 +217,7 @@ impl Unasked {
             let now = self.clock.now_unix_ms();
             let telling = choose(
                 &self.published.borrow_and_update(),
-                &self.told,
+                &self.told.borrow(),
                 now,
                 &self.zone,
             );
@@ -204,7 +241,7 @@ impl Unasked {
 
     /// Whether the thing under `key` was said, before or since the start.
     pub(crate) fn was_said(&self, key: &SayingKey) -> bool {
-        self.told.was_said(key)
+        self.told.borrow().was_said(key)
     }
 
     /// Notes that `telling` is told. Call it before telling: after a crash the
@@ -225,7 +262,8 @@ impl Unasked {
 
     async fn note(&mut self, key: &SayingKey, how: ToldHow) -> Result<(), StorageError> {
         let now = self.clock.now_unix_ms();
-        self.told.add(key.clone(), how, now);
+        self.told
+            .send_modify(|told| told.add(key.clone(), how, now));
         match &self.repository {
             Some(repository) => repository.record(key.0.clone(), how, now).await,
             None => Ok(()),
