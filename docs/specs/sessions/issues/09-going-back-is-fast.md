@@ -1,28 +1,52 @@
 # 09: going back to a conversation is fast
 
-Status: ready-for-agent (Darren agreed to the goal on 2026-12-31; tried on the Pi, nothing built)
+Status: ready-for-human (built, NOT installed: Gemma must first run with `--cache-ram 0`, which needs Darren's yes to one more restart)
 
-**Traces to:** user story 2. After Continue the first answer takes about 24 s in a full conversation, because Gemma reads all of it again.
+**Traces to:** user story 2. After Continue the first answer took 24 to 36 s in a full conversation, because Gemma read all of it again.
 
-**What was found (2026-12-31).** llama-server keeps up to 8 GiB of read prompts in memory (`--cache-ram`, on by default). It neither stores the old prompt nor looks for a better one while the slot's prompt shares at least half with the new one. Every conversation shares the system prompt and tools, so it never does. A tiny unlike request in that slot (a "nudge", 0.2 to 0.3 s) stores what the slot held, and the next request then finds its own.
+**How it works**
+1. Gemma runs with `--slot-save-path /run/jarvis-gemma`, a folder in the memory of her Pi (`docs/agents/pi.md`). Nothing goes to her SD card or to the 8 GB Pi.
+2. `clients/prompt_store.rs` saves what a slot has read under a name, and loads it. Loading leaves the copy.
+3. The conversation and its warm-ups use slot 0; titles, noting, limits and reading ahead use slot 1.
+4. After 10 quiet seconds, and after everything else that is idle work, the last 5 conversations are read in slot 1 in the form Continue sends, and saved. One exchange at a time: the server ends a batch before it takes a question.
+5. Fixed names: `start.bin` (how every request begins) and `conversation-0.bin` to `conversation-4.bin`. Nothing piles up. A deleted conversation is written over in the next idle, and so is whatever an earlier run left.
+6. Continue loads the conversation, a new conversation loads the start. The usual warm-up follows either way, so when nothing is saved it is only slow, never wrong: the server compares the text itself.
 
-| Made-up chat of about 670 tokens | Time |
+**Tried first and dropped:** the server's own prompt store (`--cache-ram`) with a small unlike request. It gives a prompt away when it loads it, so of five conversations one stayed, and a new conversation after a long one took 43 s.
+
+**On the Pi, `2fdb83d`, a made-up conversation of 6 exchanges, time to the first word**
+
+| | Before | Now |
+| --- | --- | --- |
+| Going back | 35.9 s | 3.3 s |
+| Going back, a fact added since | not measured | 1.0 s |
+| Going back to a short one | not measured | 0.9 s |
+| A new conversation after a long one | 1.3 s | 0.7 s |
+| The first question after a restart of Jarvis | not measured | 0.5 s |
+
+**Known limits**
+- Going back before it was read ahead (within about a minute of leaving a long one) is as slow as before.
+- A question asked while one is read ahead waits for the exchange being read.
+- A trial on the Pi writes over the live files. The live Jarvis then reads a conversation again once, slowly; its answers are not touched.
+- After a restart of Gemma's Pi the files are gone and are made again while idle.
+
+**Must not be installed before Gemma has `--cache-ram 0`.** In llama.cpp `1ab7e5ad2`, a request that names a busy slot (`id_slot`) makes `get_available_slot` clear or swap that slot's memory before it checks that the slot is busy, so the answer being made there is scrambled. Seen on 2027-01-01:
+
+| | Right |
 | --- | --- |
-| Going back, as now | 15.2 s |
-| Going back with a nudge, stored before | 0.4 s |
-| Going back, read ahead in the other slot and nudged | 0.4 s |
-| Going back with a nudge, never stored | 15.6 s |
+| Model check of `2fdb83d`, two at a time, Gemma as she is | 61 of 82 |
+| The questions of it that were asked again one at a time | 8 of 8 |
+| Two made-up chats at once in one named slot, Gemma as she is | 2 of 24 |
+| The same on a temporary copy with `--cache-ram 0` | 16 of 16 |
+| The live version (`4770ff9`, names no slot), 12 questions, two at a time | 12 of 12 |
 
-**What to build**
-1. The conversation and its warm-ups always use slot 0 (`id_slot`); titles, fact noting, limit sorting and reading ahead use slot 1.
-2. While idle, the newest conversations are read in slot 1 in the form Continue gives them, one at a time, then a nudge stores them. It starts only when no fact waits for its limit note, and stops on input.
-3. Continue sends a nudge to slot 0, then the usual warm-up. When nothing was stored, that warm-up reads it all, as now.
-4. The facts of a conversation gone back to come after its last exchange, so that a new fact does not make every stored one useless.
+The swap is part of the server's own prompt store, which the named files replace. One Jarvis can meet it too: a request that was stopped still holds its slot until its batch ends.
 
-**Not needed any more:** files on the 8 GB Pi's SSD, the shared folder, a restart of Gemma. What is in memory is lost when Gemma restarts, and is read again while idle.
+**Next:** add `--cache-ram 0` to the unit, restart Gemma, let the saved files be made again (some may hold a scrambled start), run the whole model check, then install.
 
 ## Acceptance criteria
-- [ ] On the Pi, the first answer after Continue in a full conversation comes within a few seconds: a plain one, one with a tool call, and one with a fact added since.
-- [ ] With nothing stored it still answers, as slowly as now.
+- [x] On the Pi, the first answer after Continue comes within a few seconds: a plain one, one with a tool call, and one with a fact added since.
+- [x] With nothing saved it still answers, as slowly as before.
 - [ ] An allergy told while a conversation is read ahead still gets its note in time.
 - [ ] The model check passes on the Pi, and facts, limits and tools work after Continue.
+- [ ] Darren goes back to a long conversation by voice.
