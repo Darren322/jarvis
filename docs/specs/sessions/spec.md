@@ -1,7 +1,7 @@
 # Conversations he can start, find and continue
 
 Status: active
-Resume here: drafted 2026-12-30, not agreed in detail. 01 comes after web-search 03.
+Resume here: 01 is live since 2026-12-31; Darren tries it by voice and confirms C1 and C2. 02 (the Conversations page) is not written.
 
 ## Problem Statement
 
