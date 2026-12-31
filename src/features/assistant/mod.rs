@@ -23,12 +23,13 @@ use std::{
 use futures_util::StreamExt;
 use rig_agent::{
     Agent,
-    agent::{AgentRunner, MultiTurnStreamItem, PromptResponse, StreamingResult},
+    agent::{AgentRunner, MultiTurnStreamItem, PromptResponse, StreamingError, StreamingResult},
+    completion::PromptError,
     streaming::StreamedAssistantContent,
     tool::ToolContext,
 };
 use rig_core::{
-    completion::Document,
+    completion::{CompletionError, Document},
     message::{DocumentMediaType, Message, UserContent},
 };
 use tokio::sync::mpsc;
@@ -691,7 +692,12 @@ fn read_only(
         let read = async {
             let mut stream = runner.stream().await;
             while let Some(item) = stream.next().await {
-                item.map_err(AssistantError::Stream)?;
+                match item {
+                    Err(error) if !was_answered(&error) => {
+                        return Err(AssistantError::Stream(error));
+                    }
+                    Ok(_) | Err(_) => {}
+                }
             }
             Ok(())
         };
@@ -700,6 +706,19 @@ fn read_only(
             Err(_) => Err(AssistantError::RunTimeout),
         }
     }
+}
+
+/// Whether the server answered, though with nothing Rig can use, so it has read the
+/// request. The one token of a warm-up is that when it begins a tool call.
+fn was_answered(error: &StreamingError) -> bool {
+    let error = match error {
+        StreamingError::Completion(error) => error,
+        StreamingError::Prompt(error) => match error.as_ref() {
+            PromptError::CompletionError(error) => error,
+            _ => return false,
+        },
+    };
+    matches!(error, CompletionError::ResponseError(_))
 }
 
 /// Returns the input history of a request: `[facts, earlier history, memories,

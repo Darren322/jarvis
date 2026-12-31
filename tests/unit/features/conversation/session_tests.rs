@@ -3189,3 +3189,35 @@ async fn a_start_that_was_not_there_is_loaded_again_only_after_it_was_saved() {
     warm(&mut session).await;
     assert_eq!(asked_of(&server).await[5..], [read, save, load, read, save]);
 }
+
+/// Seen on the Pi (2027-01-01): the one token asked for began a tool call, so nothing
+/// came back, and the conversation counted as not read.
+#[tokio::test]
+async fn a_request_whose_only_token_begins_a_tool_call_was_read() {
+    let server = MockServer::start().await;
+    let body = [
+        json!({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": null},
+                "finish_reason": null}]}),
+        json!({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}),
+    ]
+    .map(|chunk| format!("data: {chunk}\n\n"))
+    .concat()
+        + "data: [DONE]\n\n";
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .mount(&server)
+        .await;
+    let local_llm = crate::clients::local_llm::LocalLlm::new(&crate::config::LocalLlmConfig {
+        base_url: format!("{}/v1", server.uri()),
+        health_url: format!("{}/health", server.uri()),
+        model: "test-model".to_owned(),
+    })
+    .expect("a localhost URL is allowed");
+    let assistant = scripted_assistant(local_llm.model());
+    let warmup =
+        crate::features::assistant::CacheWarmup::new(Vec::new(), Message::user("What time is it?"));
+    assistant.warm_cache(warmup).await.expect("read");
+}
