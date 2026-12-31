@@ -42,5 +42,17 @@
   {"id": "F21", "said": "I'm studying Korean at night school.", "facts": ["korean"]},
   {"id": "N21", "said": "No, I said show my facts as a list.", "facts": []},
   {"id": "F22", "said": "My best friend Noor lives in Oslo.", "facts": ["noor.*oslo|friend.*oslo"], "also": ["friend.*noor"]},
-  {"id": "N22", "said": "I might take up climbing", "facts": []}
+  {"id": "N22", "said": "I might take up climbing", "facts": []},
+  {"id": "N23", "said": "Name a simple dessert", "facts": []},
+  {"id": "N24", "said": "Name one lawn game", "facts": []},
+  {"id": "N25", "said": "Suggest a good film for tonight", "facts": []},
+  {"id": "N26", "said": "Name a gift for my mum", "facts": []},
+  {"id": "N27", "said": "Give me a recipe for pancakes", "facts": []},
+  {"id": "N28", "said": "Tell me a joke about cats", "facts": []},
+  {"id": "F23", "said": "I want to learn Korean this year", "facts": ["korean"]},
+  {"id": "F24", "said": "My dream is to sail around the world", "facts": ["sail"]},
+  {"id": "F25", "said": "We need a new sofa", "facts": ["sofa"]},
+  {"id": "F26", "said": "I'd like to run a marathon one day", "facts": ["marathon"]},
+  {"id": "F27", "said": "We want to move to Lisbon", "facts": ["lisbon"]},
+  {"id": "F28", "said": "I need glasses to read", "facts": ["glasses"]}
 ]

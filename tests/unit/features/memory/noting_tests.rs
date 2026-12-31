@@ -611,3 +611,60 @@ async fn a_run_dropped_mid_way_leaves_the_turn_unexamined_and_adds_no_fact() {
     assert_eq!(examine(&later).await, None);
     assert_eq!(fixture.fact_texts().await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_request_is_no_fact_but_what_darren_says_he_wants_is() {
+    let cases = [
+        // From the Pi, 2026-12-31.
+        (
+            "Name a simple dessert",
+            "The user wants to name a simple dessert.",
+            false,
+        ),
+        ("Pick a salad.", "The user asks for a salad.", false),
+        ("Think of a joke", "The user is asking for a joke.", false),
+        (
+            "Name a gift for my mum",
+            "The user needs a gift for their mum.",
+            false,
+        ),
+        (
+            "I want to learn Korean",
+            "The user wants to learn Korean.",
+            true,
+        ),
+        (
+            "We'd like a dog one day",
+            "The user would like a dog.",
+            true,
+        ),
+        (
+            "Good morning. My dream is to sail.",
+            "The user wants to sail.",
+            true,
+        ),
+        // Any other fact is as before.
+        (
+            "Anything spicy makes me ill",
+            "The user is ill from spicy food.",
+            true,
+        ),
+        ("Remember the cat, Miso", "The user has a cat.", true),
+    ];
+    for (said, fact, is_kept) in cases {
+        let fixture = Fixture::open("request").await;
+        fixture.say(said, "Hello, master.").await;
+        let output = format!("FACT: {fact}\nFACT: The user likes tea.");
+        let noter = fixture.noter(MockCompletionModel::from_stream_turns([answer(&output)]));
+
+        examine(&noter).await.expect("the turn");
+
+        let tea = "The user likes tea.".to_owned();
+        let expected = if is_kept {
+            vec![fact.to_owned(), tea]
+        } else {
+            vec![tea]
+        };
+        assert_eq!(fixture.fact_texts().await, expected, "{said}");
+    }
+}

@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use super::question::stated;
+use super::question::{after_address, stated, words};
 use crate::features::assistant::{AssistantError, FactExtractor};
 use crate::storage::{Examination, FactsRepository, StorageError, TurnId};
 
@@ -37,6 +37,25 @@ const OWN_NAME: [&str; 3] = [
     "the user is called ",
     "the user is named ",
 ];
+/// How a fact begins that says what Darren wants, after [`FACT_SUBJECT`]. "Name a
+/// simple dessert" was noted as "The user wants to name a simple dessert."
+/// (memory-quality 17).
+const WANTS: [&str; 9] = [
+    "wants",
+    "asks",
+    "asked",
+    "is asking",
+    "requests",
+    "requested",
+    "needs",
+    "would like",
+    "is looking for",
+];
+/// With one of these anywhere in his words, such a fact can be of himself.
+const SPEAKS_OF_HIMSELF: [&str; 2] = ["i", "we"];
+/// With one of these at the start of a sentence too: "My dream is to learn
+/// Korean", but not "Name a gift for my mum".
+const OPENS_OF_HIMSELF: [&str; 2] = ["my", "our"];
 /// The words with which he gives his own name. Without one of them the name was in
 /// a greeting: "Hi Jarvis", and "Hi, Derbis" when that was misheard, were noted as
 /// his name (memory-quality 09).
@@ -121,7 +140,9 @@ impl FactNoter {
                 turn: turn.id,
                 candidates: parse_candidates(&answer)
                     .into_iter()
-                    .filter(|fact| !is_name_from_a_greeting(fact, &said))
+                    .filter(|fact| {
+                        !is_name_from_a_greeting(fact, &said) && !is_only_a_request(fact, &said)
+                    })
                     .collect(),
             })),
             Err(error) => {
@@ -217,6 +238,34 @@ fn is_name_from_a_greeting(fact: &str, said: &str) -> bool {
     let said = plain(said);
     name.trim_end_matches('.') == ASSISTANT_NAME
         || !GIVES_A_NAME.iter().any(|words| said.contains(words))
+}
+
+/// Whether `fact` says what Darren wants when `said` only told Jarvis to do it.
+fn is_only_a_request(fact: &str, said: &str) -> bool {
+    let fact = lowercase_words(fact);
+    let wants = WANTS.iter().any(|verb| {
+        let start = FACT_SUBJECT.split(' ').chain(verb.split(' '));
+        fact.iter()
+            .map(String::as_str)
+            .take(start.clone().count())
+            .eq(start)
+    });
+    wants && !speaks_of_himself(said)
+}
+
+fn speaks_of_himself(said: &str) -> bool {
+    said.split(['.', '?', '!']).any(|sentence| {
+        let words = lowercase_words(sentence);
+        let holds = |list: &[&str], word: &String| list.contains(&word.as_str());
+        words.iter().any(|word| holds(&SPEAKS_OF_HIMSELF, word))
+            || after_address(&words)
+                .first()
+                .is_some_and(|word| holds(&OPENS_OF_HIMSELF, word))
+    })
+}
+
+fn lowercase_words(text: &str) -> Vec<String> {
+    words(text).map(|(_, word)| word.to_lowercase()).collect()
 }
 
 #[cfg(test)]
